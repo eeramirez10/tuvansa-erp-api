@@ -75,7 +75,7 @@ export interface OrderCaptureRepository {
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number): Promise<CaptureCustomerMatch[]>;
   searchProducts(criteria: CaptureProductSearchCriteria, warehouse: string, limit: number): Promise<CaptureProductMatch[]>;
   productFamilies(): Promise<CaptureProductFamily[]>;
-  product(code: string, warehouse: string, typeCode: string, customerCode: string): Promise<CaptureProduct>;
+  product(code: string, warehouse: string, typeCode: string, customerCode: string, companyId?: number): Promise<CaptureProduct>;
   create(input: CaptureInput): Promise<Order>;
   convertQuote(orderId: number): Promise<Order>;
   setAuthorization(orderId: number, command: OrderAuthorizationCommand): Promise<Order>;

@@ -1,12 +1,15 @@
 import type { PurchaseOrder, PurchaseOrderProps } from '../entities/purchase-order.js';
 import type { PurchaseOrderIdentity, PurchaseOrderNavigationDirection, PurchaseOrderSearchCriteria, PurchaseOrderSearchResult } from '../repositories/purchase-orders-repository.js';
 import type { PurchaseOrderEditLegacyDataSource, PurchaseOrderEditLine, PurchaseOrderEditRules, PurchaseOrderEditSnapshot, PurchaseOrderStockChange } from './purchase-order-edit-data-source.js';
+import type { DocumentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
 
 export const localPurchaseOrderIdStart = 6500000000000;
 export const isLocalPurchaseOrderId = (id: number) => id >= localPurchaseOrderIdStart;
 
 export type PurchaseOrderCreateDefaults = {
   movement: string;
+  movements?: { code: string; description: string }[];
+  series?: DocumentSeries;
   today: string;
   from: string;
   dueAt: string;
@@ -33,6 +36,7 @@ export type PurchaseOrderSupplier = {
 };
 
 export type PurchaseOrderCreateInput = {
+  movementType?: string;
   requestKey: string;
   supplierCode: string;
   supplierOrderNumber: string;
@@ -68,6 +72,7 @@ export type LocalPurchaseOrder = {
 };
 
 export type NewPurchaseOrder = {
+  series?: DocumentSeries;
   header: Omit<PurchaseOrderProps, 'id' | 'number'>;
   metadata: PurchaseOrderLocalMetadata;
   document: Pick<PurchaseOrderEditSnapshot, 'amountInWords' | 'lines' | 'totals' | 'comments'>;
@@ -75,9 +80,9 @@ export type NewPurchaseOrder = {
 };
 
 export interface PurchaseOrderCreateLegacyDataSource extends Pick<PurchaseOrderEditLegacyDataSource, 'findProducts' | 'searchProducts'> {
-  creationDefaults(): Promise<PurchaseOrderCreateDefaults | null>;
+  creationDefaults(companyId?: number, movementType?: string): Promise<PurchaseOrderCreateDefaults | null>;
   creationSuppliers(query: string, exact?: boolean): Promise<PurchaseOrderSupplier[]>;
-  creationWarehouses(): Promise<PurchaseOrderWarehouse[]>;
+  creationWarehouses(companyId?: number): Promise<PurchaseOrderWarehouse[]>;
   hasPurchaseAgent(code: string): Promise<boolean>;
 }
 

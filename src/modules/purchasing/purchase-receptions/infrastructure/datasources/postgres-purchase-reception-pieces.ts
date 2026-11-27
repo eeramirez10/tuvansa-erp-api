@@ -92,7 +92,7 @@ export class PostgresPurchaseReceptionPieces implements PurchaseReceptionPiecesD
       if (!table?.present) return null;
       const { rows: [stored] } = await client.query<{ receipt: PurchaseReceptionProps; movement: MovementDocument }>(
         `SELECT result->'reception' AS receipt,movement FROM tuvansa.purchase_receptions
-         WHERE company_id=$1 AND id=$2 AND number LIKE 'RW%'`, [companyId, receiptId],
+         WHERE company_id=$1 AND id=$2`, [companyId, receiptId],
       );
       if (!stored) return null;
       const { id, number, warehouse, dates, pedimento, lines } = stored.receipt;

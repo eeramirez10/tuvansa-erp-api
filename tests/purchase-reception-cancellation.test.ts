@@ -455,9 +455,10 @@ it('registra el pedimento, aplica incrementables al arancel y conserva la trazab
   const flags = Array.from({ length: 94 }, (_, index) => bits.has(index + 1) ? '1' : '0').join('');
   const native = vi.spyOn(legacyMysqlPool, 'execute').mockImplementation(async (query) => {
     const sql = String(query);
-    const row = sql.includes('FROM FCIA C') ? {
+    const row = sql.includes("CATTIPO='CIA'") ? { id: 1, warehouse: '01', receptionType: 'RA' } : sql.includes('FROM FCIA C') ? {
       flags, plugs: '---X', noCosts: 0, fiscalStart: '2025-01-01', fiscalEnd: '2025-12-31',
       movement: 'RA', accountMode: 0, policyType: '3', vatRate: 16, vatAccount: '1119',
+      counter: 30, width: 7, movementVat: 16, stockSign: 1, payableSign: 1, invoiceSign: 1,
       terms: 0, supplierAccount: '2005',
     } : sql.includes('FROM FINV') ? {
       id: 7, unit: 'PZ', noLayers: 0, layerProduct: true, controlsPieces: 0, vatCode: 0, tariff: 10,
@@ -471,6 +472,7 @@ it('registra el pedimento, aplica incrementables al arancel y conserva la trazab
   order.discountPercentages = [10, 0, 0];
   const context: PurchaseReceptionWriteContext = {
     order, revision: 0, legacyVersion: '1'.repeat(64), policy, reason: null, pedimentoAvailable: true,
+    series: { code: 'RA', digits: 5, lastNumber: 30 },
     defaults: { receivedAt: '2025-12-03', warehouse: '01' }, warehouses: [{ code: '01', name: 'México' }],
   };
   const references = new MysqlPurchaseReceptionWriteReferences(
@@ -492,7 +494,8 @@ it('registra el pedimento, aplica incrementables al arancel y conserva la trazab
       .toEqual(saved);
     await expect(create.save(actor, order.id, { ...baseInput, pedimento: { ...pedimento, incrementables: 10 } }))
       .rejects.toMatchObject({ code: 'PURCHASE_RECEPTION_REQUEST_CONFLICT' });
-    expect(saved.reception).toMatchObject({ pedimento, totals: { subtotal: 100, discount: 10, tax: 14.4, total: 104.4 } });
+    expect(saved.reception).toMatchObject({ number: 'RAW00031', movementType: 'RA', pedimento,
+      totals: { subtotal: 100, discount: 10, tax: 14.4, total: 104.4 } });
     const readLayers = async () => currentAdjustmentLayers(await connect(), [7], []);
     const layer = { id: lotId, customsEntry: pedimento.number, customsOffice: '430', date: '2025-01-14', cost: 45, adValorem: 5 };
     expect(await readLayers()).toMatchObject([{ ...layer, initial: 2, available: 2 }]);

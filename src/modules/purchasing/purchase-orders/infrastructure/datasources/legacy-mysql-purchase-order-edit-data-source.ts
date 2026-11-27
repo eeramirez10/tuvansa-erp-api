@@ -1,4 +1,6 @@
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
+import { documentSeries, movementCodePattern } from '../../../../general-data/movement-types/domain/document-series.js';
+import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { PurchaseOrderSupplierChoice, PurchaseOrderSupplierFilters } from '../../domain/datasources/purchase-order-supplier-change-data-source.js';
 import { env } from '../../../../../config/env.js';
@@ -119,9 +121,10 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
     };
   }
 
-  async creationDefaults(): Promise<PurchaseOrderCreateDefaults | null> {
-    const [rows] = await queryEffectiveMovementTypes<DefaultsRow[]>(
-      `SELECT TIDESCR AS movement, TILARGO AS maxLines, CIAALIAS AS alias,
+  async creationDefaults(companyId = 1, movementType?: string): Promise<PurchaseOrderCreateDefaults | null> {
+    const branch = await readDocumentBranch(companyId);
+    const [rows] = await queryEffectiveMovementTypes<(DefaultsRow & { code: string; counter: number; width: number })[]>(
+      `SELECT TRIM(TICLA) AS code, TINUM AS counter, TICEROS AS width, TIDESCR AS movement, TILARGO AS maxLines, CIAALIAS AS alias,
         CAST(NULLIF(CIAFI, '1900-12-31') AS DATE) AS periodStart,
         CAST(NULLIF(CIAFF, '1900-12-31') AS DATE) AS periodEnd,
         TIIVA0 AS tax0, TIIVA1 AS tax1, TIIVA2 AS tax2,
@@ -129,11 +132,14 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
         SUBSTRING(CIACOMPORTA, 37, 1) = '1' AS selectWarehouse, CIAALM AS warehouse, ${exchangeRates},
         TICOML1, TICOML2, TICOML3, TICOML4, TICOML5
        FROM {{FTIPMV}} mt JOIN FCIA ON FCIA.CIASEQ=1
-       WHERE TICLA='O' AND TIMULTICIA IN (0,FCIA.CIASEQ)
+       WHERE TICLA<>'' AND TIMULTICIA IN (0,?)
          AND (TIMODULO=6 OR (TIMODULO=0 AND SUBSTRING(CIACOMPORTA,76,1)<>'1'))
-       ORDER BY TIMODULO DESC,TIMULTICIA DESC,TISEQ LIMIT 1`, [], { company: 1, modules: [0, 6], codes: ['O'] },
+       ORDER BY TIMULTICIA DESC,TIMODULO DESC,TICLA,TISEQ`, [companyId], { company: companyId, modules: [0, 6] },
     );
-    const row = rows[0];
+    const types = new Map<string, (typeof rows)[number]>();
+    for (const entry of rows) if (movementCodePattern.test(entry.code) && !types.has(entry.code)) types.set(entry.code, entry);
+    const first = types.values().next().value;
+    const row = movementType ? types.get(movementType) : (companyId === 1 ? types.get('O') ?? first : first);
     if (!row) return null;
     const currentDate = mexicoDate.format();
     const today = row.periodEnd && currentDate > row.periodEnd ? row.periodEnd
@@ -142,9 +148,11 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
     if (row.alias === 'STYLO') dueAt.setUTCDate(dueAt.getUTCDate() + 30);
     return {
       today, from: today, dueAt: dueAt.toISOString().slice(0, 10),
-      warehouse: warehouseCodes[0] ?? row.warehouse,
+      warehouse: branch.warehouse,
       selectWarehouse: Boolean(row.selectWarehouse),
       movement: row.movement,
+      movements: [...types.values()].map(entry => ({ code: entry.code, description: entry.movement })),
+      series: documentSeries(row.code, Number(row.width), Number(row.counter), true),
       periodStart: row.periodStart, periodEnd: row.periodEnd, maxLines: Number(row.maxLines),
       taxPercentage: Number(row.tax0), taxRates: [row.tax0, row.tax1, row.tax2].map(Number),
       discountLocked: Boolean(row.discountLocked),
@@ -281,15 +289,16 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
         a.supplier.code.localeCompare(b.supplier.code) || a.supplier.id - b.supplier.id).slice(0, exact ? 1 : 35);
   }
 
-  async creationWarehouses(): Promise<PurchaseOrderWarehouse[]> {
+  async creationWarehouses(companyId = 1): Promise<PurchaseOrderWarehouse[]> {
     // EALM#1/240 filtra con el usuario de Omnis. La API usa el alcance de captura configurado.
-    const scope = warehouseCodes.length > 0
-      ? `CATALM IN (${warehouseCodes.map(() => '?').join(', ')})`
+    const codes = companyId === 1 ? warehouseCodes : [(await readDocumentBranch(companyId)).warehouse];
+    const scope = codes.length > 0
+      ? `CATALM IN (${codes.map(() => '?').join(', ')})`
       : "CATUSUARIOS=''";
     const [rows] = await legacyMysqlPool.execute<(RowDataPacket & PurchaseOrderWarehouse)[]>(
       `SELECT CATALM AS code, CATDESCR AS description FROM FALMCAT
        WHERE CATTIPO='' AND CATMULTICIA IN (0, ?) AND CATALM<>'' AND ${scope}
-       ORDER BY CATALM, CATSEQ`, [company, ...warehouseCodes],
+       ORDER BY CATALM, CATSEQ`, [companyId, ...codes],
     );
     const warehouses = new Map<string, PurchaseOrderWarehouse>();
     for (const { code, description } of rows) {

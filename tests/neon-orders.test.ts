@@ -80,9 +80,28 @@ describe('Neon orders / real embedded PostgreSQL',()=>{
     const api=new HybridOrdersDataSource(legacy,store,{...references,product:readProduct},{getPanel:async()=>null});
     const created=(await api.create({...input,warehouse:'1'})).toPrimitives();
     expect(created.warehouse).toBe('01');
-    expect(readProduct).toHaveBeenCalledWith('01300958','01','P','000001');
+    expect(readProduct).toHaveBeenCalledWith('01300958','01','P','000001',1);
     expect((await store.get(created.id))?.document.warehouse).toBe('01');
     expect(forbidden).not.toHaveBeenCalled();
+  });
+  it('uses the multicía series and tax for a branch order independently of the customer branch', async () => {
+    const product = vi.fn(async (...args: Parameters<OrderReferenceDataSource['product']>) =>
+      ({ ...await references.product(...args), taxPercentage: 8 }));
+    const api = new HybridOrdersDataSource(legacy, store, {
+      ...references, product,
+      options: async companyId => companyId === 2
+        ? { warehouses: [{ code: '02', description: 'Monterrey' }], agents: [{ code: '1202', displayCode: '202', name: 'Agente' }] }
+        : references.options(companyId),
+      orderNumberSeries: async companyId => companyId === 2
+        ? { code: 'PB', description: 'Pedido MTY', digits: 5, lastNumber: 20, taxPercentage: 8 }
+        : references.orderNumberSeries(companyId),
+    }, { getPanel: async () => null });
+    const monterrey = { ...input, companyId: 2, branch: 7, typeCode: 'PB', warehouse: '02' };
+    await expect(api.create({ ...monterrey, typeCode: 'P' })).rejects.toMatchObject({ code: 'ORDER_MOVEMENT_CHANGED' });
+    await expect(api.create({ ...monterrey, warehouse: '01' })).rejects.toMatchObject({ code: 'ORDER_REFERENCE_INVALID' });
+    const stored = (await api.create(monterrey)).toPrimitives();
+    expect(stored).toMatchObject({ number: 'PB00021', movementType: 'PB', companyId: 2, warehouse: '02', branch: 7, totals: { tax: 4.72 } });
+    expect(product).toHaveBeenLastCalledWith(input.lines[0]!.productCode, '02', 'PB', input.customerCode, 2);
   });
   it('keeps pending quantities and assignment in the configured order warehouse', async () => {
     const stock = vi.fn(async (warehouse: string) => new Map([
@@ -102,7 +121,7 @@ describe('Neon orders / real embedded PostgreSQL',()=>{
     const order = (await api.create(values)).toPrimitives();
     const moved = (await api.update(order.id, { warehouse: '12' }))!.toPrimitives();
     expect(moved).toMatchObject({ warehouse: '12', branch: 4, lines: [{ branch: 0 }] });
-    expect(readProduct).toHaveBeenLastCalledWith('01300958', '12', 'P', '000001');
+    expect(readProduct).toHaveBeenLastCalledWith('01300958', '12', 'P', '000001', 1);
     const { rows } = await db.query('SELECT warehouse,ordered::float8 FROM tuvansa.order_stock_deltas WHERE order_id=$1', [order.id]);
     expect(rows).toEqual([{ warehouse: '12', ordered: 5 }]);
 
@@ -138,7 +157,7 @@ describe('Neon orders / real embedded PostgreSQL',()=>{
       {...references,product:readProduct},{getPanel:async()=>null});
     const edited=(await api.update(10,{warehouse:'1',lines:[{productId:13288,quantity:2,price:59.05}]}))!.toPrimitives();
     expect(edited.warehouse).toBe('01');
-    expect(readProduct).toHaveBeenCalledWith('01300958','01','P','000001');
+    expect(readProduct).toHaveBeenCalledWith('01300958','01','P','000001',1);
     const rows=(await db.query<{warehouse:string;ordered:string}>('SELECT warehouse,ordered FROM tuvansa.order_stock_deltas WHERE order_id=10')).rows;
     expect(rows).toHaveLength(1);
     expect(rows[0]?.warehouse).toBe('01');

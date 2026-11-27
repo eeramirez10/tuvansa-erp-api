@@ -32,25 +32,25 @@ const nextNumber = (m: Movement) => {
 export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource {
   private readonly orders = new LegacyMysqlOrdersDataSource();
 
-  private async movement(db: Db, code: string, lock = false): Promise<Movement> {
+  private async movement(db: Db, code: string, lock = false, companyId = 1): Promise<Movement> {
     const [rows] = lock
       ? await db.execute<Row<Movement>[]>(
         `SELECT ${movementFields} FROM FTIPMV WHERE TICLA=? ORDER BY TISEQ LIMIT 1 FOR UPDATE`, [code])
       : await queryEffectiveMovementTypes<Row<Movement>[]>(
-        `SELECT ${movementFields} FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA IN (0,1) AND TIMODULO=3
-         ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [code], { company: 1, modules: [3], codes: [code.toUpperCase()] });
+        `SELECT ${movementFields} FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA IN (0,?) AND TIMODULO=3
+         ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [code, companyId], { company: companyId, modules: [3], codes: [code.toUpperCase()] });
     if (!rows[0]) throw new NotFoundError('Tipo de movimiento');
     return rows[0];
   }
 
-  async referenceOptions(warehouseCodes: readonly string[] = [supportedWarehouse]): Promise<Omit<CaptureOptions, 'types'>> {
+  async referenceOptions(warehouseCodes: readonly string[] = [supportedWarehouse], companyId = 1): Promise<Omit<CaptureOptions, 'types'>> {
     // Adaptada del selector de Nuevo. El alcance configurado sustituye el filtro de usuario de Omnis.
     const codes = [...new Set(warehouseCodes.map(normalizeOrderWarehouse))];
     const [rows] = codes.length ? await legacyMysqlPool.execute<Row<CaptureOptions['warehouses'][number]>[]>(
       `SELECT TRIM(CATALM) AS code,CATDESCR AS description FROM FALMCAT
-       WHERE CATTIPO='' AND CATMULTICIA=1 AND CATCIA IN (0,1)
+       WHERE CATTIPO='' AND CATMULTICIA=? AND CATCIA IN (0,?)
          AND CATALM IN (${codes.map(() => '?').join(',')})
-       ORDER BY CATALM,CATSEQ`, codes,
+       ORDER BY CATALM,CATSEQ`, [companyId, companyId, ...codes],
     ) : [[]];
     const warehouses = new Map<string, CaptureOptions['warehouses'][number]>();
     for (const row of rows) {
@@ -319,10 +319,10 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
       excisePercentage: Number(p.excisePercentage), weight: Number(p.weight), volume: Number(p.volume),
       stock: onHand, assigned, available: scaledStock(onHand - assigned) };
   }
-  async product(code: string, warehouse: string, typeCode: string, customerCode: string) {
+  async product(code: string, warehouse: string, typeCode: string, customerCode: string, companyId = 1) {
     if (customerScope.getStore()) await this.customer(customerCode);
     warehouse = normalizeOrderWarehouse(warehouse);
-    return this.readProduct(legacyMysqlPool, code, warehouse, await this.movement(legacyMysqlPool, typeCode), customerCode);
+    return this.readProduct(legacyMysqlPool, code, warehouse, await this.movement(legacyMysqlPool, typeCode, false, companyId), customerCode);
   }
 
   setAuthorization(): Promise<never> {

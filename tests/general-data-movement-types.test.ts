@@ -4,10 +4,12 @@ import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MovementCatalog } from '../src/modules/general-data/movement-types/application/movement-catalog.js';
+import { documentSeries } from '../src/modules/general-data/movement-types/domain/document-series.js';
 import {
   companyPermission, movementCatalogPermission, movementDefaults, movementPermissions,
   type MovementType, type NativeGeneralData,
 } from '../src/modules/general-data/movement-types/domain/movement-type.js';
+import { reserveWebDocumentNumber } from '../src/modules/general-data/movement-types/infrastructure/datasources/postgres-document-series.js';
 import { PostgresMovementTypes } from '../src/modules/general-data/movement-types/infrastructure/datasources/postgres-movement-types.js';
 import { createMovementCatalogRouter } from '../src/modules/general-data/movement-types/presentation/movement-catalog-router.js';
 import { generalDataPermission, userCatalogPermission, type LegacyUserDirectory } from '../src/modules/general-data/users/domain/user-directory.js';
@@ -32,6 +34,20 @@ const connect: PostgresConnectionFactory = async () => {
     return parameters ? db.query<T>(sql, parameters) : { rows: (await db.exec(sql)).at(-1)?.rows as T[] ?? [] };
   } };
 };
+
+it('continúa el consecutivo guardado aunque cambie el ancho del folio', async () => {
+  const client = await connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('CREATE SCHEMA IF NOT EXISTS tuvansa');
+    await client.query('CREATE TABLE tuvansa.purchase_orders (number text PRIMARY KEY)');
+    await client.query("INSERT INTO tuvansa.purchase_orders VALUES ('OFW0031'), ('OBW09999'), ('OFW00030')");
+    const series = documentSeries('OF', 7, 29);
+    await expect(reserveWebDocumentNumber(client, 'purchase_orders', series)).resolves.toBe('OFW00032');
+  } finally {
+    try { await client.query('ROLLBACK'); } finally { client.release(); }
+  }
+});
 
 const keys = [generalDataPermission, userCatalogPermission, companyPermission, movementCatalogPermission, ...Object.values(movementPermissions)];
 const denied = new Set<string>();

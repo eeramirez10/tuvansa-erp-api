@@ -43,6 +43,7 @@
 @creationSupplier = 35436
 @creationDate = 2026-11-23
 @creationRequestKey = 92bc9c06-bd13-4533-9de7-d2fa4e380ae2
+@sessionCookie = tuvansa_session=sesion-de-prueba
 
 ### Buscar órdenes de compra (modal Buscar)
 GET {{baseUrl}}/purchasing/purchase-orders?orderNumber=OH&page=1&pageSize=25
@@ -204,6 +205,10 @@ Content-Type: application/json
 # Devuelve almacén predeterminado, lista de almacenes y si se debe abrir el selector.
 GET {{baseUrl}}/purchasing/purchase-orders/create
 
+### Alta en Monterrey con OF. El catálogo también ofrece OB.
+GET {{baseUrl}}/purchasing/purchase-orders/create?companyId=2&movementType=OF
+Cookie: {{sessionCookie}}
+
 ### Nueva orden: proveedor por código o nombre
 GET {{baseUrl}}/purchasing/purchase-orders/create/suppliers?q={{creationSupplier}}
 
@@ -212,6 +217,7 @@ GET {{baseUrl}}/purchasing/purchase-orders/create/products?supplierCode={{creati
 
 ### Nueva orden: OK (crea una orden en PostgreSQL de pruebas)
 # Usa las fechas y un código de la lista de almacenes del GET /create.
+# Para Monterrey envía companyId=2 y movementType=OF u OB en el cuerpo JSON.
 # Cambia el UUID para cada alta y consérvalo al reintentarlo.
 POST {{baseUrl}}/purchasing/purchase-orders
 Content-Type: application/json

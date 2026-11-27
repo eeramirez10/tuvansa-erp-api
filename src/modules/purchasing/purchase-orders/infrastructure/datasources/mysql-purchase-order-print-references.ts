@@ -43,12 +43,14 @@ export class MysqlPurchaseOrderPrintReferences {
     if (!found) throw new NotFoundError('Orden de compra');
     const order = found.toPrimitives();
     const local = isLocalPurchaseOrderId(id);
-    const movementCode = !local && /^[A-Z]{2}/.test(order.number) ? order.number.slice(0, 2) : order.number.slice(0, 1);
+    const companyId = order.companyId ?? 1;
+    const movementCode = order.movementType ?? (!local && /^[A-Z]{2}/.test(order.number) ? order.number.slice(0, 2) : order.number.slice(0, 1));
     const [comments, [movementRows], [companyRows], [deliveryRows], [supplierRows], [operatorRows]] = await Promise.all([
       this.orders.getPanel(id, 'comments'),
       queryEffectiveMovementTypes<MovementRow[]>(
-        `SELECT TIREPNAME AS format,TIADHOC AS adHoc FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA=1 AND TIMODULO=6
-         ORDER BY TISEQ LIMIT 1`, [movementCode], { company: 1, modules: [6], codes: [movementCode.toUpperCase()] },
+        `SELECT TIREPNAME AS format,TIADHOC AS adHoc FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA IN (0,?) AND TIMODULO=6
+         ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [movementCode, companyId],
+        { company: companyId, modules: [6], codes: [movementCode.toUpperCase()] },
       ),
       legacyMysqlPool.execute<AddressRow[]>(
         `SELECT CIANAME AS name,CIARFC AS taxId,CIADIR AS street,CIANUMEXT AS number,CIACOLONIA AS neighborhood,
@@ -56,8 +58,8 @@ export class MysqlPurchaseOrderPrintReferences {
       ),
       legacyMysqlPool.execute<AddressRow[]>(
         `SELECT CATDESCR AS name,CATDIR AS street,CATNUMEXT AS number,CATCOLONIA AS neighborhood,CATCD AS city,CATEDO AS state,CATCP AS postal
-         FROM FALMCAT WHERE CATALM=? AND CATTIPO='' AND CATMULTICIA IN (0,1) ORDER BY CATMULTICIA DESC,CATSEQ LIMIT 1`,
-        [order.warehouse],
+         FROM FALMCAT WHERE CATALM=? AND CATTIPO='' AND CATMULTICIA IN (0,?) ORDER BY CATMULTICIA DESC,CATSEQ LIMIT 1`,
+        [order.warehouse, companyId],
       ),
       legacyMysqlPool.execute<AddressRow[]>(
         'SELECT PRVNOM AS name,PRVDIR AS street,PRVCOLONIA AS neighborhood,PRVCD AS city,PRVEDO AS state,PRVCP AS postal FROM FPRV WHERE PRVSEQ=?',
@@ -108,7 +110,7 @@ export class MysqlPurchaseOrderPrintReferences {
     const details = {
       reportName, company: address(companyRows[0]), delivery: address(deliveryRows[0]), supplier: address(supplierRows[0]),
       orderedBy: clean(operatorRows[0]?.requested), approvedBy: clean(operatorRows[0]?.approved),
-      branchName: reportName === 'QTUVANSA004' ? 'SUC. MEXICO' : clean(deliveryRows[0]?.name),
+      branchName: companyId === 1 && reportName === 'QTUVANSA004' ? 'SUC. MEXICO' : clean(deliveryRows[0]?.name),
       termDays: typeof terms === 'number' || (typeof terms === 'string' && terms.trim()) ? Number(terms) : undefined,
       requisition: order.supplierOrderNumber,
       currency: clean(summary?.currencyName) || order.lines[0]?.currencyName,

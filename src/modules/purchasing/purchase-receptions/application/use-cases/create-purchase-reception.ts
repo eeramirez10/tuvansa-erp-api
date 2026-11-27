@@ -65,6 +65,7 @@ export class CreatePurchaseReception {
     else if (!reason && lines.length === 0) reason = 'La orden de compra no tiene partidas disponibles para recibir.';
     return {
       id: order.id, number: order.number, supplier: order.supplier, revision, legacyVersion,
+      companyId, movementType: context.series?.code ?? null,
       canWrite: reason === null, reason, warehouses, defaults, lines,
       pedimentoAvailable: context.pedimentoAvailable ?? false,
       canRetireCompletedOrder: policy.canRetireCompletedOrder,

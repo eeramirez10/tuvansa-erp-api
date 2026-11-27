@@ -1,6 +1,8 @@
 import type { RequestHandler } from 'express';
 import type { MysqlPurchaseOrderPrintReferences } from '../../infrastructure/datasources/mysql-purchase-order-print-references.js';
 import { z } from 'zod';
+import { documentBranchQuery, requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
+import { movementCodePattern } from '../../../../general-data/movement-types/domain/document-series.js';
 import type { GetPurchaseOrderByNumber } from '../../application/use-cases/get-purchase-order-by-number.js';
 import type { GetPurchaseOrderPanel } from '../../application/use-cases/get-purchase-order-panel.js';
 import type { GetPurchaseOrder } from '../../application/use-cases/get-purchase-order.js';
@@ -131,7 +133,10 @@ const createDate = dateSchema.refine((date) => {
 }, 'Fecha inválida.');
 const percentage = scaledNumber(2).refine((value) => value >= 0 && value <= 100, 'El porcentaje debe estar entre 0 y 100.');
 const charge = scaledNumber(2).refine((value) => value >= 0, 'El importe debe ser mayor o igual a cero.');
+const movementType = z.string().trim().toUpperCase().regex(movementCodePattern).optional();
+const creationQuery = documentBranchQuery.extend({ movementType });
 const createSchema = z.object({
+  movementType,
   requestKey: z.string().uuid().toLowerCase(),
   supplierCode,
   supplierOrderNumber: z.string().trim().max(30).toUpperCase(),
@@ -303,26 +308,36 @@ export class PurchaseOrdersController {
     } catch (error) { next(error); }
   };
 
-  getCreation: RequestHandler = async (_request, response, next) => {
-    try { response.json({ data: await this.createOrder.get() }); } catch (error) { next(error); }
+  getCreation: RequestHandler = async (request, response, next) => {
+    try {
+      const query = creationQuery.parse(request.query);
+      response.json({ data: await this.createOrder.get(requireDocumentBranch(query.companyId, response), query.movementType) });
+    } catch (error) { next(error); }
   };
 
   searchCreationSuppliers: RequestHandler = async (request, response, next) => {
     try {
-      const { q } = productQuery.parse(request.query);
-      response.json({ data: await this.createOrder.suppliers(q) });
+      const { q, companyId, movementType } = creationQuery.extend(productQuery.shape).parse(request.query);
+      response.json({ data: await this.createOrder.suppliers(q, requireDocumentBranch(companyId, response), movementType) });
     } catch (error) { next(error); }
   };
 
   searchCreationProducts: RequestHandler = async (request, response, next) => {
     try {
-      const { q, supplierCode: code } = productQuery.extend({ supplierCode }).parse(request.query);
+      const { q, supplierCode: code, companyId } = documentBranchQuery.extend({ ...productQuery.shape, supplierCode }).parse(request.query);
+      requireDocumentBranch(companyId, response);
       response.json({ data: await this.createOrder.products(code, q) });
     } catch (error) { next(error); }
   };
 
   create: RequestHandler = async (request, response, next) => {
-    try { response.status(201).json({ data: await this.createOrder.save(createSchema.parse(request.body)) }); }
+    try {
+      const { companyId } = documentBranchQuery.parse(request.query);
+      const { movementType, ...input } = createSchema.parse(request.body);
+      response.status(201).json({ data: await this.createOrder.save(
+        { ...input, ...(movementType ? { movementType } : {}) }, requireDocumentBranch(companyId, response),
+      ) });
+    }
     catch (error) { next(error); }
   };
 

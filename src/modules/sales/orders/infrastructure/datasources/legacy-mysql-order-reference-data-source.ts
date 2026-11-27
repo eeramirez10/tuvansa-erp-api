@@ -10,23 +10,30 @@ import { catalogProductsById } from '../../../../inventories/products/infrastruc
 import type { OrderAuthorizationCost, OrderReferenceDataSource } from '../../domain/datasources/order-reference-data-source.js';
 import type { CaptureCustomerSearchCriteria, CaptureProductSearchCriteria } from '../../domain/repositories/order-capture-repository.js';
 import { LegacyMysqlOrderCaptureDataSource } from './legacy-mysql-order-capture-data-source.js';
+import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 
 // Read-only reference port. No capture/create/update/delete method is exposed here.
 export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSource {
   private readonly source = new LegacyMysqlOrderCaptureDataSource();
   constructor(private readonly warehouseCodes: readonly string[] = env.SALES_ORDER_WAREHOUSES) {}
-  options() { return this.source.referenceOptions(this.warehouseCodes); }
+  async options(companyId = 1) {
+    const warehouseCodes = companyId === 1 ? this.warehouseCodes : [(await readDocumentBranch(companyId)).warehouse];
+    return this.source.referenceOptions(warehouseCodes, companyId);
+  }
 
   async orderNumberSeries(companyId: number): Promise<OrderNumberSeries> {
-    // Adaptada del alta nativa. La compañía y el módulo identifican el tipo P de México.
+    // Alta nativa MPED/31 y contexto de MMULTICIAS/21. La multicía aporta la clave de pedido.
+    const { orderType } = await readDocumentBranch(companyId);
     const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
       code: string; description: string; counter: number; width: number; taxPercentage: number;
     })[]>(
       `SELECT TICLA AS code,TIDESCR AS description,TINUM AS counter,TICEROS AS width,TIIVA0 AS taxPercentage
-       FROM {{FTIPMV}} mt WHERE TIMULTICIA=? AND TIMODULO=3 AND TICLA='P' ORDER BY TISEQ LIMIT 1`,
-      [companyId], { company: companyId, modules: [3], codes: ['P'] },
+       FROM {{FTIPMV}} mt WHERE TIMULTICIA IN (0,?) AND TIMODULO=3 AND TICLA=?
+       ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`,
+      [companyId, orderType], { company: companyId, modules: [3], codes: [orderType] },
     );
-    if (!movement) throw new ConflictError('Falta configurar el tipo P — PEDIDO MEX.', 'ORDER_MOVEMENT_MISSING');
+    if (!orderType || !movement) throw new ConflictError(
+      `El tipo de pedido ${orderType || '(sin clave)'} no está configurado en el catálogo para esta multicía.`, 'ORDER_MOVEMENT_MISSING');
 
     const code = movement.code.trim().toUpperCase();
     const width = Number(movement.width);
@@ -49,7 +56,9 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number) { return this.source.searchCustomers(criteria, limit); }
   searchProducts(criteria: CaptureProductSearchCriteria, warehouse: string, limit: number) { return this.source.searchProducts(criteria, warehouse, limit); }
   productFamilies() { return this.source.productFamilies(); }
-  product(code: string, warehouse: string, type: string, customerCode: string) { return this.source.product(code,warehouse,type,customerCode); }
+  product(code: string, warehouse: string, type: string, customerCode: string, companyId?: number) {
+    return this.source.product(code, warehouse, type, customerCode, companyId);
+  }
   async canAuthorizeCustomer(id: number): Promise<boolean> {
     const client = await clientCatalogRecord(id);
     if (client?.deleted || client?.blocked === true) return false;

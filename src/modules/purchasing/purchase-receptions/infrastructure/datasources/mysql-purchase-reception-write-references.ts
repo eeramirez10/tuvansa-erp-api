@@ -1,4 +1,6 @@
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
+import { documentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
+import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
@@ -21,6 +23,7 @@ import { purchaseOrderReceiptLines, type PurchaseOrderReceiptEffect } from '../.
 import { pedimentoTariff } from '../../domain/entities/purchase-pedimento.js';
 
 interface ReceiptRules extends RowDataPacket {
+  counter: number; width: number; movementWarehouse: string; movementVat: number;
   fiscalStart: string | null; fiscalEnd: string | null;
   flags: string; plugs: string; defaultWarehouse: string; movement: string; noCosts: number;
   stockSign: number; payableSign: number; invoiceSign: number; policyType: string;
@@ -47,6 +50,8 @@ const supportsPeps = (rules: ReceiptRules) => rules.noCosts === 0
   && [22, 24, 37, 45, 51].every((position) => flag(rules, position))
   && [4, 8, 46, 50, 67, 75, 94].every((position) => !flag(rules, position));
 const hasPhysicalPieces = (value: string) => !/^(?:0+(?:\.0+)?)?$/.test(value.trim());
+const standardReceipt = (rules?: ReceiptRules): rules is ReceiptRules =>
+  !!rules && rules.stockSign === 1 && rules.payableSign === 1 && rules.invoiceSign === 1;
 
 export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionWriteReferences, ReceiptCancellationReferences {
   constructor(
@@ -54,25 +59,29 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     private readonly edits: PostgresPurchaseOrderEdits,
   ) {}
 
-  private async rules(supplierId: number): Promise<ReceiptRules | undefined> {
+  private async rules(companyId: number, supplierId: number): Promise<ReceiptRules | undefined> {
+    const branch = await readDocumentBranch(companyId);
+    if (!branch.receptionType) return undefined;
     const supplier = await supplierCatalogRecord(supplierId);
     if (supplier?.deleted) return undefined;
     const source = supplier ? '' : 'JOIN FPRV S ON S.PRVSEQ=?';
     const supplierFields = supplier ? '' : `,S.PRVTOLERANCIA AS tolerance,S.PRVPLAZO AS terms,S.PRVCTA AS supplierAccount,
       S.PRVINTERCIA AS betweenCompanies,S.PRVRETIVA AS withheldVat,S.PRVRETISR AS withheldIsr`;
     const [rows] = await queryEffectiveMovementTypes<ReceiptRules[]>(
-      `SELECT C.CIACOMPORTA AS flags,C.CIAPLUGS AS plugs,C.CIANOCOSTOS AS noCosts,ROOT.CATMCIAALM AS defaultWarehouse,
+      `SELECT C.CIACOMPORTA AS flags,C.CIAPLUGS AS plugs,C.CIANOCOSTOS AS noCosts,
+         M.TINUM AS counter,M.TICEROS AS width,TRIM(M.TIALM) AS movementWarehouse,M.TIIVA0 AS movementVat,
+         ? AS defaultWarehouse,
          CAST(NULLIF(C.CIAFI,'1900-12-31') AS DATE) AS fiscalStart,
          CAST(NULLIF(C.CIAFF,'1900-12-31') AS DATE) AS fiscalEnd,
          M.TICLA AS movement, M.TIAFINV AS stockSign, M.TIAFCXC AS payableSign, M.TIAFVTS AS invoiceSign,
          C.CIAPOLIZACONT AS policyType, M.TICONTA AS accountMode, M.TICUENTA AS movementAccount,
          C.CIATASAIVA AS vatRate,C.CIACTAIVAC AS vatAccount,C.CIACTAIVAC2 AS alternateVatAccount
          ${supplierFields}
-       FROM FCIA C JOIN FALMCAT ROOT ON ROOT.CATKEY='CIA1' AND ROOT.CATCOD='1'
-       JOIN {{FTIPMV}} M ON M.TICLA=ROOT.CATMCIATMR AND M.TIMULTICIA=1 AND M.TIMODULO=7
+       FROM FCIA C JOIN {{FTIPMV}} M ON M.TICLA=? AND M.TIMULTICIA IN (0,?) AND M.TIMODULO=7
        ${source}
-       WHERE C.CIASEQ=1 AND C.CIAALIAS='TUVANSA' ORDER BY ROOT.CATSEQ,M.TISEQ LIMIT 1`,
-      supplier ? [] : [supplierId], { company: 1, modules: [7] },
+       WHERE C.CIASEQ=1 AND C.CIAALIAS='TUVANSA' ORDER BY M.TIMULTICIA DESC,M.TISEQ LIMIT 1`,
+      [branch.warehouse, branch.receptionType, companyId, ...(supplier ? [] : [supplierId])],
+      { company: companyId, modules: [7], codes: [branch.receptionType] },
     );
     const rules = rows[0];
     return rules && supplier ? {
@@ -173,7 +182,10 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const source = PurchaseOrder.create(base);
     const updated = stored ? source.withEditedLines(stored, true) : source;
     const order = (change ? updated.withSupplier(change.supplier, change.supplierParameter) : updated).toPrimitives();
-    const [rules, warehouses] = await Promise.all([this.rules(order.supplier.id), this.capture.creationWarehouses()]);
+    const [rules, branchWarehouses] = await Promise.all([this.rules(companyId, order.supplier.id), this.capture.creationWarehouses(companyId)]);
+    const warehouses = rules?.movementWarehouse
+      ? branchWarehouses.filter(item => item.code === rules.movementWarehouse)
+      : branchWarehouses;
     const policy = {
       receiveAssigned: rules ? flag(rules, 68) : true,
       supplierTolerancePercent: rules?.tolerance ?? 0,
@@ -186,10 +198,10 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const defaults = { receivedAt, warehouse: defaultWarehouse ?? warehouses[0]?.code ?? '' };
     let reason: string | null = null;
     let pedimentoAvailable = false;
-    if (companyId !== 1 || orderRules.companyId !== companyId) reason = 'La orden pertenece a otra compañía.';
+    if (orderRules.companyId !== companyId) reason = 'La orden pertenece a otra multicía.';
     else if (stored && stored.legacyVersion !== version) reason = 'La orden cambió en PROSCAI.';
-    else if (!rules || rules.movement !== 'RA' || rules.stockSign !== 1 || rules.payableSign !== 1 || rules.invoiceSign !== 1) {
-      reason = 'El tipo de movimiento de recepción de TUVANSA no está disponible.';
+    else if (!standardReceipt(rules)) {
+      reason = 'Falta un tipo de recepción en el catálogo para esta multicía con entradas de inventario, CxP y compras.';
     } else if (!defaults.warehouse) reason = 'No hay un almacén disponible para la recepción.';
     else if ((stored?.comments?.fields.currencyId ?? orderRules.currencyId) > 1 || rules.betweenCompanies || rules.withheldVat || rules.withheldIsr) {
       reason = 'La orden requiere una recepción en moneda extranjera, intercompañía o con retenciones.';
@@ -213,9 +225,14 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
         && hasPhysicalPieces(line.piecesAssignment))) reason = 'La recepción PEPS contiene partidas con piezas físicas.';
       if (this.postsAccounting(rules) && !validAccount(rules.supplierAccount)) reason = 'El proveedor no tiene cuenta contable.';
     }
+    const series = standardReceipt(rules) ? documentSeries(rules.movement, Number(rules.width), Number(rules.counter), true) : undefined;
+    const legacyVersion = createHash('sha256').update(JSON.stringify([
+      version, change?.revision ?? 0, companyId, series?.code, rules?.movementWarehouse,
+      rules?.movementVat, rules?.stockSign, rules?.payableSign, rules?.invoiceSign,
+    ])).digest('hex');
     return {
       order, defaults, policy, reason, revision: stored?.revision ?? 0, sourceVersion: version,
-      legacyVersion: change ? createHash('sha256').update(`${version}/supplier/${change.revision}`).digest('hex') : version,
+      legacyVersion, ...(series ? { series } : {}),
       supplierRevision: change?.revision ?? 0, amountInWords: stored?.amountInWords ?? null,
       warehouses: warehouses.map(({ code, description }) => ({ code, name: description })),
       pedimentoAvailable: !reason && pedimentoAvailable,
@@ -243,8 +260,13 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
 
   async posting(context: PurchaseReceptionWriteContext, input: PurchaseReceptionCreateInput, effect: PurchaseOrderReceiptEffect): Promise<PurchaseReceptionPosting> {
     const { order } = context;
-    const rules = await this.rules(order.supplier.id);
-    if (!rules) throw unsupported('No está disponible la configuración de recepción de TUVANSA.');
+    const companyId = order.companyId ?? 1;
+    const rules = await this.rules(companyId, order.supplier.id);
+    if (!standardReceipt(rules) || rules.movement !== context.series?.code
+      || (rules.movementWarehouse && input.warehouse !== rules.movementWarehouse)) {
+      throw unsupported('Cambió el tipo de recepción de la multicía. Vuelve a abrir la captura.');
+    }
+    const series = documentSeries(rules.movement, Number(rules.width), Number(rules.counter), true);
     const { receivedAt, warehouse, supplierReference, pedimento } = input;
     if (pedimento && !supportsPeps(rules)) throw unsupported('La compañía no tiene habilitada la recepción con pedimento y PEPS.');
     if (!rules.fiscalStart || !rules.fiscalEnd || receivedAt < rules.fiscalStart || receivedAt > rules.fiscalEnd) {
@@ -308,7 +330,9 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
       };
     });
     const discount = money(subtotal - net);
-    const tax = money(baseVat * order.taxPercentage / 100);
+    // MRECEP/201 applies the selected movement's IVA to the receipt.
+    const taxPercentage = rules.movementVat;
+    const tax = money(baseVat * taxPercentage / 100);
     const total = money(money(subtotal) - discount + tax);
     if (total < 0 || !Number.isFinite(total)) throw unsupported('El importe de la recepción no es válido.');
     const due = new Date(receivedAt + 'T00:00:00Z');
@@ -317,7 +341,7 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const payable = total > 0 ? { amount: total, currencyId: 1, exchangeRate: 1, dueAt } : null;
     let accounting: PurchaseReceptionPosting['accounting'] = null;
     if (payable && this.postsAccounting(rules)) {
-      const vatAccount = order.taxPercentage === rules.vatRate ? rules.vatAccount : rules.alternateVatAccount;
+      const vatAccount = taxPercentage === rules.vatRate ? rules.vatAccount : rules.alternateVatAccount;
       if (!validAccount(rules.supplierAccount) || (tax > 0 && !validAccount(vatAccount)) || !rules.policyType.trim()) {
         throw unsupported('Falta una cuenta contable de proveedor, IVA o tipo de póliza.');
       }
@@ -333,22 +357,23 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
       };
     }
     return {
-      lines, payable, accounting,
+      lines, payable, accounting, series,
       document: {
+        companyId, movementType: rules.movement,
         orderNumber: order.number, supplierReference, supplier: order.supplier, department: order.department, warehouse,
         branch: order.branch, status: '', cancelled: false, dates: { receivedAt, dueAt, orderedAt: order.dates.orderedAt },
         ...(pedimento ? { pedimento } : {}),
         delayDays: 0, classifications: order.classifications, discountPercentages: order.discountPercentages,
         totals: {
           units: amount(units, 3), pieces: 0, subtotal: money(subtotal), discount, freight: 0, insurance: 0,
-          other: 0, otherLabel: '', exciseTax: 0, taxPercentage: order.taxPercentage, tax, withholdingTax: 0, total,
+          other: 0, otherLabel: '', exciseTax: 0, taxPercentage, tax, withholdingTax: 0, total,
           balance: payable?.amount ?? 0,
         },
       },
       movement: {
         date: receivedAt, reference: order.number, reference2: supplierReference,
         warehouse, supplierCode: order.supplier.code, customerCode: '', customerName: '',
-        type: rules.movement, status: 0, company: 1, inventoryFlag: 1, billingFlag: 2,
+        type: rules.movement, status: 0, company: companyId, inventoryFlag: 1, billingFlag: 2,
       },
     };
   }

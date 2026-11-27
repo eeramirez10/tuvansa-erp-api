@@ -20,6 +20,7 @@ import { ApplicationError } from '../../../../../shared/domain/errors/applicatio
 import { readSalesRemissions } from '../../../invoicing/infrastructure/datasources/postgres-sales-remissions.js';
 import { salesTicketConversionSql } from '../../../invoicing/infrastructure/datasources/sales-ticket-conversion-reads.js';
 import { compareOrders, matchesOrder } from './order-overlay-filter.js';
+import type { OrderNumberSeries } from '../../domain/entities/order-number-series.js';
 
 type LegacyRead = Pick<OrdersDataSource,'findById'|'findByNumber'|'search'|'findAdjacent'|'customerExists'>;
 const localDocument = (row: OrderOverlay): OrderProps => ({...row.document,warehouse:normalizeOrderWarehouse(row.document.warehouse),storage:{source:'postgres',legacyId:row.base?.id ?? null,revision:row.revision}});
@@ -76,7 +77,7 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
   customerExists(id: number) { return this.legacy.customerExists(id); }
   async options(companyId = 1) {
     const [options, series] = await Promise.all([
-      this.references.options(), this.references.orderNumberSeries(companyId),
+      this.references.options(companyId), this.references.orderNumberSeries(companyId),
     ]);
     const { code, description, taxPercentage } = series;
     return { ...options, types: [{ code, description, taxPercentage, nextNumber: await this.local.previewNumber(series) }] };
@@ -85,12 +86,15 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
   searchCustomers(criteria: Parameters<OrderReferenceDataSource['searchCustomers']>[0], limit: number) { return this.references.searchCustomers(criteria, limit); }
   searchProducts(criteria: Parameters<OrderReferenceDataSource['searchProducts']>[0], warehouse: string, limit: number) { return this.references.searchProducts(criteria, normalizeOrderWarehouse(warehouse), limit); }
   productFamilies() { return this.references.productFamilies(); }
-  product(code: string, warehouse: string, type: string, customerCode: string) { return this.references.product(code,normalizeOrderWarehouse(warehouse),type,customerCode); }
+  product(code: string, warehouse: string, type: string, customerCode: string, companyId = 1) {
+    return this.references.product(code, normalizeOrderWarehouse(warehouse), type, customerCode, companyId);
+  }
 
-  private async prepareLines(lines: CaptureLine[], customer: CaptureCustomer, warehouse: string, exchangeRate: number) {
+  private async prepareLines(lines: CaptureLine[], customer: CaptureCustomer, warehouse: string, exchangeRate: number,
+    type: string, companyId: number) {
     const prepared = [];
     for (const input of lines) {
-      const product = await this.references.product(input.productCode,warehouse,'P',customer.code);
+      const product = await this.references.product(input.productCode, warehouse, type, customer.code, companyId);
       const currencyId = input.currencyId ?? product.currencyId;
       if (input.price < captureMinimumPrice(product,currencyId,exchangeRate)) {
         throw new ConflictError(`No se puede vender ${product.code} abajo del costo`, 'ORDER_PRICE_BELOW_COST');
@@ -111,21 +115,22 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
       exchangeRate:1,boxes:0,branch:values.branch ?? 0,collectionCurrency:captureCurrencyName(captureLineCurrencyId),orderDiscounts:[0,0,0,0],commission:0,noPartialDeliveries:false,
       transportation:'',deliveryAddress:['','',''],contact:'',additionalComments:'',documentKind:'order',lines};
   }
-  private async prepareCreation(source: CaptureInput, original?: OrderProps) {
+  private async prepareCreation(source: CaptureInput, series: OrderNumberSeries, original?: OrderProps) {
     const input = {...source,warehouse:normalizeOrderWarehouse(source.warehouse)};
+    const companyId = input.companyId ?? 1;
     const customer = await this.references.customer(input.customerCode);
     requireCustomer(customer.id);
     if (original && customer.id !== original.customer.id) {
       throw new ConflictError('El código del cliente ya no corresponde al documento original.', 'ORDER_DUPLICATE_CUSTOMER_CHANGED');
     }
-    const options = await this.references.options();
+    const options = await this.references.options(companyId);
     const agent = options.agents.find(item => item.code === input.agentCode);
     if (!options.warehouses.some(w=>w.code===input.warehouse) || !agent) {
       throw new ConflictError('Almacén o agente no válido.', 'ORDER_REFERENCE_INVALID');
     }
     const currencyId = captureCurrencyId(input.collectionCurrency);
     const documentCurrencyId = input.collectionCurrency === 'DOLARES' ? 1 : 0;
-    const prepared = await this.prepareLines(input.lines,customer,input.warehouse,input.exchangeRate);
+    const prepared = await this.prepareLines(input.lines, customer, input.warehouse, input.exchangeRate, series.code, companyId);
     if (original && prepared.some(({product}, index) =>
       product.id !== original.lines[index]?.productId || product.unit.trim() !== original.lines[index].unit.trim())) {
       throw new ConflictError('Cambió el producto o la unidad de una partida del origen.', 'ORDER_DUPLICATE_PRODUCT_CHANGED');
@@ -135,7 +140,6 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     }
     const totals = captureTotals(prepared,currencyId,input.exchangeRate,input.orderDiscounts);
     if (!Number.isFinite(totals.total) || totals.total > 999999999) throw new ConflictError('El total excede el límite de captura.');
-    const companyId = input.companyId ?? 1;
     const build = async (id: number, number?: string): Promise<OrderProps> => {
       if (!number) throw new ConflictError('No se pudo asignar el folio del pedido.', 'ORDER_NUMBER_UNAVAILABLE');
       const lines = prepared.map(({input:l,product:p},index)=>({id:index+1,productId:p.id,productCode:p.code,description:p.description,
@@ -143,7 +147,7 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
         price:roundCapturePrice(convertCaptureAmount(l.price,l.currencyId ?? p.currencyId,currencyId,input.exchangeRate)),
         sourcePrice:l.price,sourceCurrencyId:l.currencyId ?? p.currencyId,classCode:'',currencyId:documentCurrencyId,
         piecesAssignment:'',discount:l.discount,publicPrice:roundCapturePrice(convertCaptureAmount(p.price,p.currencyId,currencyId,input.exchangeRate)),sku:'',color:'',size:''}));
-      return {id,number,companyId,customerOrderNumber:input.customerOrderNumber,customer:{id:customer.id,code:customer.code,name:customer.name},
+      return {id,number,companyId,movementType:series.code,customerOrderNumber:input.customerOrderNumber,customer:{id:customer.id,code:customer.code,name:customer.name},
         documentKind:input.documentKind,status:'',fulfilledAmount:0,branch:input.branch,department:input.department,
         dates:{orderedAt:input.orderedAt,from:input.from,dueAt:input.dueAt},attention:original ? agent.name : customer.agentName,termsDays:input.termsDays,
         authorization:'',initial:input.initial,warehouse:input.warehouse,currencyId:documentCurrencyId,exchangeRate:input.exchangeRate,minimumFulfillmentPercentage:0,
@@ -163,10 +167,14 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
   async create(values: CaptureInput | OrderCreateValues): Promise<Order> {
     this.writable();
     const input = 'customerCode' in values ? values : await this.fromClassic(values);
-    const { build } = await this.prepareCreation(input);
+    const series = await this.references.orderNumberSeries(input.companyId ?? 1);
+    if ('customerCode' in values && input.typeCode !== series.code) {
+      throw new ConflictError('El tipo de pedido cambió para esta multicía. Vuelve a abrir la captura.', 'ORDER_MOVEMENT_CHANGED');
+    }
+    const { build } = await this.prepareCreation(input, series);
     const explicitNumber = 'number' in values ? values.number : undefined;
     if (explicitNumber && await this.numberExists(explicitNumber)) throw new ConflictError('El número ya existe.', 'ORDER_NUMBER_EXISTS');
-    const numbering = explicitNumber ?? await this.references.orderNumberSeries(input.companyId ?? 1);
+    const numbering = explicitNumber ?? series;
     return this.created(await this.local.create(build, numbering));
   }
 
@@ -186,18 +194,18 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     const lines = order.lines.filter(line => line.ordered !== 0);
     const source = { ...order, lines };
     const input = duplicateCaptureInput(source, companyId, date, discounts);
-    const { build, totals, prepared } = await this.prepareCreation(input, source);
+    const series = await this.references.orderNumberSeries(companyId);
+    const { build, totals, prepared } = await this.prepareCreation(input, series, source);
     const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
     const sourceVersion = hash(order);
-    const revision = hash([sourceVersion, input, prepared.map(({product}) => [product.taxPercentage, product.excisePercentage]), totals]);
-    return { order, lines, sourceVersion, revision, input, totals, build, localRevision: local?.revision ?? null };
+    const revision = hash([sourceVersion, input, series, prepared.map(({product}) => [product.taxPercentage, product.excisePercentage]), totals]);
+    return { order, lines, sourceVersion, revision, input, totals, build, series, localRevision: local?.revision ?? null };
   }
 
   async previewDuplicate(id: number, companyId: number): Promise<OrderPanelResult> {
     this.writable();
     const date = todayInMexico();
-    const { order, lines, input, totals, revision } = await this.duplicatePreview(id, companyId, date);
-    const series = await this.references.orderNumberSeries(companyId);
+    const { order, lines, input, totals, revision, series } = await this.duplicatePreview(id, companyId, date);
     await this.local.previewNumber(series);
     return {
       order: { id, number: order.number }, ...orderPanelLabels.duplicate, key: 'duplicate',
@@ -215,12 +223,11 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     if (input.orderedAt !== todayInMexico()) throw duplicateStale();
     const current = await this.duplicatePreview(id, companyId, input.orderedAt);
     if (input.revision !== current.revision) throw duplicateStale();
-    const series = await this.references.orderNumberSeries(companyId);
     if (current.localRevision === null) {
       const original = await this.original(id);
       if (createHash('sha256').update(JSON.stringify(original)).digest('hex') !== current.sourceVersion) throw duplicateStale();
     }
-    return this.created(await this.local.createDuplicate(id, input, current.localRevision, current.build, series));
+    return this.created(await this.local.createDuplicate(id, input, current.localRevision, current.build, current.series));
   }
 
   private async original(id: number) {
@@ -281,7 +288,9 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
               currencyId:commentsReprice && (line.sourceCurrencyId === 1 || line.sourceCurrencyId === 2) ? line.sourceCurrencyId : sourceCurrencyId}));
         const inputs: CaptureLine[] = [];
         for (const l of sourceLines) inputs.push({productCode:await this.references.productCodeById(l.productId),quantity:l.quantity,price:l.price,discount:l.discount ?? 0,currencyId:l.currencyId});
-        const prepared = await this.prepareLines(inputs,customer,doc.warehouse,exchangeRate);
+        const companyId = doc.companyId ?? 1;
+        const type = doc.movementType ?? (await this.references.orderNumberSeries(companyId)).code;
+        const prepared = await this.prepareLines(inputs, customer, doc.warehouse, exchangeRate, type, companyId);
         const totals = captureTotals(prepared,targetCurrencyId,exchangeRate,doc.captureDetails?.orderDiscounts ?? [0,0,0,0]);
         if (!Number.isFinite(totals.total) || totals.total > 999999999) throw new ConflictError('El total excede el límite de captura.');
         const freight = roundAmount(convertCaptureAmount(doc.totals.freight,sourceCurrencyId,targetCurrencyId,exchangeRate));

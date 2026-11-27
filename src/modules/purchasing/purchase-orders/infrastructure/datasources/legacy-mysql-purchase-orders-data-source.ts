@@ -24,6 +24,7 @@ interface IdentityRow extends RowDataPacket {
 }
 
 interface HeaderRow extends IdentityRow {
+  companyId: number;
   supplierOrderNumber: string; supplierId: number;
   supplierCode: string | null; supplierName: string | null; supplierParameter: string; documentType: number;
   status: string; branch: number; department: string; orderedAt: string;
@@ -45,6 +46,7 @@ const classificationsFrom = (row: RowDataPacket) => positions.map((index) => Str
 const selectHeader = `
   FPENC.PESEQ AS id,
   PENUM AS number,
+  FPENC.PEMULTICIA AS companyId,
   PENUMELLOS AS supplierOrderNumber,
   FPENC.PRVSEQ AS supplierId,
   FPRV.PRVCOD AS supplierCode,
@@ -108,6 +110,7 @@ const documentKind = (value: number): PurchaseOrderProps['documentKind'] =>
 const toPurchaseOrder = (row: HeaderRow, lines: PurchaseOrderLine[]): PurchaseOrder => PurchaseOrder.create({
   id: row.id,
   number: row.number,
+  ...(row.companyId > 0 ? { companyId: row.companyId } : {}),
   supplierOrderNumber: row.supplierOrderNumber,
   supplier: { id: row.supplierId, code: row.supplierCode ?? '', name: row.supplierName ?? '' },
   supplierParameter: row.supplierParameter,

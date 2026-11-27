@@ -95,7 +95,7 @@ function payablesSql(tables: PurchaseDocumentTables): string | null {
       r.movement #>> '{header,type}' AS movement_type,r.user_id,r.accounting->>'number' AS policy_number,
       CASE WHEN r.accounting IS NOT NULL THEN r.id END AS policy_id,r.created_at,${receiptCancellation.reference} AS cancellation,
       ${documentation.amount} AS documented_amount,${documentation.reference} AS documentation,false AS historical_documentation,${localPayment}
-    FROM tuvansa.purchase_receptions r ${receiptCancellation.join} ${documentation.join} ${supplier.join} WHERE r.number LIKE 'RW%'`);
+    FROM tuvansa.purchase_receptions r ${receiptCancellation.join} ${documentation.join} ${supplier.join}`);
   const cancellation = expenseCancellationSql(tables.expenseCancellations);
   if (tables.expenses) sources.push(`
     SELECT d.id,d.company_id,d.number,d.supplier_id,d.supplier_code,d.supplier_name,

@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { excludeRemovedPurchaseOrders } from '../../../../../shared/infrastructure/datasources/postgres-purchase-order-removals.js';
@@ -450,17 +451,18 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
         [id],
       );
       items = rowsToItems(rows);
-      const [headers] = await legacyMysqlPool.execute<RowDataPacket[]>(
+      const [headers] = await queryEffectiveMovementTypes<RowDataPacket[]>(
         `SELECT PEPLAZO AS terms, FPENC.PETIPOC AS exchangeRate, PEMONEDA AS currencyId,
           ${currencyName('PEMONEDA')} AS currencyName, FPENC.PEDATE2 AS createdAt, FPENC.PEDATE3 AS modifiedAt,
           PEUSRALTA AS createdBy, PEUSRAUT AS authorizedBy, PECAMBIOS AS changesCount,
           TICOML1 AS label1, TICOML2 AS label2, TICOML3 AS label3, TICOML4 AS label4, TICOML5 AS label5
          FROM FPENC LEFT JOIN FCIA ON FCIA.CIASEQ = 1
-         LEFT JOIN FTIPMV ON FTIPMV.TISEQ = (
-           SELECT TISEQ FROM FTIPMV WHERE TICLA = LEFT(FPENC.PENUM, 1) ORDER BY TISEQ LIMIT 1
+         LEFT JOIN {{FTIPMV}} mv ON mv.TISEQ = (
+           SELECT TISEQ FROM {{FTIPMV}} mt WHERE mt.TICLA=LEFT(FPENC.PENUM,1)
+             AND mt.TIMULTICIA IN (0,FCIA.CIASEQ) AND mt.TIMODULO IN (0,6) ORDER BY mt.TIMODULO DESC,mt.TIMULTICIA DESC,mt.TISEQ LIMIT 1
          )
          WHERE PESEQ = ?`,
-        [id],
+        [id], { company: 1, modules: [0, 6] },
       );
       const header = headers[0];
       if (header) {

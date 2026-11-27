@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { env } from '../../../../../config/env.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -47,11 +48,11 @@ export class MysqlInventoryAdjustmentReferences {
            (${mexicoGlobalPepsCondition}) AS automaticPeps FROM FCIA c
          WHERE CIASEQ=? AND CIAALIAS='TUVANSA' AND SUBSTRING(CIACOMPORTA,37,1)='1' LIMIT 1`, [company],
       ),
-      legacyMysqlPool.execute<(RowDataPacket & References['types'][number])[]>(
-        `SELECT TICLA AS code,TIDESCR AS name,IF(TICLA='TR',0,TIAFINV) AS sign FROM FTIPMV
+      queryEffectiveMovementTypes<(RowDataPacket & References['types'][number])[]>(
+        `SELECT TICLA AS code,TIDESCR AS name,IF(TICLA='TR',0,TIAFINV) AS sign FROM {{FTIPMV}} mt
          WHERE ((TICLA='EI' AND TIAFINV=1) OR (TICLA='SI' AND TIAFINV=-1) OR (TICLA='TR' AND TIAFINV=1 AND TIFISCAL=0))
            AND TIMODULO=2 AND TIMULTICIA IN (0,?) AND TIAFCXC=0 AND TIAFVTS=0 AND TIAFBCS=0 AND TITRASPASOS=0
-         ORDER BY TICLA, TIMULTICIA DESC, TISEQ`, [company],
+         ORDER BY TICLA, TIMULTICIA DESC, TISEQ`, [company], { company, modules: [2], codes: ['EI', 'SI', 'TR'] },
       ),
       legacyMysqlPool.execute<(RowDataPacket & References['warehouses'][number])[]>(
         `SELECT CATALM AS code, CATDESCR AS name FROM FALMCAT

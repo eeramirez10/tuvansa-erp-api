@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { MovementHeader } from '../../domain/entities/inventory-movement.js';
@@ -22,14 +23,14 @@ interface CustomsRow extends MovementPrintCustoms { id: number | string }
 export class InventoryMovementPrintDataSource implements InventoryMovementPrintReferences {
   async settings({ type, company, warehouse }: MovementHeader): Promise<MovementPrintSettings | null> {
     // Derivada de MFACT/21: toma el formato efectivo del tipo de movimiento, dando prioridad a la compañía.
-    const [rows] = await legacyMysqlPool.execute<SettingsRow[]>(
+    const [rows] = await queryEffectiveMovementTypes<SettingsRow[]>(
       `SELECT TRIM(t.TIREPNAME) AS format, t.TIADHOC AS adHoc, c.CIANAME AS companyName,
          c.CIACD AS city, c.CIAEDO AS state,
          (SELECT a.CATDESCR FROM FALMCAT a WHERE a.CATALM=? AND a.CATTIPO=''
           AND a.CATMULTICIA IN (0,c.CIASEQ) ORDER BY a.CATMULTICIA DESC,a.CATSEQ LIMIT 1) AS warehouseName
-       FROM FCIA c JOIN FTIPMV t ON t.TICLA=? AND t.TIMULTICIA IN (0,c.CIASEQ) AND t.TIMODULO=2
+       FROM FCIA c JOIN {{FTIPMV}} t ON t.TICLA=? AND t.TIMULTICIA IN (0,c.CIASEQ) AND t.TIMODULO=2
        WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' ORDER BY t.TIMULTICIA DESC,t.TISEQ LIMIT 1`,
-      [warehouse, type, company],
+      [warehouse, type, company], { company, modules: [2], codes: [type] },
     );
     const row = rows[0];
     if (!row) return null;

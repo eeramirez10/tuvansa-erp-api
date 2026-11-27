@@ -98,7 +98,10 @@ describe('Usuarios y permisos con PostgreSQL aislado', () => {
     expect(result.headers['cache-control']).toBe('no-store');
     await change('post', route, adminCookie).set('Origin', 'https://otro.example').send({}).expect(403);
     const session = await request(app).get('/api/session').set('Cookie', adminCookie).expect(200);
-    expect(session.body.data.capabilities).toEqual({ generalData: true, users: true, authorizeOrders: false });
+    expect(session.body.data.capabilities).toEqual({
+      generalData: true, companyDetails: false, movementTypes: false, users: true, authorizeOrders: false,
+      movementActions: { next: false, previous: false, search: false, create: false, edit: false },
+    });
     const raw = await db.query<{ digest: string }>('SELECT digest FROM tuvansa.web_sessions');
     expect(raw.rows).toContainEqual({ digest: tokenDigest(cookieToken(adminCookie)) });
     expect(raw.rows).not.toContainEqual({ digest: cookieToken(adminCookie) });

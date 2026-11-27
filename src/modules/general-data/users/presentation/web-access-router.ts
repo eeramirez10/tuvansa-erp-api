@@ -59,7 +59,7 @@ export function createWebSessionRouter(access: PostgresWebAccess): Router {
 
 export function createUserDirectoryRouter(access: PostgresWebAccess): Router {
   const router = Router();
-  router.use(noSessionCache, async (req, res, next) => {
+  router.use(['/users', '/permission-groups'], noSessionCache, async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') requireSessionOrigin(req);
     res.locals.actor = await access.requireCatalog(sessionToken(req));
     next();

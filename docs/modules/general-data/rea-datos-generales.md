@@ -1,5 +1,7 @@
 # Datos Generales de PROSCAI México
 
+La implementación web y sus endpoints están en [Datos Generales y Tipos de movimiento](movement-types.md).
+
 ## Sesión y fuentes
 
 El 27 de noviembre de 2026 se abrió `C:\PROSCAI\OMNIS\OMD\OMNIS7.exe`, se eligió **File → Open Library** y se cargó `C:\PROSCAI\proscai_German - pruebas.LBR`. El flujo observado fue **portada → Usuario → Cancelar → Seleccion de multicia → doble clic en MEXICO → Datos Generales**. El botón del inicio abrió **Datos de la empresa** y agregó **Datos generales** al menú superior. **Proscai → Datos Generales** anuncia F10 en el menú nativo. El clic del botón es la entrada comprobada en esta sesión.

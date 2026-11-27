@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { clientCatalogRecord } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
@@ -51,7 +52,7 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
     const warehouse = normalizeOrderWarehouse(order.warehouse);
     const ids = [...new Set(order.lines.filter(({ assigned }) => assigned > 0).map(({ productId }) => productId))];
     const client = await clientCatalogRecord(order.customer.id);
-    const [rows] = await legacyMysqlPool.execute<ReferencesRow[]>(
+    const [rows] = await queryEffectiveMovementTypes<ReferencesRow[]>(
       `SELECT c.CIAFI AS fiscalStart, c.CIAFF AS fiscalEnd, TRIM(cl.CLICOD) AS customerCode,
          COALESCE(cl.CLIMONEDA,1) AS customerCurrency,
          NULLIF(cl.CLIBAJA,'1900-12-31') IS NOT NULL AS blocked, COALESCE(cl.CLISOLOPOS,0)=2 AS posRestricted,
@@ -61,7 +62,7 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
          CASE COALESCE(cl.CLITIPOIVA,0) WHEN 0 THEN m.TIIVA0 WHEN 1 THEN m.TIIVA1 WHEN 2 THEN m.TIIVA2 END AS vat,
          (${mexicoGlobalPepsCondition}) AS automaticPeps
        FROM FCIA c
-       JOIN FTIPMV m ON m.TICLA=c.CIATMFACT AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
+       JOIN {{FTIPMV}} m ON m.TICLA=c.CIATMFACT AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
        LEFT JOIN FCLI cl ON cl.CLISEQ=?
        WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND c.CIATMFACT='FA'
          AND m.TIFISCAL=0 AND m.TIAFINV=-1 AND m.TIAFCXC=1 AND m.TIAFVTS=1 AND m.TICONVERTIR='FE'

@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2';
 import { env } from '../../../../../config/env.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -18,11 +19,12 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
 
   async orderNumberSeries(companyId: number): Promise<OrderNumberSeries> {
     // Adaptada del alta nativa. La compañía y el módulo identifican el tipo P de México.
-    const [[movement]] = await legacyMysqlPool.execute<(RowDataPacket & {
+    const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
       code: string; description: string; counter: number; width: number; taxPercentage: number;
     })[]>(
       `SELECT TICLA AS code,TIDESCR AS description,TINUM AS counter,TICEROS AS width,TIIVA0 AS taxPercentage
-       FROM FTIPMV WHERE TIMULTICIA=? AND TIMODULO=3 AND TICLA='P' ORDER BY TISEQ LIMIT 1`, [companyId],
+       FROM {{FTIPMV}} mt WHERE TIMULTICIA=? AND TIMODULO=3 AND TICLA='P' ORDER BY TISEQ LIMIT 1`,
+      [companyId], { company: companyId, modules: [3], codes: ['P'] },
     );
     if (!movement) throw new ConflictError('Falta configurar el tipo P — PEDIDO MEX.', 'ORDER_MOVEMENT_MISSING');
 

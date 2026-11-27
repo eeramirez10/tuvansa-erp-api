@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -82,7 +83,7 @@ export class MysqlHistoricalReceptionCancellationSource implements HistoricalRec
       this.receptions.findById(receiptId),
       this.movements.findById(receiptId),
       // Adaptada de MRECEP/25–26, /111 y /136–138. Comprueba la configuración actual del flujo.
-      legacyMysqlPool.execute<HistoricalHeaderRow[]>(
+      queryEffectiveMovementTypes<HistoricalHeaderRow[]>(
         `SELECT d.DMONEDA AS currency,d.DTIPOC AS exchangeRate,d.DESCXC AS payableFlag,d.DESFACT AS receivedFlag,
            d.DOTROSTXT='IMPORT' AS importExpense,
            EXISTS(SELECT 1 FROM FCAJAS WHERE CAJRECEPCION=d.DNUM) AS boxes,
@@ -90,10 +91,11 @@ export class MysqlHistoricalReceptionCancellationSource implements HistoricalRec
            EXISTS(SELECT 1 FROM FAX WHERE DSEQ=d.DSEQ AND ATIPMV='K') AS hasCancellation,
            SUBSTRING(c.CIACOMPORTA,37,1)='1' AS multiWarehouse,SUBSTRING(c.CIACOMPORTA,78,1)='1' AS cancellationPolicy,
            SUBSTRING(c.CIAPLUGS,4,1)='X' AND c.CIAPOLIZACONT='3' AS accountingActive,
-           EXISTS(SELECT 1 FROM FTIPMV m WHERE m.TIMULTICIA=1 AND m.TIMODULO=7 AND m.TICLA='RA'
+           EXISTS(SELECT 1 FROM {{FTIPMV}} m WHERE m.TIMULTICIA=1 AND m.TIMODULO=7 AND m.TICLA='RA'
              AND m.TIAFINV=1 AND m.TIAFCXC=1 AND m.TIAFVTS=1) AS configuredType
          FROM FDOC d JOIN FCIA c ON c.CIASEQ=d.DMULTICIA AND c.CIAALIAS='TUVANSA'
          WHERE d.DSEQ=? AND d.DMULTICIA=1 AND d.DEST=0`, [receiptId],
+        { company: 1, modules: [7], codes: ['RA'] },
       ),
       // Adaptada del vínculo FDOC.DREFER → FPENC y FAXINV.AIPED → FPLIN.PLSEQ de MRECEP/25.
       legacyMysqlPool.execute<HistoricalLineRow[]>(

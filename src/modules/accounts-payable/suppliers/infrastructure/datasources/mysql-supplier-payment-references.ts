@@ -1,5 +1,5 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { BankAccountLookup } from '../../../../treasury/banking/domain/entities/bank-account.js';
 import { BankAccountsWithCatalogDataSource } from '../../../../treasury/banking/infrastructure/datasources/bank-accounts-with-catalog-data-source.js';
 import { supplierCatalogRecord } from './postgres-supplier-catalog-data-source.js';
@@ -31,7 +31,7 @@ export class MysqlSupplierPaymentReferences implements SupplierPaymentReferences
     const supplierAccountSql = terms ? '?' : 'TRIM(s.PRVCTA)';
     const settingsParams = terms ? [liability?.code ?? null, terms.accountCode, companyId] : [supplierId, liability?.code ?? null, companyId];
     const [[configuration], bankAccounts] = await Promise.all([
-      legacyMysqlPool.execute<ConfigurationRow[]>(
+      queryEffectiveMovementTypes<ConfigurationRow[]>(
         `SELECT TRIM(c.CIAPOLIZAEGR) AS policyType, TRIM(a.BCOD) AS supplierAccount, TRIM(a.BNOMBRE) AS supplierAccountName
          FROM FCIA c
          ${supplierSource}
@@ -39,16 +39,16 @@ export class MysqlSupplierPaymentReferences implements SupplierPaymentReferences
           AND a.BCIA IN (0,c.CIASEQ) AND a.BMULTICIA IN (0,c.CIASEQ)
          WHERE c.CIASEQ = ? AND c.CIAALIAS = 'TUVANSA' AND TRIM(c.CIAPOLIZAEGR) = '2' ${terms ? '' : 'AND s.PRVINTERCIA=0'}
            AND EXISTS (
-             SELECT 1 FROM FTIPMV t
+             SELECT 1 FROM {{FTIPMV}} t
              WHERE t.TICLA = 'PP' AND t.TIMODULO = 9 AND t.TIMULTICIA IN (0,c.CIASEQ)
                AND t.TIAFCXC = -1 AND t.TIAFBCS = -1 AND t.TIAFINV = 0
            )
            AND EXISTS (
-             SELECT 1 FROM FTIPMV t
+             SELECT 1 FROM {{FTIPMV}} t
              WHERE t.TICLA = c.CIAPOLIZAEGR AND t.TIMODULO = 9 AND t.TIMULTICIA IN (0,c.CIASEQ)
            )
          ORDER BY a.BSEQ LIMIT 2`,
-        settingsParams,
+        settingsParams, { company: companyId, modules: [9], codes: ['PP', '2'] },
       ),
       this.banks(companyId, selectedBankId, lookup),
     ]);

@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type {
@@ -72,9 +73,11 @@ export class MysqlPurchaseReceptionCommentsSource implements PurchaseReceptionCo
   async labels(movementLetter: string): Promise<PurchaseReceptionCommentLines> {
     if (!movementLetter) return lines();
     // ERECEPC#6/0 lee el tipo con la primera letra del folio.
-    const [[row]] = await legacyMysqlPool.execute<(RowDataPacket & CommentLabels)[]>(
+    const [[row]] = await queryEffectiveMovementTypes<(RowDataPacket & CommentLabels)[]>(
       `SELECT TICOML1 AS line1,TICOML2 AS line2,TICOML3 AS line3,TICOML4 AS line4,TICOML5 AS line5
-       FROM FTIPMV WHERE TICLA=? ORDER BY TISEQ LIMIT 1`, [movementLetter],
+       FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA IN (0,1) AND TIMODULO IN (0,7)
+       ORDER BY TIMODULO DESC,TIMULTICIA DESC,TISEQ LIMIT 1`,
+      [movementLetter], { company: 1, modules: [0, 7], codes: [movementLetter.toUpperCase()] },
     );
     return lines(row);
   }

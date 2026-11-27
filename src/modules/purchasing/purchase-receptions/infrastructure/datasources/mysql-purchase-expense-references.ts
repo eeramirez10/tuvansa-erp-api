@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import {
@@ -34,17 +35,17 @@ const observedTaxAccounts: Record<ExpenseTax, string> = {
 export class MysqlPurchaseExpenseReferences implements ExpenseReferences {
   async settings(companyId: number): Promise<ExpenseSettings | null> {
     if (companyId !== 1) return null;
-    const [rows] = await legacyMysqlPool.execute<SettingsRow[]>(
+    const [rows] = await queryEffectiveMovementTypes<SettingsRow[]>(
       `SELECT c.CIAFI AS fiscalStart,c.CIAFF AS fiscalEnd,
          t.TIIVA0 AS vat0,t.TIIVA1 AS vat1,t.TIIVA2 AS vat2,
          TRIM(c.CIACTAIVAPAGOACRDE) AS vat,TRIM(c.CIACTARETIVADE) AS vatWithholding,
          TRIM(c.CIACTARETISRDE) AS incomeWithholding
-       FROM FCIA c JOIN FTIPMV t ON t.TICLA='GA' AND t.TIMULTICIA=c.CIASEQ AND t.TIMODULO=7
+       FROM FCIA c JOIN {{FTIPMV}} t ON t.TICLA='GA' AND t.TIMULTICIA=c.CIASEQ AND t.TIMODULO=7
        WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND SUBSTRING(c.CIAPLUGS,4,1)='X'
          AND t.TIAFCXC=1 AND t.TIAFBCS=0 AND t.TIFISCAL=1 AND TRIM(c.CIAPOLIZACONT)='3'
-         AND EXISTS (SELECT 1 FROM FTIPMV p WHERE p.TICLA='3' AND p.TIMODULO=9
+         AND EXISTS (SELECT 1 FROM {{FTIPMV}} p WHERE p.TICLA='3' AND p.TIMODULO=9
            AND p.TIMULTICIA IN (0,c.CIASEQ) AND p.TIFISCAL=0)
-       ORDER BY t.TISEQ LIMIT 1`, [companyId],
+       ORDER BY t.TISEQ LIMIT 1`, [companyId], { company: companyId, modules: [7, 9], codes: ['GA', '3'] },
     );
     const row = rows[0];
     if (!row || row.fiscalStart < '1901-01-01' || row.fiscalEnd < row.fiscalStart) return null;

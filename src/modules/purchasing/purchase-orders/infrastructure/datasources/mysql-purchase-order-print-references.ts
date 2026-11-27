@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
@@ -45,8 +46,9 @@ export class MysqlPurchaseOrderPrintReferences {
     const movementCode = !local && /^[A-Z]{2}/.test(order.number) ? order.number.slice(0, 2) : order.number.slice(0, 1);
     const [comments, [movementRows], [companyRows], [deliveryRows], [supplierRows], [operatorRows]] = await Promise.all([
       this.orders.getPanel(id, 'comments'),
-      legacyMysqlPool.execute<MovementRow[]>(
-        "SELECT TIREPNAME AS format,TIADHOC AS adHoc FROM FTIPMV WHERE TICLA=? AND TIMULTICIA=1 AND TIMODULO=6 ORDER BY TISEQ LIMIT 1", [movementCode],
+      queryEffectiveMovementTypes<MovementRow[]>(
+        `SELECT TIREPNAME AS format,TIADHOC AS adHoc FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA=1 AND TIMODULO=6
+         ORDER BY TISEQ LIMIT 1`, [movementCode], { company: 1, modules: [6], codes: [movementCode.toUpperCase()] },
       ),
       legacyMysqlPool.execute<AddressRow[]>(
         `SELECT CIANAME AS name,CIARFC AS taxId,CIADIR AS street,CIANUMEXT AS number,CIACOLONIA AS neighborhood,

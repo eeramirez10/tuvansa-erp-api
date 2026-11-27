@@ -5,6 +5,10 @@ import { expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { env } from '../src/config/env.js';
 import { webAccess } from '../src/modules/general-data/users/users-module.js';
+import { movementDefaults } from '../src/modules/general-data/movement-types/domain/movement-type.js';
+import {
+  movementTypeMigrations, postgresMovementTypes,
+} from '../src/modules/general-data/movement-types/infrastructure/datasources/postgres-movement-types.js';
 import { ConvertSalesTicket } from '../src/modules/sales/invoicing/application/use-cases/convert-sales-ticket.js';
 import { CreateInvoiceFromOrder } from '../src/modules/sales/invoicing/application/use-cases/create-invoice-from-order.js';
 import type { SalesTicketConversionDataSource, SalesTicketConversionSettings, SalesTicketConversionSource } from '../src/modules/sales/invoicing/domain/datasources/sales-ticket-conversion-data-source.js';
@@ -13,6 +17,7 @@ import { PostgresSalesRemissions } from '../src/modules/sales/invoicing/infrastr
 import type { OrderProps } from '../src/modules/sales/orders/domain/entities/order.js';
 import { PostgresOrderOverlayDataSource } from '../src/modules/sales/orders/infrastructure/datasources/postgres-order-overlay-data-source.js';
 import type { PostgresConnectionFactory } from '../src/shared/infrastructure/database/postgres-pool.js';
+import { migratePostgres } from '../src/shared/infrastructure/datasources/postgres-schema.js';
 
 const runtime = vi.hoisted(() => ({
   connect: vi.fn<PostgresConnectionFactory>(), enabled: true,
@@ -32,13 +37,14 @@ vi.mock('../src/shared/infrastructure/database/legacy-mysql-pool.js', () => ({
   legacyMysqlPool: { query: async (sql: string) => {
     if (sql.includes('FROM FBENC WHERE BCOD IN')) return [[], []];
     throw new Error('Unexpected legacy query');
-  }, execute: async (sql: string) => {
+  }, execute: async (sql: string, values?: unknown[]) => {
     if (sql.startsWith('SELECT') && sql.includes('FROM FPENC')) return [[], []];
     if (sql.includes('AS onHand') && sql.includes('FROM FINV I LEFT JOIN FALM')) {
       return [[{ productId: 7, unit: 'PZ', onHand: 20, assigned: 0 }], []];
     }
-    if (sql.includes('JOIN FTIPMV fe') && sql.startsWith('SELECT')) {
-      return [runtime.enabled ? [runtime.fiscal ?? { fiscalStart: null, fiscalEnd: null }] : [], []];
+    if (sql.includes('fe.TICLA=fa.TICONVERTIR') && sql.startsWith('SELECT')) {
+      const convertTo = sql.includes('edits.TICONVERTIR') ? values?.[4] : 'FE';
+      return [runtime.enabled && convertTo === 'FE' ? [runtime.fiscal ?? { fiscalStart: null, fiscalEnd: null }] : [], []];
     }
     if (sql.includes('FROM FCIA') && sql.includes('SUBSTRING(CIAPLUGS,4,1)')) {
       return [runtime.fiscal ? [runtime.fiscal] : [], []];
@@ -326,9 +332,11 @@ it('captura, autoriza, remite parcialmente y factura un pedido con tres sesiones
 it('convierte una FAW en Facturación y conserva la remisión, el surtido y el cargo de origen', async () => {
   const db = new PGlite();
   let failCommit = false;
+  let failMovementRead = false;
   const connect: PostgresConnectionFactory = async () => ({
     async query<T extends object>(sql: string, values?: unknown[]) {
       if (sql === 'COMMIT' && failCommit) { failCommit = false; throw new Error('Injected interruption after writing the conversion'); }
+      if (failMovementRead && sql.includes('FROM tuvansa.movement_types')) throw new Error('Movement catalog unavailable');
       if (values) return db.query<T>(sql, values);
       const results = await db.exec(sql);
       return { rows: (results.at(-1)?.rows ?? []) as T[] };
@@ -339,6 +347,7 @@ it('convierte una FAW en Facturación y conserva la remisión, el surtido y el c
   runtime.enabled = true;
   runtime.fiscal = currentFiscal();
   try {
+    await migratePostgres(await connect(), movementTypeMigrations);
     const { invoice, order } = await postFirstRemission(connect);
     const api = request(createApp((_request, _response, next) => next()));
     const path = previewPath(invoice.id);
@@ -351,6 +360,19 @@ it('convierte una FAW en Facturación y conserva la remisión, el surtido y el c
     const conversionCount = async () => (await db.query<{ total: number }>('SELECT count(*)::int AS total FROM tuvansa.sales_ticket_conversions')).rows[0]?.total;
 
     await api.get(previewPath(invoice.id + 1)).expect(404);
+    const movement = { id: 26, company: 1, module: 4, code: 'FA', lastFolio: 0,
+      revision: 0, updatedAt: null, updatedBy: null, settings: { ...movementDefaults, description: 'Remisión', convertTo: 'FE' } };
+    const catalogEdit = (revision: number, convertTo: string) => postgresMovementTypes.mutate('qa', randomUUID(),
+      { action: 'edit', id: movement.id, revision, settings: { convertTo } }, async () => [movement]);
+    const edit = await catalogEdit(0, 'XX');
+    const configuredOff = await api.get(path).expect(200);
+    expect(configuredOff.body.data).toMatchObject({ readOnly: true, ticketConversion: { version: null } });
+    await catalogEdit(edit.revision, 'FE');
+    failMovementRead = true;
+    const unavailable = await api.get(path).expect(503);
+    expect(unavailable.body.error.code).toBe('MOVEMENT_TYPES_UNAVAILABLE');
+    failMovementRead = false;
+    expect((await api.get(path).expect(200)).body.data).toMatchObject({ readOnly: false });
     runtime.enabled = false;
     const blocked = await api.get(path).expect(200).expect('Cache-Control', 'no-store');
     expect(blocked.body.data).toMatchObject({ readOnly: true, ticketConversion: { version: null, result: null } });

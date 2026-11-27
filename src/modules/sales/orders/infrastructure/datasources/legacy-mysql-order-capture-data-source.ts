@@ -1,6 +1,7 @@
 import { normalizeOrderWarehouse } from '../../domain/entities/order-warehouse.js';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import { customerAllowed, customerScope, customerSql, requireCustomer } from '../../../../../shared/infrastructure/http/customer-scope.js';
 import { allClientCatalogRecords, findClientCatalogByCode } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
@@ -32,8 +33,12 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
   private readonly orders = new LegacyMysqlOrdersDataSource();
 
   private async movement(db: Db, code: string, lock = false): Promise<Movement> {
-    const [rows] = await db.execute<Row<Movement>[]>(
-      `SELECT ${movementFields} FROM FTIPMV WHERE TICLA=? ORDER BY TISEQ LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [code]);
+    const [rows] = lock
+      ? await db.execute<Row<Movement>[]>(
+        `SELECT ${movementFields} FROM FTIPMV WHERE TICLA=? ORDER BY TISEQ LIMIT 1 FOR UPDATE`, [code])
+      : await queryEffectiveMovementTypes<Row<Movement>[]>(
+        `SELECT ${movementFields} FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA IN (0,1) AND TIMODULO=3
+         ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [code], { company: 1, modules: [3], codes: [code.toUpperCase()] });
     if (!rows[0]) throw new NotFoundError('Tipo de movimiento');
     return rows[0];
   }

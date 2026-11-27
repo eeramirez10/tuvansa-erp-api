@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
@@ -59,7 +60,7 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const source = supplier ? '' : 'JOIN FPRV S ON S.PRVSEQ=?';
     const supplierFields = supplier ? '' : `,S.PRVTOLERANCIA AS tolerance,S.PRVPLAZO AS terms,S.PRVCTA AS supplierAccount,
       S.PRVINTERCIA AS betweenCompanies,S.PRVRETIVA AS withheldVat,S.PRVRETISR AS withheldIsr`;
-    const [rows] = await legacyMysqlPool.execute<ReceiptRules[]>(
+    const [rows] = await queryEffectiveMovementTypes<ReceiptRules[]>(
       `SELECT C.CIACOMPORTA AS flags,C.CIAPLUGS AS plugs,C.CIANOCOSTOS AS noCosts,ROOT.CATMCIAALM AS defaultWarehouse,
          CAST(NULLIF(C.CIAFI,'1900-12-31') AS DATE) AS fiscalStart,
          CAST(NULLIF(C.CIAFF,'1900-12-31') AS DATE) AS fiscalEnd,
@@ -68,10 +69,10 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
          C.CIATASAIVA AS vatRate,C.CIACTAIVAC AS vatAccount,C.CIACTAIVAC2 AS alternateVatAccount
          ${supplierFields}
        FROM FCIA C JOIN FALMCAT ROOT ON ROOT.CATKEY='CIA1' AND ROOT.CATCOD='1'
-       JOIN FTIPMV M ON M.TICLA=ROOT.CATMCIATMR AND M.TIMULTICIA=1 AND M.TIMODULO=7
+       JOIN {{FTIPMV}} M ON M.TICLA=ROOT.CATMCIATMR AND M.TIMULTICIA=1 AND M.TIMODULO=7
        ${source}
        WHERE C.CIASEQ=1 AND C.CIAALIAS='TUVANSA' ORDER BY ROOT.CATSEQ,M.TISEQ LIMIT 1`,
-      supplier ? [] : [supplierId],
+      supplier ? [] : [supplierId], { company: 1, modules: [7] },
     );
     const rules = rows[0];
     return rules && supplier ? {

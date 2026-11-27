@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { BankAccountsDataSource } from '../../domain/datasources/bank-accounts-data-source.js';
@@ -322,7 +323,9 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
   }
 
   private async getTransferConfiguration(): Promise<BankPanelResponse> {
-    const [rows] = await legacyMysqlPool.execute<PanelRow[]>("SELECT * FROM FTIPMV WHERE TICLA = '3' LIMIT 1");
+    const [rows] = await queryEffectiveMovementTypes<PanelRow[]>(
+      `SELECT mt.* FROM {{FTIPMV}} mt WHERE TICLA='3' AND TIMODULO=9 AND TIMULTICIA IN (0,1)
+       ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [], { company: 1, modules: [9], codes: ['3'] });
     return { button: 'Traspasos entre Cuentas', section: 'actions', source: ['FTIPMV', 'FBENC'], available: true, readOnly: true, items: toItems(rows) };
   }
 

@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
@@ -152,9 +153,9 @@ export class MysqlPurchaseReceptionPieceNativeSource implements PurchaseReceptio
 
   async sequence(companyId: number): Promise<number | null> {
     if (companyId !== 1) return null;
-    const [[row]] = await legacyMysqlPool.execute<(RowDataPacket & { value: number })[]>(
-      `SELECT TINUM AS value FROM FTIPMV WHERE TICLA='PZ' AND TIMODULO=0 AND TIMULTICIA IN (0,?)
-       ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [companyId],
+    const [[row]] = await queryEffectiveMovementTypes<(RowDataPacket & { value: number })[]>(
+      `SELECT TINUM AS value FROM {{FTIPMV}} mt WHERE TICLA='PZ' AND TIMODULO=0 AND TIMULTICIA IN (0,?)
+       ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [companyId], { company: companyId, modules: [0], codes: ['PZ'] },
     );
     return row?.value ?? null;
   }

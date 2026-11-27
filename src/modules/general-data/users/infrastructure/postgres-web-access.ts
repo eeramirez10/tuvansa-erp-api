@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../shared/domain/errors/application-error.js';
 import { connectPostgres, type PostgresClient, type PostgresConnectionFactory } from '../../../../shared/infrastructure/database/postgres-pool.js';
 import { migratePostgres, webAccessMigrations } from '../../../../shared/infrastructure/datasources/postgres-schema.js';
+import { companyPermission, movementCatalogPermission, movementPermissions } from '../../movement-types/domain/movement-type.js';
 import {
   accessGroups, duplicatePolicyLiabilityPermission, effectiveUserSettings, generalDataPermission, invoiceTransferPermission, salesOrderPermission, userCatalogPermission, webIdentificationPattern,
   type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
@@ -47,9 +48,17 @@ export class PostgresWebAccess {
   constructor(private readonly native: LegacyUserDirectory, private readonly connect: PostgresConnectionFactory = connectPostgres) {}
 
   private async useClient<T>(work: (client: PostgresClient) => Promise<T>): Promise<T> {
-    const client = await this.connect();
-    try { return await work(client); }
-    finally { client.release(); }
+    let client: PostgresClient | undefined;
+    try {
+      client = await this.connect();
+      return await work(client);
+    } catch (error) {
+      if (error instanceof ApplicationError) throw error;
+      throw Object.assign(new ApplicationError('No se pudo consultar el acceso web. Vuelve a intentar.',
+        'WEB_ACCESS_UNAVAILABLE', 503), { cause: error });
+    } finally {
+      client?.release();
+    }
   }
 
   private async connection<T>(work: (client: PostgresClient) => Promise<T>): Promise<T> {
@@ -103,10 +112,21 @@ export class PostgresWebAccess {
   }
 
   private async capabilities(client: PostgresClient, user: WebIdentity) {
-    const permissions = await this.permissions(client, user.group, [...requiredCatalog, salesOrderPermission]);
+    const permissions = await this.permissions(client, user.group, [
+      ...requiredCatalog, salesOrderPermission, companyPermission, movementCatalogPermission, ...Object.values(movementPermissions),
+    ]);
     const allowed = (key: string) => permissions.some(permission => permission.key === key && permission.allowed);
     const generalData = allowed(generalDataPermission);
+    const movementTypes = generalData && allowed(movementCatalogPermission);
     return { generalData, users: generalData && allowed(userCatalogPermission) && user.administrator,
+      companyDetails: generalData && allowed(companyPermission), movementTypes,
+      movementActions: {
+        next: movementTypes && allowed(movementPermissions.next),
+        previous: movementTypes && allowed(movementPermissions.previous),
+        search: movementTypes && allowed(movementPermissions.search),
+        create: movementTypes && allowed(movementPermissions.create),
+        edit: movementTypes && allowed(movementPermissions.edit),
+      },
       authorizeOrders: allowed(salesOrderPermission) };
   }
 

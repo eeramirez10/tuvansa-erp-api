@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { PurchaseOrderSupplierChoice, PurchaseOrderSupplierFilters } from '../../domain/datasources/purchase-order-supplier-change-data-source.js';
 import { env } from '../../../../../config/env.js';
@@ -119,7 +120,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
   }
 
   async creationDefaults(): Promise<PurchaseOrderCreateDefaults | null> {
-    const [rows] = await legacyMysqlPool.execute<DefaultsRow[]>(
+    const [rows] = await queryEffectiveMovementTypes<DefaultsRow[]>(
       `SELECT TIDESCR AS movement, TILARGO AS maxLines, CIAALIAS AS alias,
         CAST(NULLIF(CIAFI, '1900-12-31') AS DATE) AS periodStart,
         CAST(NULLIF(CIAFF, '1900-12-31') AS DATE) AS periodEnd,
@@ -127,9 +128,10 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
         SUBSTRING(CIACOMPORTA, 95, 1) = '1' AS discountLocked,
         SUBSTRING(CIACOMPORTA, 37, 1) = '1' AS selectWarehouse, CIAALM AS warehouse, ${exchangeRates},
         TICOML1, TICOML2, TICOML3, TICOML4, TICOML5
-       FROM FTIPMV JOIN FCIA ON FCIA.CIASEQ=1
-       WHERE TICLA='O' AND (TIMODULO=6 OR SUBSTRING(CIACOMPORTA, 76, 1)<>'1')
-       ORDER BY TISEQ LIMIT 1`,
+       FROM {{FTIPMV}} mt JOIN FCIA ON FCIA.CIASEQ=1
+       WHERE TICLA='O' AND TIMULTICIA IN (0,FCIA.CIASEQ)
+         AND (TIMODULO=6 OR (TIMODULO=0 AND SUBSTRING(CIACOMPORTA,76,1)<>'1'))
+       ORDER BY TIMODULO DESC,TIMULTICIA DESC,TISEQ LIMIT 1`, [], { company: 1, modules: [0, 6], codes: ['O'] },
     );
     const row = rows[0];
     if (!row) return null;

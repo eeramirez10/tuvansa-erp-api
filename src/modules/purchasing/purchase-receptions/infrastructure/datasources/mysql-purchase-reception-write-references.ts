@@ -3,7 +3,9 @@ import { documentSeries } from '../../../../general-data/movement-types/domain/d
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
+import { env } from '../../../../../config/env.js';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { readLegacySaleStock } from '../../../../sales/orders/infrastructure/datasources/sales-order-inventory-stock.js';
@@ -21,6 +23,7 @@ import type {
 import type { ReceiptCancellationReferences } from '../../domain/datasources/purchase-reception-cancellation-data-source.js';
 import { purchaseOrderReceiptLines, type PurchaseOrderReceiptEffect } from '../../domain/entities/purchase-reception-order-effect.js';
 import { pedimentoTariff } from '../../domain/entities/purchase-pedimento.js';
+import { continueOmnisPurchaseSeries } from '../../../shared/mysql-purchase-omnis-series.js';
 
 interface ReceiptRules extends RowDataPacket {
   counter: number; width: number; movementWarehouse: string; movementVat: number;
@@ -73,7 +76,7 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
          ? AS defaultWarehouse,TRIM(C.CIAALM) AS companyWarehouse,
          CAST(NULLIF(C.CIAFI,'1900-12-31') AS DATE) AS fiscalStart,
          CAST(COALESCE(NULLIF(C.CIAFFU,'1900-12-31'),NULLIF(C.CIAFF,'1900-12-31')) AS DATE) AS fiscalEnd,
-         M.TICLA AS movement, M.TIAFINV AS stockSign, M.TIAFCXC AS payableSign, M.TIAFVTS AS invoiceSign,
+         TRIM(M.TICLA) AS movement, M.TIAFINV AS stockSign, M.TIAFCXC AS payableSign, M.TIAFVTS AS invoiceSign,
          C.CIAPOLIZACONT AS policyType, M.TICONTA AS accountMode, M.TICUENTA AS movementAccount,
          C.CIATASAIVA AS vatRate,C.CIACTAIVAC AS vatAccount,C.CIACTAIVAC2 AS alternateVatAccount
          ${supplierFields}
@@ -90,6 +93,17 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
       supplierAccount: supplier.supplier.fiscal.accountingAccount, betweenCompanies: supplier.intercompany,
       withheldVat: supplier.withheldVat, withheldIsr: supplier.withheldIncomeTax,
     } : rules;
+  }
+
+  private async series(companyId: number, rules: ReceiptRules) {
+    const { movement: code, width, counter } = rules;
+    const omnisCode = companyId === 1 ? env.MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES : '';
+    if (!omnisCode) return documentSeries(code, Number(width), Number(counter), true);
+    if (code !== omnisCode) {
+      throw new ConflictError('La serie confirmada no coincide con el tipo de recepción de OMNIS México.', 'PURCHASE_OMNIS_SERIES_CHANGED');
+    }
+    return continueOmnisPurchaseSeries('reception', { code, width: Number(width), counter: Number(counter) },
+      env.MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER);
   }
 
   private async products(ids: number[]): Promise<Map<number, ProductRules>> {
@@ -226,7 +240,7 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
         && hasPhysicalPieces(line.piecesAssignment))) reason = 'La recepción PEPS contiene partidas con piezas físicas.';
       if (this.postsAccounting(rules) && !validAccount(rules.supplierAccount)) reason = 'El proveedor no tiene cuenta contable.';
     }
-    const series = standardReceipt(rules) ? documentSeries(rules.movement, Number(rules.width), Number(rules.counter), true) : undefined;
+    const series = standardReceipt(rules) ? await this.series(companyId, rules) : undefined;
     const legacyVersion = createHash('sha256').update(JSON.stringify([
       version, change?.revision ?? 0, companyId, series?.code, rules?.movementWarehouse,
       rules?.movementVat, rules?.stockSign, rules?.payableSign, rules?.invoiceSign,
@@ -267,7 +281,7 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
       || (rules.movementWarehouse && input.warehouse !== rules.movementWarehouse)) {
       throw unsupported('Cambió el tipo de recepción de la multicía. Vuelve a abrir la captura.');
     }
-    const series = documentSeries(rules.movement, Number(rules.width), Number(rules.counter), true);
+    const series = await this.series(companyId, rules);
     const { receivedAt, warehouse, supplierReference, pedimento } = input;
     if (pedimento && !supportsPeps(rules)) throw unsupported('La compañía no tiene habilitada la recepción con pedimento y PEPS.');
     if (!rules.fiscalStart || !rules.fiscalEnd || receivedAt < rules.fiscalStart || receivedAt > rules.fiscalEnd) {

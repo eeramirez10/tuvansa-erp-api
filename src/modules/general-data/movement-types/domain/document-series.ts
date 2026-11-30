@@ -4,6 +4,7 @@ export interface DocumentSeries {
   code: string;
   digits: number;
   lastNumber: number;
+  nativeFolio?: true;
 }
 
 export const movementCodePattern = /^[A-Z0-9]{1,2}$/;

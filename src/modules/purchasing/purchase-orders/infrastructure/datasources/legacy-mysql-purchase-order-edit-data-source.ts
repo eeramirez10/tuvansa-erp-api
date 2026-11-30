@@ -1,6 +1,7 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveCompany, queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { documentSeries, movementCodePattern } from '../../../../general-data/movement-types/domain/document-series.js';
+import { continueOmnisPurchaseSeries } from '../../../shared/mysql-purchase-omnis-series.js';
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { PurchaseOrderSupplierChoice, PurchaseOrderSupplierFilters } from '../../domain/datasources/purchase-order-supplier-change-data-source.js';
@@ -124,6 +125,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
 
   async creationDefaults(companyId = 1, movementType?: string): Promise<PurchaseOrderCreateDefaults | null> {
     const branch = await readDocumentBranch(companyId);
+    const omnisCode = companyId === 1 ? env.MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES : '';
     const [rows] = await queryEffectiveCompanyMovement<(DefaultsRow & { code: string; counter: number; width: number })[]>(
       `SELECT TRIM(TICLA) AS code, TINUM AS counter, TICEROS AS width, TIDESCR AS movement, TILARGO AS maxLines, CIAALIAS AS alias,
         CAST(NULLIF(CIAFI, '1900-12-31') AS DATE) AS periodStart,
@@ -140,8 +142,13 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
     const types = new Map<string, (typeof rows)[number]>();
     for (const entry of rows) if (movementCodePattern.test(entry.code) && !types.has(entry.code)) types.set(entry.code, entry);
     const first = types.values().next().value;
-    const row = movementType ? types.get(movementType) : (companyId === 1 ? types.get('O') ?? first : first);
+    const selectedCode = movementType ?? omnisCode;
+    const row = selectedCode ? types.get(selectedCode) : (companyId === 1 ? types.get('O') ?? first : first);
     if (!row) return null;
+    const movement = { code: row.code, width: Number(row.width), counter: Number(row.counter) };
+    const series = row.code === omnisCode
+      ? await continueOmnisPurchaseSeries('order', movement, env.MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER)
+      : documentSeries(movement.code, movement.width, movement.counter, true);
     const currentDate = mexicoDate.format();
     const today = row.periodEnd && currentDate > row.periodEnd ? row.periodEnd
       : row.periodStart && currentDate < row.periodStart ? row.periodStart : currentDate;
@@ -153,7 +160,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
       selectWarehouse: Boolean(row.selectWarehouse),
       movement: row.movement,
       movements: [...types.values()].map(entry => ({ code: entry.code, description: entry.movement })),
-      series: documentSeries(row.code, Number(row.width), Number(row.counter), true),
+      series,
       periodStart: row.periodStart, periodEnd: row.periodEnd, maxLines: Number(row.maxLines),
       taxPercentage: Number(row.tax0), taxRates: [row.tax0, row.tax1, row.tax2].map(Number),
       discountLocked: Boolean(row.discountLocked),

@@ -4,7 +4,7 @@ import { nextDocumentNumber, type DocumentSeries } from '../../domain/document-s
 type NumberedTable = 'purchase_orders' | 'purchase_receptions';
 
 export async function reserveWebDocumentNumber(client: PostgresClient, table: NumberedTable, series: DocumentSeries) {
-  const prefix = series.code + 'W';
+  const prefix = series.nativeFolio ? series.code : `${series.code}W`;
   // The emitted folio is globally unique in its table. Keep the same lock even if the width changes.
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('document-series:' || $1 || ':' || $2,0))", [table, prefix]);
   const { rows: [issued] } = await client.query<{ last: string | null }>(

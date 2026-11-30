@@ -9,6 +9,9 @@ const warehouseCodes = z.string().trim().transform((value) => value.split(',').m
   .pipe(z.array(z.string().regex(/^[A-Z0-9]{1,10}$/)));
 
 const httpsOrigin = z.url({ protocol: /^https$/ }).refine(value => new URL(value).origin === value);
+const omnisSeriesCode = z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default('');
+const omnisLastNumber = z.string().trim().regex(/^[0-9]{0,14}$/).default('')
+  .transform((value) => value === '' ? undefined : Number(value));
 
 const purchaseOrderApprovers = z.string().default('[]').transform((value, ctx): unknown => {
   try { return JSON.parse(value); }
@@ -56,9 +59,12 @@ const envSchema = z.object({
   WEB_SESSION_CROSS_ORIGIN_PATH: z.string().trim().default('')
     .refine(value => !value || /^(?:\/[a-zA-Z0-9_-]+)+$/.test(value), 'Indica la ruta pública de la API sin barra final.'),
   MEXICO_WEB_SALES_SERIES: z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default(''),
-  MEXICO_WEB_SALES_OMNIS_SERIES: z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default(''),
-  MEXICO_WEB_SALES_OMNIS_LAST_NUMBER: z.string().trim().regex(/^[0-9]{0,14}$/).default('')
-    .transform((value) => value === '' ? undefined : Number(value)),
+  MEXICO_WEB_SALES_OMNIS_SERIES: omnisSeriesCode,
+  MEXICO_WEB_SALES_OMNIS_LAST_NUMBER: omnisLastNumber,
+  MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES: omnisSeriesCode,
+  MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER: omnisLastNumber,
+  MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES: omnisSeriesCode,
+  MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER: omnisLastNumber,
   SALES_ORDER_WAREHOUSES: warehouseCodes.refine((codes) => codes.every((code) => code.length <= 6),
     'Los códigos de almacén de pedidos no pueden exceder seis caracteres.').default(['01']),
   INVENTORY_MOVEMENTS_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
@@ -81,6 +87,12 @@ const envSchema = z.object({
 }).refine(({ MEXICO_WEB_SALES_OMNIS_SERIES, MEXICO_WEB_SALES_OMNIS_LAST_NUMBER }) =>
   Boolean(MEXICO_WEB_SALES_OMNIS_SERIES) === (MEXICO_WEB_SALES_OMNIS_LAST_NUMBER !== undefined), {
   path: ['MEXICO_WEB_SALES_OMNIS_LAST_NUMBER'], message: 'Indica la serie de OMNIS y su último consecutivo juntos.',
+}).refine(({ MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES, MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER }) =>
+  Boolean(MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES) === (MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER !== undefined), {
+  path: ['MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER'], message: 'Indica la serie de órdenes de compra y su último consecutivo juntos.',
+}).refine(({ MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES, MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER }) =>
+  Boolean(MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES) === (MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER !== undefined), {
+  path: ['MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER'], message: 'Indica la serie de recepciones y su último consecutivo juntos.',
 }).refine(({ WEB_SESSION_CROSS_ORIGIN_PATH, WEB_SESSION_ORIGIN }) =>
   !WEB_SESSION_CROSS_ORIGIN_PATH || httpsOrigin.safeParse(WEB_SESSION_ORIGIN).success, {
   path: ['WEB_SESSION_ORIGIN'], message: 'La sesión entre dominios requiere el origen HTTPS exacto del frontend.',

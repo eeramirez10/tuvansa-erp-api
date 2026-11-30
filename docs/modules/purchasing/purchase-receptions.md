@@ -26,14 +26,16 @@ El buscador reproduce **Documento, Fecha, Pedido, Ped. Proveedor, Talon, Folio, 
 
 ## Alta vinculada a una orden
 
-**Nueva recepción** solicita el folio de la orden, el almacén, la fecha y la referencia del proveedor. En México, **MRECEP/39** propone la cantidad confirmada dividida por el factor de la unidad. Se pueden quitar partidas de la captura o cambiar la cantidad. **Cancelar** descarta el borrador. Para TUVANSA, `CIACOMPORTA[109]=1` conserva la orden al terminar de surtirla.
+**Nueva recepción** solicita el folio de la orden, el almacén, la fecha y la referencia del proveedor. Desde la ficha de Órdenes de compra abre con el folio seleccionado. En México, **MRECEP/39** propone la cantidad confirmada dividida por el factor de la unidad. Se pueden quitar partidas de la captura o cambiar la cantidad. **Cancelar** descarta el borrador. Para TUVANSA, `CIACOMPORTA[109]=1` conserva la orden al terminar de surtirla.
 
 | Operación | Ruta |
 |---|---|
 | Consultar el borrador | `GET /create?orderNumber=…` |
 | Guardar con revisión, versión y UUID | `POST /` |
 
-El alta conserva el vínculo de cada partida con la orden, equivalente a `FAXINV.AIPED`, y guarda en una sola transacción el folio web `RW`, la entrada de Inventarios tipo `RA`, el surtido, los pendientes, el cargo al proveedor y su póliza cuando están configurados. El UUID permite recuperar el mismo resultado al reintentar. Una revisión anterior recibe un conflicto. La orden queda en `SURT` según `MRECEP/35`. Al recibir se disminuye lo confirmado hasta la cantidad recibida y se reduce el pendiente de Inventarios por partida hasta cero. **Auxiliar** en la orden lista los folios de sus recepciones. **Auxiliar** en Recepciones muestra el cargo vinculado a su póliza.
+El tipo de recepción se toma de `FALMCAT.CATMCIATMR` para la multicía de la orden. El alta conserva el vínculo equivalente a `FAXINV.AIPED` y guarda en una sola transacción el folio, la entrada de Inventarios, el surtido, los pendientes, el cargo al proveedor y su póliza cuando están configurados. El UUID permite recuperar el mismo resultado al reintentar. Una revisión anterior recibe un conflicto. La orden queda en `SURT` según `MRECEP/35`. Al recibir se disminuye lo confirmado hasta la cantidad recibida y se reduce el pendiente de Inventarios por partida hasta cero. **Auxiliar** en la orden lista los folios de sus recepciones. **Auxiliar** en Recepciones muestra el cargo vinculado a su póliza.
+
+En México, la serie configurada es `RA`. Para que la web continúe esa numeración, Operación cierra su emisión en OMNIS y confirma el mayor entre `FTIPMV.TINUM` y los sufijos del tipo en `FDOC.DNUM`. Configura `MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES` y `MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER`. Antes del alta, la API comprueba que el tipo siga asignado a México, que la serie esté disponible para un solo emisor y que el consecutivo confirmado coincida. Con ambos parámetros vacíos, las altas usan el prefijo web. Los folios emitidos conservan su identidad.
 
 En Neon se probó en Chrome una orden confirmada con dos unidades. Cancelar mantuvo las dos unidades pendientes. Dos recepciones de una unidad dejaron surtidos 1 y 2, pendientes 1 y 0 y asignados 1 y 0. La prueba verificó ambos movimientos y los cargos, y retiró sus datos temporales.
 

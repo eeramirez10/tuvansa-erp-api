@@ -33,6 +33,18 @@ Un administrador con `INICIO13` y `MCIA5` puede activar, desactivar o elegir **U
 
 Envía `revision` y `override`. Una revisión desactualizada devuelve `409 BEHAVIOR_REVISION_CONFLICT`. Los usuarios con permiso de consulta pueden ver el estado web y el valor de OMNIS. La configuración se aplica a cotizaciones y pedidos de México en el piloto web. Los descuentos registrados se conservan en las partidas que permanecen iguales. Las nuevas partidas y las modificadas admiten descuento cero mientras la regla está activa.
 
+## Configuración web del comportamiento 109
+
+En **Comportamientos → Recepciones** o **O.C.**, un administrador con `INICIO13` y `MCIA5` puede configurar **No dar de baja órdenes de compra después de recibir** para la web de México. Está disponible también en **Todos**. La consulta devuelve `purchaseOrderRetention` al mostrar la posición 109, con `revision`, `override`, `nativeEnabled` y `canEdit`.
+
+| Vista | Control | Endpoint | Procedencia y tablas |
+| --- | --- | --- | --- |
+| Comportamientos | Guardar | `PATCH /api/general-data/behaviors/109` | Derivada. Nueva revisión en `tuvansa.purchase_order_retention_behavior_audit`, con valor, actor y fecha |
+
+**Guardar** envía `revision` y `override`. El valor `null` hereda `FCIA.CIACOMPORTA[109]`. Una revisión desactualizada devuelve `409 BEHAVIOR_REVISION_CONFLICT`.
+
+La rutina `MRECEP/35` consulta primero el comportamiento 69. Recepciones conserva la orden si el 69 está activo o el 109 efectivo está activo. Solo ofrece la baja al completar el surtido con ambas reglas inactivas y solicita confirmación. Si falta un valor necesario para decidir, conserva la orden.
+
 ## Evidencia de OMNIS
 
 El export de `MCOMPORTA/21` confirma el acceso `MCIA5`, los filtros y la

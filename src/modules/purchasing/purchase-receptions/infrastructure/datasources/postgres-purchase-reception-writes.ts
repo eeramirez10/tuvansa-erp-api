@@ -1,4 +1,5 @@
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import { purchaseOrderRetentionBehavior } from '../../../../general-data/behaviors/infrastructure/datasources/postgres-behaviors.js';
 import { reserveWebDocumentNumber } from '../../../../general-data/movement-types/infrastructure/datasources/postgres-document-series.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { connectPostgres, postgresConfigured, type PostgresClient, type PostgresConnectionFactory } from '../../../../../shared/infrastructure/database/postgres-pool.js';
@@ -238,6 +239,13 @@ export class PostgresPurchaseReceptionWrites implements PurchaseReceptionWriteDa
       await saveReceiptPepsCosts(client, id, costs);
       await transferPurchaseOrderPieces(client, actor.companyId, context.order, result.reception, this.pieceReferences);
       return result;
+    }, {
+      retireCompletedOrder: effect.retireCompletedOrder,
+      verify: async (client) => {
+        if (effect.retireCompletedOrder && context.retentionRevision !== undefined) {
+          await purchaseOrderRetentionBehavior.assertRevision(client, context.retentionRevision);
+        }
+      },
     });
   }
 }

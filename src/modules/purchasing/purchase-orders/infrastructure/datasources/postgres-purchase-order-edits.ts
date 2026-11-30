@@ -203,17 +203,17 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
     supplierRevision: number,
     replay: (client: PostgresClient) => Promise<T | null>,
     insert: (client: PostgresClient) => Promise<T>,
-    verify?: (client: PostgresClient) => Promise<void>,
+    options: { verify?: (client: PostgresClient) => Promise<void>; retireCompletedOrder?: boolean } = {},
   ): Promise<T> {
     return this.transaction(async (client) => {
       await lockPurchaseOrderWrite(client, snapshot.id);
       const existing = await replay(client);
       if (existing !== null) return existing;
-      if (verify) await verify(client);
+      await options.verify?.(client);
       await this.saveRevision(client, snapshot, 'receipt', supplierRevision);
       const legacy = !isLocalPurchaseOrderId(snapshot.id);
       for (const { productId, pendingDelta, assigned } of stock) {
-        await client.query(
+        if (!options.retireCompletedOrder) await client.query(
           `INSERT INTO tuvansa.purchase_order_stock_deltas (order_id,order_number,product_id,pending)
            VALUES ($1,$2,$3,$4)
            ON CONFLICT(order_id,order_number,product_id) DO UPDATE
@@ -228,7 +228,12 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
         );
       }
       if (marker !== undefined) await savePurchaseOrderClassificationValue(client, snapshot, classifications, 7, marker);
-      return insert(client);
+      const result = await insert(client);
+      if (options.retireCompletedOrder) {
+        await this.markRemoved(client, snapshot);
+        await this.saveStock(client, snapshot.id, snapshot.number, [], false);
+      }
+      return result;
     });
   }
 
@@ -560,10 +565,14 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
            VALUES($1,$2,1,$3,$4::jsonb)`, [id, number, legacyVersion, JSON.stringify({ lines, totals, amountInWords })],
         );
       }
-      await client.query('INSERT INTO tuvansa.purchase_order_removals(order_id,order_number,legacy) VALUES($1,$2,$3)',
-        [id, number, !isLocalPurchaseOrderId(id)]);
+      await this.markRemoved(client, snapshot);
       await this.saveStock(client, id, number, stock, false);
     });
+  }
+
+  private async markRemoved(client: PostgresClient, { id, number }: Pick<PurchaseOrderEditSnapshot, 'id' | 'number'>) {
+    await client.query('INSERT INTO tuvansa.purchase_order_removals(order_id,order_number,legacy) VALUES($1,$2,$3)',
+      [id, number, !isLocalPurchaseOrderId(id)]);
   }
 
   async save(snapshot: PurchaseOrderEditSnapshot, stock: PurchaseOrderStockChange[], supplierRevision: number): Promise<PurchaseOrderEditSnapshot> {

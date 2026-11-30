@@ -22,3 +22,11 @@ Origin: {{origin}}
 Content-Type: application/json
 
 { "revision": {{revision}}, "override": true }
+
+### Comportamiento 109 con una sesión de administrador en QA.
+### Usar la revisión de data.purchaseOrderRetention. Enviar null para heredar el valor de OMNIS.
+PATCH {{baseUrl}}/general-data/behaviors/109
+Origin: {{origin}}
+Content-Type: application/json
+
+{ "revision": {{revision}}, "override": true }

@@ -27,6 +27,7 @@ export interface PurchaseReceptionWriteContext {
   legacyVersion: string;
   sourceVersion?: string;
   supplierRevision?: number;
+  retentionRevision?: number;
   amountInWords?: string | null;
   policy: PurchaseOrderReceiptPolicy;
   warehouses: { code: string; name: string }[];

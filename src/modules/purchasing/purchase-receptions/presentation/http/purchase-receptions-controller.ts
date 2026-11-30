@@ -22,6 +22,7 @@ const receiveSchema = z.strictObject({
   receivedAt: z.iso.date(),
   warehouse: z.string().trim().min(1).max(10).toUpperCase(),
   supplierReference: z.string().trim().max(30).toUpperCase(),
+  retireCompletedOrder: z.boolean().optional(),
   pedimento: z.strictObject({
     number: z.string().trim().min(1).max(15),
     date: z.iso.date().nullable(),
@@ -74,10 +75,12 @@ export class PurchaseReceptionsController {
 
   create: RequestHandler = async (request, response, next) => {
     try {
-      const { orderNumber, pedimento, ...fields } = receiveSchema.parse(request.body);
+      const { orderNumber, pedimento, retireCompletedOrder, ...fields } = receiveSchema.parse(request.body);
       const order = await this.order(orderNumber);
       const result = await this.createReception.save({ companyId: requireDocumentBranch(order.companyId, response), userId: 0 }, order.id, {
-        ...fields, ...(pedimento === undefined ? {} : { pedimento }),
+        ...fields,
+        ...(pedimento === undefined ? {} : { pedimento }),
+        ...(retireCompletedOrder === undefined ? {} : { retireCompletedOrder }),
       });
       response.status(201).json({ data: result });
     } catch (error) { next(error); }

@@ -132,17 +132,27 @@ export function applyPurchaseOrderReceipt(
   });
   if (selected.size > 0) throw invalid('Una o más partidas no pertenecen a la orden de compra.');
 
-  // The pending delta is incremental. Confirmed stock is stored as an absolute per-order, per-product quantity.
-  let assigned = 0;
-  for (const line of lines) {
-    assigned += line.assigned;
-    const effect = stock.get(line.productId);
-    if (effect) effect.assigned += line.assigned;
-  }
-
   const complete = !lines.some((line) => line.ordered > line.fulfilled);
   if (retireCompletedOrder && (!complete || !policy.canRetireCompletedOrder)) {
     throw invalid('La baja requiere una orden completamente surtida y una empresa que permita esta operación.');
+  }
+
+  // Confirmed stock is absolute per order and product. A retired order releases all remaining assignments.
+  let assigned = 0;
+  for (const line of lines) {
+    const effect = stock.get(line.productId);
+    if (retireCompletedOrder && line.productId > 0) {
+      const released = effect ?? { productId: line.productId, pendingDelta: 0, assigned: 0, assignedDelta: 0 };
+      released.assignedDelta -= line.assigned;
+      stock.set(line.productId, released);
+    } else if (!retireCompletedOrder) {
+      assigned += line.assigned;
+      if (effect) effect.assigned += line.assigned;
+    }
+  }
+  if (retireCompletedOrder) {
+    assignmentMarker = '';
+    for (const line of lineEffects) line.assigned = 0;
   }
 
   const pieces = quantity(lineEffects.reduce((total, line) => total + line.baseQuantity, 0));
@@ -150,7 +160,8 @@ export function applyPurchaseOrderReceipt(
   const fulfilled = quantity(order.totals.fulfilled + pieces);
   return {
     order: {
-      ...order, lines, status: 'SURT',
+      ...order, status: 'SURT',
+      lines: retireCompletedOrder ? lines.map(line => ({ ...line, assigned: 0, confirmed: false })) : lines,
       received: { quantity: money(order.received.quantity + netAmount), pieces: quantity(order.received.pieces + pieces) },
       totals: { ...order.totals, assigned: quantity(assigned), fulfilled, remaining: quantity(order.totals.ordered - fulfilled) },
     },

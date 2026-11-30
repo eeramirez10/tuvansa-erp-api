@@ -1,4 +1,6 @@
 import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
+import { canRetireReceivedPurchaseOrder } from '../../../../general-data/behaviors/domain/behavior.js';
+import { purchaseOrderRetentionBehavior } from '../../../../general-data/behaviors/infrastructure/datasources/postgres-behaviors.js';
 import { documentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import { createHash } from 'node:crypto';
@@ -201,10 +203,11 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const warehouses = rules?.movementWarehouse
       ? branchWarehouses.filter(item => item.code === rules.movementWarehouse)
       : branchWarehouses;
+    const retention = companyId === 1 && rules ? await purchaseOrderRetentionBehavior.load() : undefined;
     const policy = {
       receiveAssigned: rules ? flag(rules, 68) : true,
       supplierTolerancePercent: rules?.tolerance ?? 0,
-      canRetireCompletedOrder: false,
+      canRetireCompletedOrder: !!retention && canRetireReceivedPurchaseOrder(rules?.flags, retention.override),
     };
     const defaultWarehouse = [order.warehouse, rules?.defaultWarehouse].find((code) => warehouses.some((item) => item.code === code));
     const today = date.format();
@@ -244,10 +247,12 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const legacyVersion = createHash('sha256').update(JSON.stringify([
       version, change?.revision ?? 0, companyId, series?.code, rules?.movementWarehouse,
       rules?.movementVat, rules?.stockSign, rules?.payableSign, rules?.invoiceSign,
+      ...(retention ? [retention.revision, policy.canRetireCompletedOrder] : []),
     ])).digest('hex');
     return {
       order, defaults, policy, reason, revision: stored?.revision ?? 0, sourceVersion: version,
       legacyVersion, ...(series ? { series } : {}),
+      ...(retention ? { retentionRevision: retention.revision } : {}),
       supplierRevision: change?.revision ?? 0, amountInWords: stored?.amountInWords ?? null,
       warehouses: warehouses.map(({ code, description }) => ({ code, name: description })),
       pedimentoAvailable: !reason && pedimentoAvailable,
@@ -280,6 +285,12 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     if (!standardReceipt(rules) || rules.movement !== context.series?.code
       || (rules.movementWarehouse && input.warehouse !== rules.movementWarehouse)) {
       throw unsupported('Cambió el tipo de recepción de la multicía. Vuelve a abrir la captura.');
+    }
+    if (effect.retireCompletedOrder) {
+      const retention = await purchaseOrderRetentionBehavior.load();
+      if (retention.revision !== context.retentionRevision || !canRetireReceivedPurchaseOrder(rules.flags, retention.override)) {
+        throw new ConflictError('Cambió la configuración de la baja. Vuelve a abrir la recepción.', 'BEHAVIOR_REVISION_CONFLICT');
+      }
     }
     const series = await this.series(companyId, rules);
     const { receivedAt, warehouse, supplierReference, pedimento } = input;

@@ -258,6 +258,6 @@ export class PostgresPurchaseReceptionCancellations implements PurchaseReception
       }
       await retirePurchaseReceptionPieces(client, companyId, source.id);
       return result;
-    }, verify);
+    }, { verify });
   }
 }

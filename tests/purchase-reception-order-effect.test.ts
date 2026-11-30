@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { canRetireReceivedPurchaseOrder } from '../src/modules/general-data/behaviors/domain/behavior.js';
 import type { PurchaseOrderLine, PurchaseOrderProps } from '../src/modules/purchasing/purchase-orders/domain/entities/purchase-order.js';
 import { CreatePurchaseReception } from '../src/modules/purchasing/purchase-receptions/application/use-cases/create-purchase-reception.js';
 import type {
@@ -29,6 +30,32 @@ const order: PurchaseOrderProps = {
 };
 const policy = { receiveAssigned: true, supplierTolerancePercent: 10, canRetireCompletedOrder: false };
 const lines = [{ orderLineId: 101, quantity: 2 }];
+
+describe('Comportamiento 109 de Recepciones', () => {
+  it('aplica el valor web o heredado con prioridad del 69', () => {
+    const flags = (keepConfirmed: string, keepReceived: string) => '0'.repeat(68) + keepConfirmed + '0'.repeat(39) + keepReceived;
+    expect(canRetireReceivedPurchaseOrder(flags('0', '1'), null)).toBe(false);
+    expect(canRetireReceivedPurchaseOrder(flags('0', '1'), false)).toBe(true);
+    expect(canRetireReceivedPurchaseOrder(flags('1', '0'), false)).toBe(false);
+    expect(canRetireReceivedPurchaseOrder(flags('0', '0'), true)).toBe(false);
+    expect(canRetireReceivedPurchaseOrder(flags('0', '0'), null)).toBe(true);
+    expect(canRetireReceivedPurchaseOrder(flags('0', ''), null)).toBe(false);
+  });
+
+  it('exige surtido completo para dar de baja y libera asignaciones de todas las partidas', () => {
+    const eligible = { ...policy, canRetireCompletedOrder: true };
+    expect(() => applyPurchaseOrderReceipt(order, lines, eligible, true)).toThrow('orden completamente surtida');
+    const receipt = [{ orderLineId: firstLine.id, quantity: 5 }];
+    const previouslyCompleted = {
+      ...order, lines: [firstLine, { ...order.lines[1]!, productId: 8, fulfilled: 4, remaining: 0 }],
+    };
+    expect(() => applyPurchaseOrderReceipt(previouslyCompleted, receipt, policy, true)).toThrow('empresa que permita');
+    const effect = applyPurchaseOrderReceipt(previouslyCompleted, receipt, eligible, true);
+    expect(effect.retireCompletedOrder).toBe(true);
+    expect(effect.order.totals.assigned).toBe(0);
+    expect(effect.stock).toContainEqual({ productId: 8, pendingDelta: 0, assigned: 0, assignedDelta: -4 });
+  });
+});
 
 describe('Surtido de la orden al recibir', () => {
   it('descuenta solo lo recibido del pendiente y de la asignación antes de completar el pedido', () => {
@@ -100,6 +127,17 @@ describe('Guardado de la recepción', () => {
     reception: { ...posting.document, id: 67, number: 'RW00000001', lines: [] },
     orderComplete: false, orderRetired: false,
   };
+
+  it('recupera la recepción si un guardado concurrente dio de baja la orden', async () => {
+    const result = { ...saved, orderComplete: true, orderRetired: true };
+    const findRequest = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(result);
+    const context = vi.fn().mockResolvedValue(null);
+    const commit = vi.fn();
+    const useCase = new CreatePurchaseReception({ context, posting: vi.fn() }, { writable: () => true, findRequest, commit });
+    await expect(useCase.save(actor, order.id, { ...input, retireCompletedOrder: true })).resolves.toEqual(result);
+    expect(findRequest).toHaveBeenCalledTimes(2);
+    expect(commit).not.toHaveBeenCalled();
+  });
 
   it('evita guardados inconsistentes y permite repetir una solicitud de invitado ya confirmada', async () => {
     const context = vi.fn().mockResolvedValue({

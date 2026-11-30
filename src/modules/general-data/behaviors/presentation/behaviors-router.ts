@@ -5,7 +5,10 @@ import type { WebIdentity } from '../../users/domain/user-directory.js';
 import { sessionRequired } from '../../users/infrastructure/postgres-web-access.js';
 import { noSessionCache, requireSessionOrigin, sessionToken } from '../../users/presentation/web-session-http.js';
 import { readBehaviors } from '../application/read-behaviors.js';
-import { behaviorModules, lineDiscountBehaviorPosition, type ReadBehaviorFlags, type SalesDiscountBehaviorStore } from '../domain/behavior.js';
+import {
+  behaviorModules, lineDiscountBehaviorPosition, purchaseOrderRetentionBehaviorPosition,
+  type ReadBehaviorFlags, type WebBehaviorStore,
+} from '../domain/behavior.js';
 
 interface BehaviorAccess {
   authenticate(token?: string): Promise<WebIdentity | null>;
@@ -15,7 +18,12 @@ interface BehaviorAccess {
 const queryParameters = z.strictObject({ module: z.enum(behaviorModules).optional() });
 const change = z.strictObject({ revision: z.int().nonnegative(), override: z.boolean().nullable() });
 
-export function createBehaviorsRouter(access: BehaviorAccess, readFlags: ReadBehaviorFlags, store?: SalesDiscountBehaviorStore) {
+export function createBehaviorsRouter(
+  access: BehaviorAccess,
+  readFlags: ReadBehaviorFlags,
+  salesDiscount?: WebBehaviorStore,
+  purchaseOrderRetention?: WebBehaviorStore,
+) {
   const router = Router();
   router.use(noSessionCache);
   async function requireBehaviorAccess(token: string | undefined) {
@@ -33,20 +41,28 @@ export function createBehaviorsRouter(access: BehaviorAccess, readFlags: ReadBeh
     const user = await requireBehaviorAccess(sessionToken(req));
     const { module } = queryParameters.parse(req.query);
     const catalog = await readBehaviors(readFlags, module);
-    const native = catalog.items.find(item => item.position === lineDiscountBehaviorPosition);
-    const pilot = store && native
-      ? { ...await store.load(), nativeEnabled: native.enabled, canEdit: user.administrator }
-      : undefined;
-    res.json({ data: { ...catalog, ...(pilot ? { pilot } : {}) } });
-  });
-  if (store) router.patch('/5', async (req, res) => {
-    requireSessionOrigin(req);
-    const user = await requireBehaviorAccess(sessionToken(req));
-    if (!user.administrator) {
-      throw new ApplicationError('Se requiere un administrador para cambiar Comportamientos web.', 'GENERAL_DATA_FORBIDDEN', 403);
+    async function setting(position: number, store?: WebBehaviorStore) {
+      const native = catalog.items.find(item => item.position === position);
+      if (store && native) return { ...await store.load(), nativeEnabled: native.enabled, canEdit: user.administrator };
     }
-    const input = change.parse(req.body);
-    res.json({ data: await store.save(user.id, input.revision, input.override) });
+    const [pilot, retention] = await Promise.all([
+      setting(lineDiscountBehaviorPosition, salesDiscount),
+      setting(purchaseOrderRetentionBehaviorPosition, purchaseOrderRetention),
+    ]);
+    res.json({ data: { ...catalog, pilot, purchaseOrderRetention: retention } });
   });
+  function registerSetting(position: number, store: WebBehaviorStore) {
+    router.patch(`/${position}`, async (req, res) => {
+      requireSessionOrigin(req);
+      const user = await requireBehaviorAccess(sessionToken(req));
+      if (!user.administrator) {
+        throw new ApplicationError('Se requiere un administrador para cambiar Comportamientos web.', 'GENERAL_DATA_FORBIDDEN', 403);
+      }
+      const input = change.parse(req.body);
+      res.json({ data: await store.save(user.id, input.revision, input.override) });
+    });
+  }
+  if (salesDiscount) registerSetting(lineDiscountBehaviorPosition, salesDiscount);
+  if (purchaseOrderRetention) registerSetting(purchaseOrderRetentionBehaviorPosition, purchaseOrderRetention);
   return router;
 }

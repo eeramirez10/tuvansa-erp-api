@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
 import type {
   PurchaseReceptionActor, PurchaseReceptionCreateInput, PurchaseReceptionPosting,
@@ -59,6 +60,7 @@ export class CreatePurchaseReception {
     const context = await this.context(companyId, orderId);
     const { order, revision, legacyVersion, policy, warehouses, defaults } = context;
     const lines = purchaseOrderReceiptLines(order, policy);
+    const receivable = new Set(lines.map(({ orderLineId }) => orderLineId));
     let reason = context.reason;
     if (!this.storage.writable()) reason = 'El alta de recepciones requiere PostgreSQL.';
     else if (!reason && warehouses.length === 0) reason = 'La empresa no tiene almacenes habilitados para recibir.';
@@ -68,7 +70,8 @@ export class CreatePurchaseReception {
       companyId, movementType: context.series?.code ?? null,
       canWrite: reason === null, reason, warehouses, defaults, lines,
       pedimentoAvailable: context.pedimentoAvailable ?? false,
-      canRetireCompletedOrder: policy.canRetireCompletedOrder,
+      canRetireCompletedOrder: policy.canRetireCompletedOrder
+        && order.lines.every(line => line.ordered <= line.fulfilled || receivable.has(line.id)),
     };
   }
 
@@ -103,9 +106,19 @@ export class CreatePurchaseReception {
     const saved = await this.storage.findRequest(actor.companyId, request.requestKey, fingerprint);
     if (saved) return saved;
 
-    const context = await this.context(actor.companyId, orderId);
-    if (request.revision !== context.revision || request.legacyVersion !== context.legacyVersion) {
-      throw new ApplicationError('La orden de compra cambió. Vuelve a abrir la recepción.', 'PURCHASE_RECEPTION_ORDER_CHANGED', 409);
+    let context: PurchaseReceptionWriteContext;
+    try {
+      context = await this.context(companyId, orderId);
+      if (request.revision !== context.revision || request.legacyVersion !== context.legacyVersion) {
+        throw new ConflictError('La orden de compra cambió. Vuelve a abrir la recepción.', 'PURCHASE_RECEPTION_ORDER_CHANGED');
+      }
+    } catch (error) {
+      if (error instanceof NotFoundError || error instanceof ConflictError) {
+        // A concurrent save may have completed and retired the order.
+        const completed = await this.storage.findRequest(companyId, request.requestKey, fingerprint);
+        if (completed) return completed;
+      }
+      throw error;
     }
     if (context.reason) throw new ApplicationError(context.reason, 'PURCHASE_RECEPTION_UNAVAILABLE', 409);
     if (request.pedimento && !context.pedimentoAvailable) throw invalid('El pedimento no está habilitado para esta recepción.');

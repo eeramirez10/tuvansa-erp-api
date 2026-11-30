@@ -33,7 +33,7 @@ Las entradas se observaron en el runtime. La columna de código identifica el pr
 | Borra comentarios de facturas | `MCIA/10` exige `MCIA10`, abre `ECIA#11D` y pide fecha límite y confirmación. `MCIA/25` recorre `FCOMENT`, comprueba vínculos con `FDOC` o `FPENC` y elimina las filas elegibles. | Pendiente. |
 | Skeens | `MCIA/12` requiere una biblioteca desbloqueada y abre `ECIASKEENS#1`. | Pendiente. |
 | Puertos | `MCIA/13` exige `MCIA13`, carga la compañía y abre `ECIA#15`. | Pendiente. |
-| Seguridad | `MCIA/15` exige `MCIA15` y abre `EWIZARD1`. | Existe administración de permisos por grupo en Usuarios. |
+| Seguridad | `MCIA/15` consulta `MCIA15` y abre `EWIZARD1`. Se comprobó el guardado de **Pedidos → Autorizar** en la matriz de grupos. | La web administra permisos por grupo en Usuarios. Véase [Usuarios y permisos](users.md#guardado-nativo-verificado). |
 | Sincronización | `MCIA/16` instala `MEXPIMP`. Despliega diez operaciones. | Pendiente. |
 | Servidor WEB | `MCIA/18` exige `MCIA18` y llama a `EWEBSERVER/100`. | Pendiente. |
 
@@ -154,4 +154,4 @@ El inventario y sus tres submenús se observaron en la sesión actual, junto con
 
 La primera etapa cubre la entrada, el menú y las rutas de sus procedimientos, además del detalle de Empresa, Usuarios y Tipos de movimiento. El siguiente corte de réplica funcional puede reutilizar la entrada y el catálogo de Usuarios. Para Tipos de movimiento, la prioridad es definir la ficha de lectura, sus filtros y los permisos por acción antes de acordar la persistencia del mantenimiento.
 
-Quedan pendientes las pruebas de escritura nativa hasta verificar el destino aislado de la sesión y su autorización. La captura de SQL por botón requiere identificar el hilo de OMNIS y separar el intervalo de cada acción. En este levantamiento se usaron capturas de interfaz, referencias de biblioteca, código y lecturas de metadatos. Pasaron `pnpm lint`, `pnpm build` y las 441 pruebas de la API.
+El 30 de noviembre se verificó el guardado nativo de Seguridad para Pedidos en una copia aislada. Las demás pruebas de escritura nativa requieren verificar el destino aislado de cada sesión y su autorización. La captura de SQL por botón requiere identificar el hilo de OMNIS y separar el intervalo de cada acción. En este levantamiento se usaron capturas de interfaz, referencias de biblioteca, código y lecturas de metadatos. Pasaron `pnpm lint`, `pnpm build` y las 441 pruebas de la API.

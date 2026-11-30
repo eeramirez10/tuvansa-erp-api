@@ -26,7 +26,19 @@ En **Datos Generales → Catálogos → Usuarios**, el campo **Grupo** correspon
 
 El menú **Datos generales → Seguridad** llama a `MCIA/15`, que comprueba `MCIA15` mediante `INICIO/30` y abre `EWIZARD1`. La rutina `INICIO/30` también contiene una rama para `#UL=0` que abre `ECIA#9` para la acción actual y guarda sus cambios en `FHELP` al confirmar. Cuando el comportamiento 39 está activo, la comprobación ordinaria lee la columna `HUSER` del grupo de la sesión. El bloque compilado de **Autorizar pedido** referencia `MPED5` y llama a la rutina de accesos.
 
-Ambas entradas se confirmaron en el menú de la sesión OMNIS abierta el 30 de noviembre de 2026 mediante Win32. Los procedimientos se cotejaron en los exports de `EMAIL#1/39`, `MCIA/15` e `INICIO/30` y en la copia de German de pruebas con SHA-256 `390cec2c524214c134a2d3472b004a50ad900d07d794f47099b19784adb10279`. Queda pendiente ejecutar en una copia aislada la concesión y el retiro de `MPED5` para un grupo de prueba y verificar el resultado en **Pedidos → Autorizar**.
+Ambas entradas se confirmaron en el menú de OMNIS mediante Win32. Los procedimientos se cotejaron en los exports de `EMAIL#1/39`, `MCIA/15` e `INICIO/30` y en la copia de German de pruebas con SHA-256 `390cec2c524214c134a2d3472b004a50ad900d07d794f47099b19784adb10279`.
+
+### Guardado nativo verificado
+
+El 30 de noviembre de 2026, en la copia aislada confirmada por el operador, **Datos generales → Seguridad → Pedidos** abrió una matriz con las acciones en filas y los grupos 1 a 8 en columnas. La fila **Autorizar** guardó `MPED5` para el grupo 1, que estaba vacío. Se corroboró el valor antes y después con lecturas de `tuvansa.FHELP` en MySQL 5.1.45.
+
+| Acción en OMNIS | Lectura y resultado observado |
+| --- | --- |
+| Marcar **Autorizar** en la columna del grupo 1 | La casilla se marcó. `FHELP.HUSER1` todavía valía `0`. |
+| Pulsar **OK** | La fila `MPED5` guardó `HUSER1=1`. Al cerrar y volver a abrir **Seguridad → Pedidos**, la casilla seguía marcada. |
+| Desmarcar y pulsar **OK** | La fila volvió a `HUSER1=0`. Los valores de los 42 grupos en las 1142 filas de la matriz coincidieron con el estado inicial. |
+
+La evidencia privada está en `captures/ui/native-user-permissions-20261130/`. Las lecturas comparativas son derivadas y `general_log` se mantuvo apagado. La sesión probada tenía `CIACLAVES=0`. En ese modo, `INICIO/30` concede el acceso antes de consultar el permiso. El ejercicio acredita el guardado y la restitución de la matriz. La comprobación del rechazo en **Pedidos → Autorizar** requiere una copia con control de claves activo y una sesión de prueba de grupo distinto de 0.
 
 ### Aplicación web
 

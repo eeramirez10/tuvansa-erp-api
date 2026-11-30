@@ -56,6 +56,9 @@ const envSchema = z.object({
   WEB_SESSION_CROSS_ORIGIN_PATH: z.string().trim().default('')
     .refine(value => !value || /^(?:\/[a-zA-Z0-9_-]+)+$/.test(value), 'Indica la ruta pública de la API sin barra final.'),
   MEXICO_WEB_SALES_SERIES: z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default(''),
+  MEXICO_WEB_SALES_OMNIS_SERIES: z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default(''),
+  MEXICO_WEB_SALES_OMNIS_LAST_NUMBER: z.string().trim().regex(/^[0-9]{0,14}$/).default('')
+    .transform((value) => value === '' ? undefined : Number(value)),
   SALES_ORDER_WAREHOUSES: warehouseCodes.refine((codes) => codes.every((code) => code.length <= 6),
     'Los códigos de almacén de pedidos no pueden exceder seis caracteres.').default(['01']),
   INVENTORY_MOVEMENTS_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
@@ -72,6 +75,12 @@ const envSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((value) => value === 'true'),
+}).refine(({ MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES }) =>
+  !MEXICO_WEB_SALES_SERIES || !MEXICO_WEB_SALES_OMNIS_SERIES, {
+  path: ['MEXICO_WEB_SALES_OMNIS_SERIES'], message: 'Configura una sola serie para el piloto de Ventas.',
+}).refine(({ MEXICO_WEB_SALES_OMNIS_SERIES, MEXICO_WEB_SALES_OMNIS_LAST_NUMBER }) =>
+  Boolean(MEXICO_WEB_SALES_OMNIS_SERIES) === (MEXICO_WEB_SALES_OMNIS_LAST_NUMBER !== undefined), {
+  path: ['MEXICO_WEB_SALES_OMNIS_LAST_NUMBER'], message: 'Indica la serie de OMNIS y su último consecutivo juntos.',
 }).refine(({ WEB_SESSION_CROSS_ORIGIN_PATH, WEB_SESSION_ORIGIN }) =>
   !WEB_SESSION_CROSS_ORIGIN_PATH || httpsOrigin.safeParse(WEB_SESSION_ORIGIN).success, {
   path: ['WEB_SESSION_ORIGIN'], message: 'La sesión entre dominios requiere el origen HTTPS exacto del frontend.',

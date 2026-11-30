@@ -123,6 +123,40 @@ describe('Alta de pedidos capturada', () => {
     await expect(source.orderNumberSeries(3)).rejects.toMatchObject({ code: 'ORDER_MOVEMENT_MISSING' });
   });
 
+  it('continúa el tipo de OMNIS con el mayor consecutivo confirmado y los valores efectivos del catálogo', async () => {
+    pool.execute
+      .mockResolvedValueOnce([[{ id: 1, warehouse: '01', orderType: 'P' }]])
+      .mockResolvedValueOnce([[{ code: 'P', counter: 20000, width: 8, taxPercentage: 19, description: 'PEDIDO MEX' }]])
+      .mockResolvedValueOnce([[{ counter: 19405, lastFolio: '19410', shared: 0 }]]);
+    const source = new LegacyMysqlOrderReferenceDataSource(['01'], '', { code: 'P', lastNumber: 19410 });
+    await expect(source.orderNumberSeries(1)).resolves.toEqual({
+      code: 'P', description: 'PEDIDO MEX', taxPercentage: 19, digits: 7, lastNumber: 20000, webOnly: true,
+    });
+    expect(pool.execute).toHaveBeenNthCalledWith(3, expect.stringContaining('MAX(CAST(SUBSTRING(PENUM,?) AS UNSIGNED))'),
+      [2, 'P%', '^P[0-9]+$', 'P', 1, 1, 'P']);
+  });
+
+  it.each([
+    [{ counter: 19408, lastFolio: '19411', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],
+    [{ counter: 19411, lastFolio: '19410', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],
+    [{ counter: 19408, lastFolio: '19410', shared: 1 }, 'ORDER_OMNIS_SERIES_SHARED'],
+    [undefined, 'ORDER_OMNIS_SERIES_MOVED'],
+  ])('bloquea la serie de OMNIS ante una lectura incompatible (%j)', async (native, code) => {
+    pool.execute
+      .mockResolvedValueOnce([[{ id: 1, warehouse: '01', orderType: 'P' }]])
+      .mockResolvedValueOnce([[{ code: 'P', counter: 19408, width: 7, taxPercentage: 16, description: 'PEDIDO MEX' }]])
+      .mockResolvedValueOnce([native ? [native] : []]);
+    const source = new LegacyMysqlOrderReferenceDataSource(['01'], '', { code: 'P', lastNumber: 19410 });
+    await expect(source.orderNumberSeries(1)).rejects.toMatchObject({ code });
+  });
+
+  it('bloquea el piloto si cambia el tipo asignado en la multicía México', async () => {
+    pool.execute.mockResolvedValueOnce([[{ id: 1, warehouse: '01', orderType: 'XA' }]]);
+    const source = new LegacyMysqlOrderReferenceDataSource(['01'], '', { code: 'P', lastNumber: 19410 });
+    await expect(source.orderNumberSeries(1)).rejects.toMatchObject({ code: 'ORDER_OMNIS_SERIES_CHANGED' });
+    expect(pool.execute).toHaveBeenCalledTimes(1);
+  });
+
   it('validates the company for options and order creation', async () => {
     const repo = repository();
     const http = request(app(repo, 1));

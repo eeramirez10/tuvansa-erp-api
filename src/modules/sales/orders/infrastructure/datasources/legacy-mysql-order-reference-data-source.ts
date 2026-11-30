@@ -16,17 +16,24 @@ import { readDocumentBranch } from '../../../../companies/infrastructure/datasou
 export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSource {
   private readonly source = new LegacyMysqlOrderCaptureDataSource();
   constructor(private readonly warehouseCodes: readonly string[] = env.SALES_ORDER_WAREHOUSES,
-    private readonly pilotCode = env.MEXICO_WEB_SALES_SERIES) {}
+    private readonly pilotCode = env.MEXICO_WEB_SALES_SERIES,
+    private readonly omnisSeries: { code: string; lastNumber: number | undefined } = {
+      code: env.MEXICO_WEB_SALES_OMNIS_SERIES, lastNumber: env.MEXICO_WEB_SALES_OMNIS_LAST_NUMBER,
+    }) {}
   async options(companyId = 1) {
     const warehouseCodes = companyId === 1 ? this.warehouseCodes : [(await readDocumentBranch(companyId)).warehouse];
-    return this.source.referenceOptions(warehouseCodes, companyId, companyId === 1 && Boolean(this.pilotCode));
+    return this.source.referenceOptions(warehouseCodes, companyId, companyId === 1 && Boolean(this.pilotCode || this.omnisSeries.code));
   }
 
   async orderNumberSeries(companyId: number): Promise<OrderNumberSeries> {
     // Alta nativa MPED/31 y contexto de MMULTICIAS/21. La multicía aporta la clave de pedido.
-    const webOnly = companyId === 1 && Boolean(this.pilotCode);
-    const orderType = webOnly ? this.pilotCode : (await readDocumentBranch(companyId)).orderType;
-    if (!webOnly && this.pilotCode && orderType.toUpperCase() === this.pilotCode) throw this.seriesInUse();
+    const pilotCode = companyId === 1 ? this.pilotCode : '';
+    const omnisCode = companyId === 1 ? this.omnisSeries.code : '';
+    const orderType = pilotCode || (await readDocumentBranch(companyId)).orderType;
+    if (omnisCode && orderType.toUpperCase() !== omnisCode) {
+      throw new ConflictError('La serie de Ventas web ya no coincide con el tipo de pedido de OMNIS México.', 'ORDER_OMNIS_SERIES_CHANGED');
+    }
+    if (companyId !== 1 && orderType && [this.pilotCode, this.omnisSeries.code].includes(orderType.toUpperCase())) throw this.seriesInUse();
     const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
       code: string; description: string; counter: number; width: number; taxPercentage: number;
     })[]>(
@@ -47,10 +54,12 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       throw new ConflictError('El formato del tipo de movimiento de pedidos no es válido.', 'ORDER_NUMBER_FORMAT_INVALID');
     }
 
-    if (webOnly) {
-      if (movement.taxPercentage == null || !Number.isFinite(Number(movement.taxPercentage))) {
-        throw new ConflictError('El tipo de movimiento web requiere un IVA válido.', 'ORDER_MOVEMENT_TAX_INVALID');
-      }
+    const taxPercentage = Number(movement.taxPercentage);
+    if ((pilotCode || omnisCode) && (movement.taxPercentage == null || !Number.isFinite(taxPercentage))) {
+      throw new ConflictError('El tipo de movimiento web requiere un IVA válido.', 'ORDER_MOVEMENT_TAX_INVALID');
+    }
+    const series = { code, description: movement.description, taxPercentage, digits };
+    if (pilotCode) {
       // Derivada: la serie del piloto se crea en el catálogo web y debe ser exclusiva.
       const [[collision]] = await legacyMysqlPool.execute<RowDataPacket[]>(
         `SELECT 1 FROM FTIPMV WHERE UPPER(TRIM(TICLA))=?
@@ -59,7 +68,11 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
         [code, code, `${code}%`, `^${code}[0-9]+$`],
       );
       if (collision) throw this.seriesInUse();
-      return { code, description: movement.description, taxPercentage: Number(movement.taxPercentage), digits, lastNumber: counter, webOnly: true };
+      return { ...series, lastNumber: counter, webOnly: true };
+    }
+    if (omnisCode) {
+      const legacyNumber = await this.omnisHandoffNumber(companyId, code);
+      return { ...series, lastNumber: Math.max(counter, legacyNumber), webOnly: true };
     }
 
     // Derivada. PENUM es un identificador compartido, incluso para folios históricos de otra compañía.
@@ -68,8 +81,30 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       [`${code}%`, orderNumberPattern(code, digits)],
     );
     const lastNumber = Math.max(counter, historical ? Number(historical.number.slice(code.length)) : 0);
-    return { code, description: movement.description, taxPercentage: Number(movement.taxPercentage), digits, lastNumber };
+    return { ...series, lastNumber };
   }
+
+  private async omnisHandoffNumber(companyId: number, code: string) {
+    // Derivada. Lee el contador original y el historial de todos los anchos de la serie.
+    const [[native]] = await legacyMysqlPool.execute<(RowDataPacket & {
+      counter: number | null; lastFolio: number | string | null; shared: number;
+    })[]>(
+      `SELECT TINUM AS counter,
+         (SELECT MAX(CAST(SUBSTRING(PENUM,?) AS UNSIGNED)) FROM FPENC WHERE PENUM LIKE ? AND PENUM REGEXP ?) AS lastFolio,
+         EXISTS(SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND UPPER(TRIM(CATMCIATMP))=?
+           AND CATKEY<>CONCAT('CIA',?)) AS shared
+       FROM FTIPMV WHERE TIMULTICIA IN (0,?) AND TIMODULO=3 AND TICLA=?
+       ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`,
+      [code.length + 1, `${code}%`, `^${code}[0-9]+$`, code, companyId, companyId, code],
+    );
+    if (native?.shared) throw new ConflictError('Otra multicía utiliza la serie de pedidos de OMNIS.', 'ORDER_OMNIS_SERIES_SHARED');
+    const lastNumber = native?.counter == null ? undefined : Math.max(Number(native.counter), Number(native.lastFolio ?? 0));
+    if (lastNumber === undefined || lastNumber !== this.omnisSeries.lastNumber) {
+      throw new ConflictError('El consecutivo de OMNIS difiere del último folio confirmado para Ventas web.', 'ORDER_OMNIS_SERIES_MOVED');
+    }
+    return lastNumber;
+  }
+
   private seriesInUse() {
     return new ConflictError('La clave web de Ventas ya está en uso en OMNIS.', 'ORDER_WEB_SERIES_IN_USE');
   }

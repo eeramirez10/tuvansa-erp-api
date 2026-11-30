@@ -3,6 +3,7 @@ import cors from 'cors';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { behaviorPermission } from '../src/modules/general-data/behaviors/domain/behavior.js';
 import type { LegacyUserDirectory, NativeUser } from '../src/modules/general-data/users/domain/user-directory.js';
 import { duplicatePolicyLiabilityPermission, userActionPermissions, type UserAction } from '../src/modules/general-data/users/domain/user-directory.js';
 import { PostgresWebAccess } from '../src/modules/general-data/users/infrastructure/postgres-web-access.js';
@@ -46,6 +47,7 @@ const native: LegacyUserDirectory = {
   permissions: async (group, keys) => [
     { key: 'INICIO13', label: 'Datos Generales', allowed: false, requiresSupervisor: false, module: 'Inicio' },
     { key: 'MCATALOGOS8', label: 'Usuarios', allowed: group === 0, requiresSupervisor: false, module: 'Catálogos' },
+    { key: behaviorPermission, label: 'Comportamientos', allowed: group === 0, requiresSupervisor: false, module: 'Datos Generales' },
     ...Object.entries(userActionPermissions).map(([action, key]) => ({
       key, label: action, allowed: group === 0 && action !== deniedUserAction, requiresSupervisor: false, module: 'Catálogos',
     })),
@@ -103,7 +105,7 @@ describe('Usuarios y permisos con PostgreSQL aislado', () => {
     await change('post', route, adminCookie).set('Origin', 'https://otro.example').send({}).expect(403);
     const session = await request(app).get('/api/session').set('Cookie', adminCookie).expect(200);
     expect(session.body.data.capabilities).toMatchObject({
-      generalData: true, companyDetails: false, movementTypes: false, users: true, authorizeOrders: false,
+      generalData: true, companyDetails: false, behaviors: true, movementTypes: false, users: true, authorizeOrders: false,
       movementActions: { next: false, previous: false, search: false, create: false, edit: false },
       userActions: { create: true, edit: true, remove: true, activation: true, fingerprints: true },
     });

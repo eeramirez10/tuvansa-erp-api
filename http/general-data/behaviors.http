@@ -1,0 +1,13 @@
+@baseUrl = http://localhost:3000/api
+
+### Todos. Ejecutar con una sesión que tenga INICIO13 y MCIA5.
+GET {{baseUrl}}/general-data/behaviors
+Accept: application/json
+
+### Pedidos
+GET {{baseUrl}}/general-data/behaviors?module=PED
+Accept: application/json
+
+### Facturacion
+GET {{baseUrl}}/general-data/behaviors?module=FACT
+Accept: application/json

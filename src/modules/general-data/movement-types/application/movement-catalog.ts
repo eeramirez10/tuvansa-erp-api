@@ -34,12 +34,6 @@ const detail = (row: MovementType, rows: MovementType[]) => ({
 export class MovementCatalog {
   constructor(private readonly native: NativeGeneralData, private readonly store: MovementStore) {}
 
-  async company() {
-    const company = await this.native.company();
-    if (!company) throw new NotFoundError('Empresa de México');
-    return company;
-  }
-
   private async types() {
     const [native, overlays] = await Promise.all([this.native.types(), this.store.all()]);
     return applyMovementOverlays(native, overlays).sort(compare);

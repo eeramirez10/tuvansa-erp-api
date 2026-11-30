@@ -1,6 +1,6 @@
 # Datos Generales de PROSCAI México
 
-La implementación web y sus endpoints están en [Datos Generales y Tipos de movimiento](movement-types.md).
+La implementación web y sus endpoints están en [Empresa](company.md), [Catálogos](catalogs.md), [Tipos de movimiento](movement-types.md) y [Usuarios](users.md). Estas páginas documentan el alcance implementado. La matriz conserva el levantamiento por sesión.
 
 ## Sesión y fuentes
 

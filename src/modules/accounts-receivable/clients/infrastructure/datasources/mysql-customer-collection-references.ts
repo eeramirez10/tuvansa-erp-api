@@ -1,4 +1,4 @@
-import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
+import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { BankAccountLookup } from '../../../../treasury/banking/domain/entities/bank-account.js';
 import { BankAccountsWithCatalogDataSource } from '../../../../treasury/banking/infrastructure/datasources/bank-accounts-with-catalog-data-source.js';
@@ -19,10 +19,10 @@ export class MysqlCustomerCollectionReferences implements CustomerCollectionRefe
     const client = catalog === undefined ? await clientCatalogRecord(clientId) : catalog;
     if (client?.deleted) return null;
     const [[settings], banks] = await Promise.all([
-      queryEffectiveMovementTypes<SettingRow[]>(
+      queryEffectiveCompanyMovement<SettingRow[]>(
         `SELECT TRIM(c.CIAPOLIZAING) AS policyType, c.CIAFI AS fiscalStart, c.CIAFF AS fiscalEnd,
                 TRIM(a.BCOD) AS clientAccount, TRIM(a.BNOMBRE) AS clientAccountName
-         FROM FCIA c
+         FROM {{FCIA!}} c
          LEFT JOIN FCLI cl ON cl.CLISEQ = ?
          JOIN FBENC a ON a.BCOD = COALESCE(NULLIF(TRIM(COALESCE(?,cl.CLICTA)),''), TRIM(c.CIACTACXC))
            AND a.BMOVS = 1 AND a.BSUBCTAS = 0 AND a.BCIA IN (0,c.CIASEQ) AND a.BMULTICIA IN (0,c.CIASEQ)

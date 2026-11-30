@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { effectiveUserSettings } from '../src/modules/general-data/users/domain/user-directory.js';
+import { effectiveUserSettings, userActionPermissions } from '../src/modules/general-data/users/domain/user-directory.js';
 import { cookieName } from '../src/modules/general-data/users/presentation/web-session-http.js';
 import { PGlite } from '@electric-sql/pglite';
 import express from 'express';
@@ -412,6 +412,8 @@ describe('Neon orders / real embedded PostgreSQL',()=>{
       permissions: async (group, keys) => [
         { key: 'INICIO13', label: 'Datos Generales', allowed: group === 0, requiresSupervisor: false },
         { key: 'MCATALOGOS8', label: 'Usuarios', allowed: group === 0, requiresSupervisor: false },
+        { key: userActionPermissions.edit, label: 'Cambio', allowed: group === 0, requiresSupervisor: false },
+        { key: userActionPermissions.activation, label: 'Reinicia Clave', allowed: group === 0, requiresSupervisor: false },
         { key: 'MPED5', label: 'Autorizar', allowed: false, requiresSupervisor: false },
       ].filter(({ key }) => !keys || keys.includes(key)),
     };

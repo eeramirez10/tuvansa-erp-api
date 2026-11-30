@@ -8,7 +8,7 @@ import type {
 
 const mexicoDate = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'America/Mexico_City' });
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const disabled = 'La configuración de México debe permitir la conversión de FA a FE.';
+const disabled = 'La configuración de México debe permitir la conversión del tipo de remisión a FE.';
 
 function fiscalDateReason({ fiscalStart, fiscalEnd }: SalesTicketConversionSettings, date: string) {
   if (!fiscalStart || fiscalStart < '1901-01-01' || !fiscalEnd || fiscalEnd < fiscalStart) {
@@ -24,9 +24,9 @@ function reasonFor({ invoice, charge, paymentRevision, canceled, result }: Sales
   if (canceled || invoice.canceled) return 'La remisión está cancelada.';
   if (invoice.folio || invoice.cfdStatus !== '0') return 'La remisión tiene un estado fiscal que impide convertirla.';
   if (paymentRevision !== 1) return 'La conversión requiere una remisión cuyo cargo aún no tenga movimientos de cobranza.';
-  if (invoice.movementType !== 'FA' || invoice.currency.id !== 1 || invoice.currency.exchangeRate !== 1
+  if (!/^[A-Z0-9]{1,2}$/.test(invoice.movementType) || invoice.currency.id !== 1 || invoice.currency.exchangeRate !== 1
     || !invoice.dates.issuedAt || charge <= 0 || charge !== invoice.totals.total) {
-    return 'Se requiere una remisión web FA en pesos con su cargo original.';
+    return 'Se requiere una remisión web en pesos con su cargo original.';
   }
   if (!invoice.lines.some((line) => line.fulfilledQuantity > 0)
     || invoice.lines.some((line) => line.fulfilledQuantity < 0)
@@ -43,7 +43,7 @@ function versionOf({ invoice, charge, paid, paymentRevision }: SalesTicketConver
 export class ConvertSalesTicket {
   constructor(
     private readonly storage: SalesTicketConversionDataSource,
-    private readonly settings: () => Promise<SalesTicketConversionSettings | null>,
+    private readonly settings: (movementType: string) => Promise<SalesTicketConversionSettings | null>,
     private readonly today = () => mexicoDate.format(),
   ) {}
 
@@ -54,7 +54,7 @@ export class ConvertSalesTicket {
     const issuedAt = result?.issuedAt ?? this.today();
     let reason = reasonFor(source);
     if (!reason) {
-      const settings = await this.settings();
+      const settings = await this.settings(invoice.movementType);
       reason = settings ? fiscalDateReason(settings, issuedAt) : disabled;
     }
     return {
@@ -71,7 +71,7 @@ export class ConvertSalesTicket {
     return this.storage.convert(invoiceId, requestKey, hash([invoiceId, expectedVersion]), async (source) => {
       if (source.result) throw new ConflictError('La remisión ya se convirtió a factura.', 'SALES_TICKET_ALREADY_CONVERTED');
       const date = this.today();
-      const settings = await this.settings();
+      const settings = await this.settings(source.invoice.movementType);
       const dateReason = settings && fiscalDateReason(settings, date);
       if (dateReason) throw new ApplicationError(dateReason, 'SALES_TICKET_CONVERSION_DATE_INVALID', 422);
       if (versionOf(source, date) !== expectedVersion) {

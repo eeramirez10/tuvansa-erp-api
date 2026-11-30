@@ -3,6 +3,12 @@ import { PGlite } from '@electric-sql/pglite';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CompanySettings } from '../src/modules/general-data/company/application/company-settings.js';
+import { companyActionPermissions } from '../src/modules/general-data/company/domain/company-settings.js';
+import { companyNativeFields } from '../src/modules/general-data/company/infrastructure/datasources/company-fields.js';
+import { PostgresCompanySettings } from '../src/modules/general-data/company/infrastructure/datasources/postgres-company-settings.js';
+import { effectiveCompanyQuery } from '../src/modules/general-data/company/infrastructure/datasources/effective-company-query.js';
+import { createCompanySettingsRouter } from '../src/modules/general-data/company/presentation/company-settings-router.js';
 import { MovementCatalog } from '../src/modules/general-data/movement-types/application/movement-catalog.js';
 import { documentSeries } from '../src/modules/general-data/movement-types/domain/document-series.js';
 import {
@@ -49,7 +55,8 @@ it('continúa el consecutivo guardado aunque cambie el ancho del folio', async (
   }
 });
 
-const keys = [generalDataPermission, userCatalogPermission, companyPermission, movementCatalogPermission, ...Object.values(movementPermissions)];
+const keys = [generalDataPermission, userCatalogPermission, companyPermission, movementCatalogPermission,
+  ...Object.values(movementPermissions), ...Object.values(companyActionPermissions)];
 const denied = new Set<string>();
 const admin = { legacyId: 100, identification: 'configuracion', name: 'Administración de prueba', group: 0, active: true, shared: false };
 const nativeUsers: LegacyUserDirectory = {
@@ -69,17 +76,36 @@ const rows = [
   type(30, 1, 4, 'FZ', 'Otra facturación'),
   type(40, 1, 2, 'FA', 'Entrada de inventarios'),
 ];
-const native: NativeGeneralData = {
-  company: async () => ({
-    name: 'Empresa de prueba', alias: 'MEX', warehouse: '01', currency: 'PESOS', vatRate: 16,
+const companyStore = new PostgresCompanySettings(connect, true);
+const company = new CompanySettings(async section => section === 'general' ? {
+  fields: [
+    { key: 'captureFrom', type: 'date', label: 'Inicio', group: 'Fechas de captura' },
+    { key: 'captureUntil', type: 'date', label: 'Fin', group: 'Fechas de captura' },
+    { key: 'fiscalFrom', type: 'date', label: 'Inicio', group: 'Ejercicio fiscal', readOnly: true },
+    { key: 'fiscalUntil', type: 'date', label: 'Fin', group: 'Ejercicio fiscal' },
+    { key: 'invoiceType', type: 'text', label: 'Factura', group: 'Tipos de movimiento' },
+  ],
+  values: {
+    name: 'Empresa de prueba', alias: 'TUVANSA', warehouse: '01', currency: 'PESOS', vatRate: 16,
     createdAt: null, lastClosedAt: null, captureFrom: '2025-01-01', captureUntil: '2025-10-31',
     fiscalFrom: '2025-01-01', fiscalUntil: '2025-12-31', invoiceType: 'FA', creditNoteType: 'CA',
-  }),
-  types: async () => rows,
-};
+  },
+} : section === 'currencies' ? {
+  fields: companyNativeFields.currencies,
+  values: { currencyName1: 'PESOS', currencyRate1: 1, currencyName2: 'DOLARES', currencyRate2: 20.75 },
+} : section === 'commission-volume' ? {
+  fields: [
+    { key: 'family1', type: 'text', label: 'Familia', group: 'Familia 1' },
+    { key: 'limit11', type: 'number', label: 'Límite 1', group: 'Familia 1' },
+    { key: 'limit21', type: 'number', label: 'Límite 2', group: 'Familia 1' },
+  ],
+  values: { family1: '', limit11: 0, limit21: 0 },
+} : { fields: [], values: {} }, companyStore);
+const native: NativeGeneralData = { types: async () => rows };
 const app = express().use(express.json()).use('/api', postgresWriteBoundary)
   .use('/api/session', createWebSessionRouter(access))
   .use('/api/general-data', createUserDirectoryRouter(access))
+  .use('/api/general-data/company', createCompanySettingsRouter(access, company))
   .use('/api/general-data', createMovementCatalogRouter(access, new MovementCatalog(native, new PostgresMovementTypes(connect, true))))
   .use(errorHandler);
 const root = '/api/general-data/movement-types';
@@ -150,6 +176,56 @@ describe('Datos Generales', () => {
     expect((await read(`${root}/30/next`).query(filters).expect(200)).body.data).toBeNull();
     expect((await read(`${root}/10/previous`).query(filters).expect(200)).body.data).toBeNull();
     await read(`${root}/999`).expect(404);
+  });
+
+  it('valida permisos de empresa, revisiones concurrentes, recibos y el inicio común', async () => {
+    const url = companyPath + '/general';
+    const first = { requestKey: randomUUID(), revision: 0, values: { captureFrom: '2025-02-01', invoiceType: 'FQ' } };
+    const second = { ...first, requestKey: randomUUID() };
+    denied.add(companyActionPermissions.general);
+    await change('patch', url).send(first).expect(403);
+    denied.delete(companyActionPermissions.general);
+    denied.add(companyActionPermissions.accounts);
+    await read(companyPath + '/accounts').expect(403);
+    denied.delete(companyActionPermissions.accounts);
+    await change('patch', url).send({ ...first, values: { captureFrom: '2027-01-02' } }).expect(422);
+    await change('patch', url).send({ ...first, values: { fiscalFrom: '2025-02-02' } }).expect(422);
+
+    const replies = await Promise.all([change('patch', url).send(first), change('patch', url).send(second)]);
+    expect(replies.map(result => result.status).sort()).toEqual([200, 409]);
+    const index = replies.findIndex(result => result.status === 200);
+    const accepted = index === 0 ? first : second;
+    const { body: { data } } = await read(companyPath).expect(200);
+    expect(data).toMatchObject({ revision: 1, captureFrom: '2025-02-01', fiscalFrom: '2025-02-01',
+      captureUntil: '2025-10-31', fiscalUntil: '2025-12-31', invoiceType: 'FQ' });
+    await change('patch', url).send({ requestKey: randomUUID(), revision: 1, values: { fiscalUntil: '2026-12-31' } }).expect(200);
+    expect((await change('patch', url).send(accepted).expect(200)).body).toEqual(replies[index]!.body);
+    await change('patch', url).send({ ...accepted, values: { invoiceType: 'FX' } }).expect(409);
+    expect((await db.query('SELECT revision,actor FROM tuvansa.company_settings_audit ORDER BY revision')).rows)
+      .toEqual([{ revision: 1, actor: 'g-100' }, { revision: 2, actor: 'g-100' }]);
+    const sql = 'SELECT c.CIAFI, c.CIAFF, c.CIATMFACT, ? FROM {{FCIA!}} c WHERE c.CIASEQ=?';
+    const prepared = effectiveCompanyQuery(sql, ['first', 1], await companyStore.load());
+    expect(prepared.sql).toContain('FROM FCIA native) c');
+    expect(prepared.values).toEqual(['first', '2026-12-31', '2025-02-01', 'FQ', 1]);
+  });
+
+  it('persiste paridades, límites de volumen y parámetros ficticios en su sección', async () => {
+    const patch = async (section: string, values: Record<string, string | number>, status = 200) => {
+      const path = companyPath + '/' + section;
+      const { body: { data } } = await read(path).expect(200);
+      return change('patch', path).send({ requestKey: randomUUID(), revision: data.revision, values }).expect(status);
+    };
+    await patch('currencies', { currencyRate1: 2 }, 422);
+    await patch('currencies', { currencyRate2: 19.12345678 });
+    const currency = (await read(companyPath + '/currencies').expect(200)).body.data;
+    expect(currency.values).toMatchObject({ currencyRate1: 1, currencyRate2: 19.12345678 });
+    await patch('commission-volume', { family1: 'PRUEBA', limit11: 110, limit21: 100 }, 422);
+    const volume = await patch('commission-volume', { family1: 'PRUEBA', limit11: 100, limit21: 200 });
+    expect(volume.body.data.values).toMatchObject({ family1: 'PRUEBA', limit11: 100, limit21: 200, family2: '' });
+    await patch('special-parameters', { newTag: 'PRUEBA', newValue: 'Dato ficticio' });
+    const parameters = (await read(companyPath + '/special-parameters').expect(200)).body.data;
+    expect(parameters.values).toMatchObject({ PRUEBA: 'Dato ficticio', newTag: '' });
+    await patch('special-parameters', { newTag: 'prueba', newValue: 'Duplicado' }, 422);
   });
 
   it('duplica a México con identidad nueva y valida claves por compañía y módulo', async () => {

@@ -1,4 +1,4 @@
-import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
+import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { documentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import { createHash } from 'node:crypto';
@@ -25,7 +25,7 @@ import { pedimentoTariff } from '../../domain/entities/purchase-pedimento.js';
 interface ReceiptRules extends RowDataPacket {
   counter: number; width: number; movementWarehouse: string; movementVat: number;
   fiscalStart: string | null; fiscalEnd: string | null;
-  flags: string; plugs: string; defaultWarehouse: string; movement: string; noCosts: number;
+  flags: string; plugs: string; defaultWarehouse: string; companyWarehouse: string; movement: string; noCosts: number;
   stockSign: number; payableSign: number; invoiceSign: number; policyType: string;
   accountMode: number; movementAccount: string; vatRate: number; vatAccount: string; alternateVatAccount: string;
   tolerance: number; terms: number; supplierAccount: string; betweenCompanies: number; withheldVat: number; withheldIsr: number;
@@ -67,23 +67,24 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const source = supplier ? '' : 'JOIN FPRV S ON S.PRVSEQ=?';
     const supplierFields = supplier ? '' : `,S.PRVTOLERANCIA AS tolerance,S.PRVPLAZO AS terms,S.PRVCTA AS supplierAccount,
       S.PRVINTERCIA AS betweenCompanies,S.PRVRETIVA AS withheldVat,S.PRVRETISR AS withheldIsr`;
-    const [rows] = await queryEffectiveMovementTypes<ReceiptRules[]>(
+    const [rows] = await queryEffectiveCompanyMovement<ReceiptRules[]>(
       `SELECT C.CIACOMPORTA AS flags,C.CIAPLUGS AS plugs,C.CIANOCOSTOS AS noCosts,
          M.TINUM AS counter,M.TICEROS AS width,TRIM(M.TIALM) AS movementWarehouse,M.TIIVA0 AS movementVat,
-         ? AS defaultWarehouse,
+         ? AS defaultWarehouse,TRIM(C.CIAALM) AS companyWarehouse,
          CAST(NULLIF(C.CIAFI,'1900-12-31') AS DATE) AS fiscalStart,
-         CAST(NULLIF(C.CIAFF,'1900-12-31') AS DATE) AS fiscalEnd,
+         CAST(COALESCE(NULLIF(C.CIAFFU,'1900-12-31'),NULLIF(C.CIAFF,'1900-12-31')) AS DATE) AS fiscalEnd,
          M.TICLA AS movement, M.TIAFINV AS stockSign, M.TIAFCXC AS payableSign, M.TIAFVTS AS invoiceSign,
          C.CIAPOLIZACONT AS policyType, M.TICONTA AS accountMode, M.TICUENTA AS movementAccount,
          C.CIATASAIVA AS vatRate,C.CIACTAIVAC AS vatAccount,C.CIACTAIVAC2 AS alternateVatAccount
          ${supplierFields}
-       FROM FCIA C JOIN {{FTIPMV}} M ON M.TICLA=? AND M.TIMULTICIA IN (0,?) AND M.TIMODULO=7
+       FROM {{FCIA!}} C JOIN {{FTIPMV}} M ON M.TICLA=? AND M.TIMULTICIA IN (0,?) AND M.TIMODULO=7
        ${source}
        WHERE C.CIASEQ=1 AND C.CIAALIAS='TUVANSA' ORDER BY M.TIMULTICIA DESC,M.TISEQ LIMIT 1`,
       [branch.warehouse, branch.receptionType, companyId, ...(supplier ? [] : [supplierId])],
       { company: companyId, modules: [7], codes: [branch.receptionType] },
     );
     const rules = rows[0];
+    if (rules && companyId === 1 && rules.companyWarehouse) rules.defaultWarehouse = rules.companyWarehouse;
     return rules && supplier ? {
       ...rules, tolerance: supplier.tolerancePercent, terms: supplier.supplier.terms.paymentTermDays,
       supplierAccount: supplier.supplier.fiscal.accountingAccount, betweenCompanies: supplier.intercompany,

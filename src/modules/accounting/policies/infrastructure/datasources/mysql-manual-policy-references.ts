@@ -1,4 +1,4 @@
-import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
+import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { BankAccountProps } from '../../../../treasury/banking/domain/entities/bank-account.js';
@@ -25,9 +25,9 @@ export class MysqlManualPolicyReferences implements ManualPolicyReferences {
 
   async settings(): Promise<ManualPolicySettings | null> {
     const [[companies], [centers]] = await Promise.all([
-      queryEffectiveMovementTypes<SettingsRow[]>(`SELECT c.CIAFI AS fiscalStart,c.CIAFF AS fiscalEnd,c.CIAPERIODO AS periodYear,
+      queryEffectiveCompanyMovement<SettingsRow[]>(`SELECT c.CIAFI AS fiscalStart,c.CIAFF AS fiscalEnd,c.CIAPERIODO AS periodYear,
         c.CIACONNIV1,c.CIACONNIV2,c.CIACONNIV3,c.CIACONNIV4,c.CIACONNIV5,c.CIACONNIV6,c.CIACONNIV7,c.CIACONNIV8
-        FROM FCIA c WHERE c.CIASEQ=1 AND c.CIAALIAS='TUVANSA' AND SUBSTRING(c.CIAPLUGS,4,1)='X'
+        FROM {{FCIA!}} c WHERE c.CIASEQ=1 AND c.CIAALIAS='TUVANSA' AND SUBSTRING(c.CIAPLUGS,4,1)='X'
         AND TRIM(c.CIAPOLIZACONT)='3' AND EXISTS (SELECT 1 FROM {{FTIPMV}} t
           WHERE t.TICLA='3' AND t.TIMULTICIA IN (0,1) AND t.TIMODULO=9
             AND t.TIFISCAL=0 AND TRIM(t.TIUSUARIOS)='') LIMIT 1`, [], { company: 1, modules: [9], codes: ['3'] }),

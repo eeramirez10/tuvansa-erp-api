@@ -93,11 +93,14 @@ describe('Alta de pedidos capturada', () => {
   it('consulta sólo los almacenes configurados del catálogo de México', async () => {
     pool.execute
       .mockResolvedValueOnce([[{ code: '01', description: 'SUC. MEXICO' }, { code: '12', description: 'RESGUARDO MTY' }]])
-      .mockResolvedValueOnce([[]]);
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[{ warehouse: '12', captureFrom: '2025-01-01', captureUntil: '2025-10-31' }]]);
 
     const source = new LegacyMysqlOrderReferenceDataSource(['1', '12', '01', '02', '99']);
     await expect(source.options()).resolves.toMatchObject({
       warehouses: [{ code: '01', description: 'SUC. MEXICO' }, { code: '12', description: 'RESGUARDO MTY' }],
+      defaultWarehouse: '12',
+      capturePeriod: { start: '2025-01-01', end: '2025-10-31' },
     });
     const [sql, params] = pool.execute.mock.calls[0]!;
     expect(sql).toContain("WHERE CATTIPO='' AND CATMULTICIA=? AND CATCIA IN (0,?)");

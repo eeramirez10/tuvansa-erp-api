@@ -5,29 +5,13 @@ export const movementPermissions = {
   next: 'ECIA#4/34', previous: 'ECIA#4/35', search: 'ECIA#4/36', create: 'ECIA#4/37', edit: 'ECIA#4/38',
 } as const;
 
-export interface CompanyDetails {
-  name: string;
-  alias: string;
-  warehouse: string;
-  currency: string;
-  vatRate: number;
-  createdAt: string | null;
-  lastClosedAt: string | null;
-  captureFrom: string | null;
-  captureUntil: string | null;
-  fiscalFrom: string | null;
-  fiscalUntil: string | null;
-  invoiceType: string;
-  creditNoteType: string;
-}
-
 export const movementDefaults = {
   description: '', number: 0, numberWidth: 0, seriesLength: 0,
   vat: 0, borderVat: 0, exportVat: 0, vatWithholding: 0, incomeWithholding: 0,
   receivablesEffect: 0, inventoryEffect: 0, agentEffect: 0, salesEffect: 0, bankEffect: 0, termEffect: 0,
   warehouse: '', sequenceType: '', convertTo: '', franchiseConvertTo: '', businessConvertTo: '', groupConvertTo: '',
   cfd: 0, acceptsTransfers: false, webReservation: false, accountMode: 0, account: '',
-  format: '', adHoc: false, noPadding: false, copies: 0,
+  format: '', printerName: '', adHoc: false, noPadding: false, copies: 0,
   length: 0, spacing: 0, topMargin: 0, bottomMargin: 0, beforeText: '', afterText: '',
   title1: '', title2: '', title3: '', title4: '', title5: '', text1: '', text2: '', users: '',
 };
@@ -57,7 +41,6 @@ export interface MovementFilters {
 }
 
 export interface NativeGeneralData {
-  company(): Promise<CompanyDetails | null>;
   types(): Promise<MovementType[]>;
 }
 

@@ -1,3 +1,4 @@
+import { dateInCapturePeriod } from '../../../../general-data/company/domain/capture-period.js';
 import { createHash } from 'node:crypto';
 import type { DuplicateOrderInput } from '../../domain/datasources/order-duplicate-data-source.js';
 import { duplicateCaptureInput, duplicateStale, todayInMexico } from '../../domain/entities/order-duplicate.js';
@@ -124,6 +125,9 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
       throw new ConflictError('El código del cliente ya no corresponde al documento original.', 'ORDER_DUPLICATE_CUSTOMER_CHANGED');
     }
     const options = await this.references.options(companyId);
+    if (!dateInCapturePeriod(input.orderedAt, options.capturePeriod)) {
+      throw new ConflictError('La fecha está fuera del periodo de captura de la compañía.', 'ORDER_CAPTURE_DATE_INVALID');
+    }
     const agent = options.agents.find(item => item.code === input.agentCode);
     if (!options.warehouses.some(w=>w.code===input.warehouse) || !agent) {
       throw new ConflictError('Almacén o agente no válido.', 'ORDER_REFERENCE_INVALID');
@@ -204,7 +208,7 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
 
   async previewDuplicate(id: number, companyId: number): Promise<OrderPanelResult> {
     this.writable();
-    const date = todayInMexico();
+    const date = (await this.references.options(companyId)).defaultDate ?? todayInMexico();
     const { order, lines, input, totals, revision, series } = await this.duplicatePreview(id, companyId, date);
     await this.local.previewNumber(series);
     return {
@@ -220,7 +224,7 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     this.writable();
     const saved = await this.local.findDuplicate(id, input);
     if (saved) return this.created(saved);
-    if (input.orderedAt !== todayInMexico()) throw duplicateStale();
+    if (input.orderedAt !== ((await this.references.options(companyId)).defaultDate ?? todayInMexico())) throw duplicateStale();
     const current = await this.duplicatePreview(id, companyId, input.orderedAt);
     if (input.revision !== current.revision) throw duplicateStale();
     if (current.localRevision === null) {

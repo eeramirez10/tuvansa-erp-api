@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { ClientActionsDataSource } from '../../domain/datasources/client-actions-data-source.js';
@@ -134,7 +135,7 @@ export class LegacyMysqlClientActionsDataSource implements ClientActionsDataSour
 
     const codes = classificationFields.map((_, index) =>
       client[`classification${index + 1}` as keyof ClientActionRow] as string);
-    const [currentRows] = await legacyMysqlPool.execute<ClassificationRow[]>(`
+    const [currentRows] = await queryEffectiveCatalog<ClassificationRow[]>(`
       SELECT
         AGSEQ AS id,
         AGTNUM AS code,
@@ -142,11 +143,11 @@ export class LegacyMysqlClientActionsDataSource implements ClientActionsDataSour
         AGNUM AS number,
         AGT AS type,
         AGTIPO AS categoryType
-      FROM fag
+      FROM {{fag!}}
       WHERE AGTNUM IN (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ORDER BY AGSEQ
     `, codes);
-    const [optionRows] = await legacyMysqlPool.execute<ClassificationRow[]>(`
+    const [optionRows] = await queryEffectiveCatalog<ClassificationRow[]>(`
       SELECT
         AGSEQ AS id,
         AGTNUM AS code,
@@ -154,7 +155,7 @@ export class LegacyMysqlClientActionsDataSource implements ClientActionsDataSour
         AGNUM AS number,
         AGT AS type,
         AGTIPO AS categoryType
-      FROM fag
+      FROM {{fag}}
       WHERE AGT = ?
         AND AGTIPO IN (0, 1)
       ORDER BY AGT, AGSEQ

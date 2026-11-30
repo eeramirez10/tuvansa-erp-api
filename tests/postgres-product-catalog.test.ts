@@ -131,4 +131,28 @@ describe('catálogo de productos / PostgreSQL aislado', () => {
     const search = await catalog.search({ status: 'inactive', offset: 0, limit: 10 });
     expect(search.items.map((product) => product.toPrimitives())).toMatchObject([expected]);
   });
+
+  it('valida las unidades efectivas incluso cuando su alta es posterior a la copia de productos', async () => {
+    const unit = { id: 5000000100, code: 'QA9', description: 'Unidad de prueba', usesColorAndSize: false };
+    let inactive = false;
+    const effective = new PostgresProductsDataSource(connect, () => true, {
+      catalogUnits: async filter => {
+        const matches = !filter || ('id' in filter ? filter.id === unit.id : filter.code === unit.code);
+        const retained = filter && 'includeInactive' in filter && filter.includeInactive;
+        return matches && (!inactive || retained) ? [unit] : [];
+      },
+      listUnits: async () => inactive ? [] : [unit],
+      getEditRules: async () => ({ hideCosts: false, hasComponents: false, assemblyTypeOverride: false }),
+      catalogRenameRelation: async () => null,
+      catalogRemovalRelation: async () => null,
+    });
+    await expect(effective.listUnits()).resolves.toEqual([unit]);
+    const product = (await effective.create({ code: 'UNIDADQA', description: 'Producto de prueba', unitId: unit.id })).toPrimitives();
+    expect(product.classification.unit).toMatchObject({ id: unit.id, code: unit.code });
+    inactive = true;
+    await expect(effective.unitExists(unit.id)).resolves.toBe(false);
+    await expect(effective.create({ code: 'UNIDADQA2', description: 'Producto de prueba', unitId: unit.id }))
+      .rejects.toMatchObject({ code: 'PRODUCT_UNIT_NOT_FOUND' });
+    expect((await effective.findById(product.id))?.toPrimitives().classification.unit).toMatchObject({ id: unit.id, code: unit.code });
+  });
 });

@@ -1,3 +1,4 @@
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
@@ -52,9 +53,9 @@ export class MysqlPurchaseOrderPrintReferences {
          ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [movementCode, companyId],
         { company: companyId, modules: [6], codes: [movementCode.toUpperCase()] },
       ),
-      legacyMysqlPool.execute<AddressRow[]>(
+      queryEffectiveCompany<AddressRow[]>(
         `SELECT CIANAME AS name,CIARFC AS taxId,CIADIR AS street,CIANUMEXT AS number,CIACOLONIA AS neighborhood,
-           CIACD AS city,CIAEDO AS state,CIACP AS postal FROM FCIA WHERE CIASEQ=1`,
+           CIACD AS city,CIAEDO AS state,CIACP AS postal FROM {{FCIA}} WHERE CIASEQ=1`,
       ),
       legacyMysqlPool.execute<AddressRow[]>(
         `SELECT CATDESCR AS name,CATDIR AS street,CATNUMEXT AS number,CATCOLONIA AS neighborhood,CATCD AS city,CATEDO AS state,CATCP AS postal

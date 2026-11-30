@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -196,9 +197,9 @@ async function readColorSize(id: number, edited?: PurchaseOrderLine[]) {
   if (lines.length === 0) return { items: [], summary: { totals: { ordered: 0, fulfilled: 0, remaining: 0 } } };
 
   const roots = [...new Set(lines.map((line) => line.root))];
-  const [configured] = await legacyMysqlPool.execute<RowDataPacket[]>(
+  const [configured] = await queryEffectiveCatalog<RowDataPacket[]>(
     `SELECT FINV.ICOD AS root, ${sizes.map((number) => `FUNIDAD.UTALLA${number}`).join(', ')}
-     FROM FINV LEFT JOIN FUNIDAD ON FUNIDAD.USEQ = FINV.USEQ
+     FROM FINV LEFT JOIN {{FUNIDAD}} ON FUNIDAD.USEQ = FINV.USEQ
      WHERE FINV.ICOD IN (${roots.map(() => '?').join(', ')}) ORDER BY FINV.ISEQ`,
     roots,
   );
@@ -391,9 +392,9 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
     const order = orders[0];
     if (!order) return null;
     const configuredLabels = typeof order.configuredLabels === 'string' ? order.configuredLabels.split(',') : null;
-    const [options] = await legacyMysqlPool.execute<(RowDataPacket & PurchaseOrderClassifier)[]>(
+    const [options] = await queryEffectiveCatalog<(RowDataPacket & PurchaseOrderClassifier)[]>(
       `SELECT CAST(AGT AS UNSIGNED) AS classifier, AGNUM AS code, AGDESCR AS description, AGTNUM AS compositeCode
-       FROM FAG WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0, 2)
+       FROM {{FAG}} WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0, 2)
        ORDER BY AGT, AGNUM, AGSEQ`,
     );
     return {

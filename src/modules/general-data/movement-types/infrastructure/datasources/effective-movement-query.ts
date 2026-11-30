@@ -6,7 +6,7 @@ import { postgresMovementTypes, type MovementReadScope } from './postgres-moveme
 
 type Value = string | number | boolean | null;
 const fields = Object.entries(movementColumns) as [keyof MovementSettings, string][];
-const passthrough = ['TIAVISO', 'TIPRINTER', 'TIPRINTERNAME', 'TILINEAS', 'TIIMPLTD'] as const;
+const passthrough = ['TIAVISO', 'TIPRINTER', 'TILINEAS', 'TIIMPLTD'] as const;
 const identity = ['TISEQ', 'TIMULTICIA', 'TIMODULO', 'TICLA'] as const;
 const referenceFields = new Set(['TICLA', 'TICONVERTIR', 'TICONVERTIRFRANQ', 'TICONVERTIRNEG', 'TICONVERTIRFRANG', 'TIAFECTA', 'TIALM', 'TICUENTA']);
 const decimalFields = new Set(['TIIVA0', 'TIIVA1', 'TIIVA2', 'TIRETIVA', 'TIAFCXC', 'TIAFINV', 'TIAFAGT',
@@ -51,7 +51,7 @@ export function effectiveMovementRelation(overlays: MovementOverlay[]) {
     return select([
       ...identity.map((column, index) => [column, keys(row)[index]!] as const),
       ...fields.map(([key, column]) => [column, settings[key]] as const),
-      ['TIAVISO', 0], ['TIPRINTER', 0], ['TIPRINTERNAME', ''], ['TILINEAS', 0], ['TIIMPLTD', ''],
+      ['TIAVISO', 0], ['TIPRINTER', 0], ['TILINEAS', 0], ['TIIMPLTD', ''],
     ]);
   });
   return { sql: `(SELECT ${columns.join(',')} FROM FTIPMV AS t${join}${added.map(sql => ' UNION ALL ' + sql).join('')})`, values };

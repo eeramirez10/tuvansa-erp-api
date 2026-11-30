@@ -1,6 +1,6 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 
 export async function mexicoInvoiceTransferConfiguration() {
   const [[settings], [warehouses]] = await Promise.all([
@@ -11,8 +11,8 @@ export async function mexicoInvoiceTransferConfiguration() {
            AND TIAFINV=1 AND TIAFCXC=-1 AND TIAFVTS=0 AND TIAFBCS=0 AND TIFISCAL=0)) AS enabled
        FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`, [], { company: 1, modules: [2, 4], codes: ['FA', 'TA'] },
     ),
-    legacyMysqlPool.execute<Array<RowDataPacket & { code: string; name: string }>>(
-      `SELECT CATALM AS code,MIN(CATDESCR) AS name FROM FALMCAT
+    queryEffectiveCatalog<Array<RowDataPacket & { code: string; name: string }>>(
+      `SELECT CATALM AS code,MIN(CATDESCR) AS name FROM {{FALMCAT}}
        WHERE CATTIPO='' AND CATMULTICIA=1 AND CATALM<>'' GROUP BY CATALM ORDER BY CATALM`,
     ),
   ]);

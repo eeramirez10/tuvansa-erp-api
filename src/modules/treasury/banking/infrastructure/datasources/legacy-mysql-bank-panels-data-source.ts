@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -310,9 +311,9 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
   private async getClassifiers(): Promise<BankPanelResponse> {
     const groups = await Promise.all(Array.from({ length: 9 }, async (_, index) => {
       const type = String(index + 1);
-      const [rows] = await legacyMysqlPool.execute<PanelRow[]>(
+      const [rows] = await queryEffectiveCatalog<PanelRow[]>(
         `SELECT AGNUM AS code, AGDESCR AS description, AGTNUM AS parent
-           FROM FAG
+           FROM {{FAG}}
           WHERE AGT = ? AND AGTIPO = 3
           ORDER BY AGT, FAG.AGSEQ LIMIT 32767`,
         [type],

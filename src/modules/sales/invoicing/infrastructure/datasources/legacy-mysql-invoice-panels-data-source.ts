@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { InvoicePanelsDataSource } from '../../domain/datasources/invoice-panels-data-source.js';
@@ -110,10 +111,10 @@ export class LegacyMysqlInvoicePanelsDataSource implements InvoicePanelsDataSour
            FROM FDOC WHERE DSEQ = ? LIMIT 1`,
         [invoiceId],
       );
-      const [optionRows] = await legacyMysqlPool.execute<RowDataPacket[]>(
+      const [optionRows] = await queryEffectiveCatalog<RowDataPacket[]>(
         `SELECT AGT AS classifier, AGNUM AS code, AGDESCR AS description,
                 AGTNUM AS compositeCode
-           FROM FAG
+           FROM {{FAG}}
           WHERE AGT BETWEEN '0' AND '9' AND AGTIPO IN (0, 1)
           ORDER BY AGT, FAG.AGSEQ`,
       );

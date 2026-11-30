@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { PurchaseReceptionsDataSource } from '../../domain/datasources/purchase-receptions-data-source.js';
@@ -353,9 +354,9 @@ export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptio
     // Derivadas de ERECEP#19/0 y /240 y de la selección MEMTIPOPAR=2 en MBASE/91.
     const positions = Array.from({ length: 9 }, (_, index) => index + 1);
     const [[items], [[titles]]] = await Promise.all([
-      legacyMysqlPool.execute<(RowDataPacket & PurchaseReceptionClassifier)[]>(
+      queryEffectiveCatalog<(RowDataPacket & PurchaseReceptionClassifier)[]>(
         `SELECT CAST(AGT AS UNSIGNED) AS classifier, AGNUM AS code, AGDESCR AS description, AGTNUM AS compositeCode
-         FROM FAG WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0,2)
+         FROM {{FAG}} WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0,2)
          ORDER BY AGT,AGNUM,AGSEQ`,
       ),
       legacyMysqlPool.execute<RowDataPacket[]>(

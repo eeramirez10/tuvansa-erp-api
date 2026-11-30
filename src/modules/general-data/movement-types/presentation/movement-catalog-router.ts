@@ -10,7 +10,7 @@ import type { MovementSettings, MovementChanges, MovementFilters } from '../doma
 export interface GeneralDataAccess {
   authenticate(token?: string): Promise<WebIdentity | null>;
   session(user: WebIdentity): Promise<{ capabilities: {
-    generalData: boolean; companyDetails: boolean; movementTypes: boolean;
+    movementTypes: boolean;
     movementActions: Record<'next' | 'previous' | 'search' | 'create' | 'edit', boolean>;
   } }>;
 }
@@ -44,7 +44,7 @@ const settings = z.strictObject({
   warehouse: text(6).trim(), sequenceType: referenceCode, convertTo: referenceCode, franchiseConvertTo: referenceCode,
   businessConvertTo: referenceCode, groupConvertTo: referenceCode, cfd: integer(0, 3),
   acceptsTransfers: z.boolean(), webReservation: z.boolean(), accountMode: byte, account: text(16).trim(),
-  format: text(15).trim(), adHoc: z.boolean(), noPadding: z.boolean(), copies: byte,
+  format: text(15).trim(), printerName: text(30).trim(), adHoc: z.boolean(), noPadding: z.boolean(), copies: byte,
   length: decimal(0, 9999999999), spacing: decimal(0, 9999999999), topMargin: decimal(0, 9999999999), bottomMargin: decimal(0, 9999999999),
   beforeText: text(15), afterText: text(15), title1: text(15), title2: text(15), title3: text(15), title4: text(15),
   title5: text(15), text1: text(8192), text2: text(8192), users: text(1240),
@@ -68,15 +68,6 @@ export function createMovementCatalogRouter(access: GeneralDataAccess, catalog: 
     const { capabilities } = await access.session(actor);
     return { actor, capabilities };
   };
-
-  router.get('/company', noSessionCache, async (req, res) => {
-    const { capabilities } = await session(req);
-    ensure(capabilities.generalData);
-    if (z.object({ contextual: z.literal('true').optional() }).parse(req.query).contextual) {
-      ensure(capabilities.companyDetails);
-    }
-    res.json({ data: await catalog.company() });
-  });
 
   const movements = Router();
   const requireCatalog: RequestHandler = async (req, res, next) => {

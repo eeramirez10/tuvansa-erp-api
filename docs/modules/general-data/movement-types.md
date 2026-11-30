@@ -1,5 +1,7 @@
 # Datos Generales y Tipos de movimiento en la web
 
+Los contratos y ejemplos de [Datos de la empresa](company.md) y los [cuatro catálogos de mantenimiento](catalogs.md) complementan esta ficha.
+
 | Vista o botón | Endpoint relativo a `/api/general-data` | Permiso | Origen |
 | --- | --- | --- | --- |
 | Proscai → Datos Generales / F10 | `GET /company` | `INICIO13` | `FCIA`, ficha `ECIA#1` |

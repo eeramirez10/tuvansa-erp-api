@@ -59,6 +59,7 @@ export interface ProductPanelResult {
   supplierOrdersTotals?: { remaining: number };
   customerSalesTotals?: { quantity: number; amount: number };
   annualSalesDetails?: { fromDate: string | null; totals: Record<string, number> };
+  specificationTitles?: string[];
   reason?: string;
 }
 

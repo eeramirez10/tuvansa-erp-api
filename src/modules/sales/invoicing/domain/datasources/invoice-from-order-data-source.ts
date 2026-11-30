@@ -73,6 +73,8 @@ export interface InvoiceFromOrderContext {
   reason: string | null;
   fiscalStart: string;
   fiscalEnd: string;
+  invoiceType?: string;
+  creditNoteType?: string;
   customerTermsDays: number;
   creditLimit: number;
   creditBalance: number;

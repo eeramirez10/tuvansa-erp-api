@@ -1,4 +1,8 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
+import { captureDate } from '../../../../general-data/company/domain/capture-period.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { normalizeOrderWarehouse } from '../../domain/entities/order-warehouse.js';
+import { todayInMexico } from '../../domain/entities/order-duplicate.js';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
@@ -46,8 +50,8 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
   async referenceOptions(warehouseCodes: readonly string[] = [supportedWarehouse], companyId = 1): Promise<Omit<CaptureOptions, 'types'>> {
     // Adaptada del selector de Nuevo. El alcance configurado sustituye el filtro de usuario de Omnis.
     const codes = [...new Set(warehouseCodes.map(normalizeOrderWarehouse))];
-    const [rows] = codes.length ? await legacyMysqlPool.execute<Row<CaptureOptions['warehouses'][number]>[]>(
-      `SELECT TRIM(CATALM) AS code,CATDESCR AS description FROM FALMCAT
+    const [rows] = codes.length ? await queryEffectiveCatalog<Row<CaptureOptions['warehouses'][number]>[]>(
+      `SELECT TRIM(CATALM) AS code,CATDESCR AS description FROM {{FALMCAT}}
        WHERE CATTIPO='' AND CATMULTICIA=? AND CATCIA IN (0,?)
          AND CATALM IN (${codes.map(() => '?').join(',')})
        ORDER BY CATALM,CATSEQ`, [companyId, companyId, ...codes],
@@ -56,9 +60,18 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     for (const row of rows) {
       if (!warehouses.has(row.code)) warehouses.set(row.code, { code: row.code, description: row.description });
     }
-    const [agents] = await legacyMysqlPool.execute<Row<{code: string; displayCode: string; name: string}>[]>(
-      "SELECT AGTNUM AS code,AGNUM AS displayCode,AGDESCR AS name FROM FAG WHERE AGT='1' AND AGTIPO IN (0,1) ORDER BY AGTNUM");
-    return { warehouses: [...warehouses.values()], agents };
+    const [agents] = await queryEffectiveCatalog<Row<{code: string; displayCode: string; name: string}>[]>(
+      "SELECT AGTNUM AS code,AGNUM AS displayCode,AGDESCR AS name FROM {{FAG}} WHERE AGT='1' AND AGTIPO IN (0,1) ORDER BY AGTNUM");
+    const [[company]] = companyId === 1
+      ? await queryEffectiveCompany<Row<{ warehouse: string; captureFrom: string | null; captureUntil: string | null }>[]>(
+        `SELECT TRIM(CIAALM) AS warehouse, NULLIF(CIAFI,'1900-12-31') AS captureFrom, NULLIF(CIAFFU,'1900-12-31') AS captureUntil
+         FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`)
+      : [[]];
+    const capturePeriod = { start: company?.captureFrom ?? null, end: company?.captureUntil ?? null };
+    const preferredWarehouse = company?.warehouse ? normalizeOrderWarehouse(company.warehouse) : '';
+    return { warehouses: [...warehouses.values()], agents, capturePeriod,
+      defaultDate: captureDate(todayInMexico(), capturePeriod),
+      defaultWarehouse: warehouses.has(preferredWarehouse) ? preferredWarehouse : warehouses.keys().next().value ?? '' };
   }
 
   async options(): Promise<CaptureOptions> {
@@ -69,11 +82,11 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
 
   private async readCustomer(db: Db, code: string, unblocked = false): Promise<CaptureCustomer> {
     // Adaptada: 05-CUSTOMER; proyección explícita y agente consolidado (JOIN derivado).
-    const [rows] = await db.execute<Row<Omit<CaptureCustomer, 'branches'>>[]>(
+    const [rows] = await queryEffectiveCatalog<Row<Omit<CaptureCustomer, 'branches'>>[]>(
       `SELECT CLISEQ AS id,CLICOD AS code,CLINOM AS name,CLIPAR1 AS agentCode,
        COALESCE(AGDESCR,'') AS agentName,CLIPLAZO0 AS termsDays,CLIPAR3 AS store,CLIPAR2 AS classification
-       FROM FCLI LEFT JOIN FAG ON FAG.AGTNUM=FCLI.CLIPAR1
-       WHERE CLICOD=? ${unblocked ? '' : "AND CLIBAJA='1900-12-31'"} AND CLISOLOPOS<>2 LIMIT 1`, [code]);
+       FROM FCLI LEFT JOIN {{FAG!}} ON FAG.AGTNUM=FCLI.CLIPAR1
+       WHERE CLICOD=? ${unblocked ? '' : "AND CLIBAJA='1900-12-31'"} AND CLISOLOPOS<>2 LIMIT 1`, [code], db);
     if (!rows[0]) throw new NotFoundError('Cliente');
     requireCustomer(rows[0].id);
     const [branches] = await db.execute<Row<{code: number; name: string}>[]>(
@@ -144,8 +157,8 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
   private async warehouse(db: Db, code: string) {
     code = normalizeOrderWarehouse(code);
     if (code !== supportedWarehouse) throw fail('La captura de pedidos está habilitada sólo para el almacén 01 México');
-    const [rows] = await db.execute<Row<{ code: string }>[]>(
-      "SELECT CATALM AS code FROM FALMCAT WHERE CATALM=? AND CATTIPO='' AND CATMULTICIA IN (0,1) LIMIT 1", [code]);
+    const [rows] = await queryEffectiveCatalog<Row<{ code: string }>[]>(
+      "SELECT CATALM AS code FROM {{FALMCAT}} WHERE CATALM=? AND CATTIPO='' AND CATMULTICIA IN (0,1) LIMIT 1", [code], db);
     if (!rows[0]) throw new NotFoundError('Almacén');
     return code;
   }
@@ -153,8 +166,8 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
   async productFamilies(): Promise<CaptureProductFamily[]> {
     const positions = Array.from({ length: 9 }, (_, index) => index + 1);
     const [options, titles] = await Promise.all([
-      legacyMysqlPool.execute<Row<{ position: string; code: string; description: string }>[]>(
-        `SELECT FAMT AS position,FAMNUM AS code,FAMDESCR AS description FROM FFAM
+      queryEffectiveCatalog<Row<{ position: string; code: string; description: string }>[]>(
+        `SELECT FAMT AS position,FAMNUM AS code,FAMDESCR AS description FROM {{FFAM}}
          WHERE FAMT BETWEEN '1' AND '9' ORDER BY FAMT,FAMNUM`,
       ),
       legacyMysqlPool.execute<Row<Record<string, string>>[]>(
@@ -272,13 +285,13 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     // Proyección explícita de la consulta posterior por ICOD. SKU y serie siguen pendientes.
     const isNew = selected ? isNewCatalogProduct(selected.document.id) : false;
     if (isNew) await this.warehouse(db, warehouse);
-    const [rows] = isNew ? [[]] : await db.execute<Row<Omit<CaptureProduct, 'taxPercentage' | 'stock' | 'assigned' | 'available' | 'cost' | 'costCurrencyId'> & { taxCode: number; family: string; pesoCost: number; dollarCost: number }>[]>(
+    const [rows] = isNew ? [[]] : await queryEffectiveCatalog<Row<Omit<CaptureProduct, 'taxPercentage' | 'stock' | 'assigned' | 'available' | 'cost' | 'costCurrencyId'> & { taxCode: number; family: string; pesoCost: number; dollarCost: number }>[]>(
       `SELECT FINV.ISEQ AS id,ICOD AS code,IDESCR AS description,COALESCE(NULLIF(UCOD,''),IUM) AS unit,
        ILISTA1 AS price,IMONEDA1 AS currencyId,ILISTA5 AS pesoCost,ILISTA6 AS dollarCost,
        IPORCIVA AS taxCode,IPORCIEPES AS excisePercentage,
        IPESO AS weight,IVOLUMEN AS volume,IFAM AS family
-       FROM FINV LEFT JOIN FUNIDAD ON FINV.USEQ=FUNIDAD.USEQ
-       WHERE ${selected ? 'FINV.ISEQ=?' : 'UPPER(ICOD)=UPPER(?)'} ORDER BY FINV.ISEQ LIMIT 1`, [selected?.document.id ?? code]);
+       FROM FINV LEFT JOIN {{FUNIDAD!}} ON FINV.USEQ=FUNIDAD.USEQ
+       WHERE ${selected ? 'FINV.ISEQ=?' : 'UPPER(ICOD)=UPPER(?)'} ORDER BY FINV.ISEQ LIMIT 1`, [selected?.document.id ?? code], db);
     const original = rows[0];
     const reference = selected ?? (original ? (await catalogProductsById([original.id])).get(original.id) : undefined);
     if (reference?.deleted || reference?.document.isActive === false
@@ -364,7 +377,7 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
       if (duplicates.length) throw fail('El siguiente folio ya existe; revisa el contador de PROSCAI');
       input = {...input,warehouse:await this.warehouse(c, input.warehouse)};
       const customer = await this.readCustomer(c, input.customerCode);
-      const [agents] = await c.execute<Row<{ code: string }>[]>('SELECT AGTNUM AS code FROM FAG WHERE AGTNUM=? LIMIT 1', [input.agentCode]);
+      const [agents] = await queryEffectiveCatalog<Row<{ code: string }>[]>(`SELECT AGTNUM AS code FROM {{FAG}} WHERE AGTNUM=? AND AGT='1' AND AGTIPO IN (0,1) LIMIT 1`, [input.agentCode], c);
       if (!agents[0]) throw new NotFoundError('Agente');
       const lines = [];
       for (const line of input.lines) lines.push({ input: line, product: await this.readProduct(c, line.productCode, input.warehouse, movement, customer.code) });

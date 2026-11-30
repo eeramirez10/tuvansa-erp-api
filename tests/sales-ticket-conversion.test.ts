@@ -70,6 +70,8 @@ vi.mock('../src/modules/general-data/users/infrastructure/legacy-user-directory.
     permissions: async (group: number, keys?: string[]) => [
       { key: 'INICIO13', label: 'Datos Generales', allowed: group === 0, requiresSupervisor: false },
       { key: 'MCATALOGOS8', label: 'Usuarios', allowed: group === 0, requiresSupervisor: false },
+      { key: 'ECIA#14/7', label: 'Alta de usuarios', allowed: group === 0, requiresSupervisor: false },
+      { key: 'EMAIL#1/36', label: 'Reinicia Clave', allowed: group === 0, requiresSupervisor: false },
       { key: 'MPED5', label: 'Autorizar', allowed: false, requiresSupervisor: false },
     ].filter(({ key }) => !keys || keys.includes(key)),
   } };

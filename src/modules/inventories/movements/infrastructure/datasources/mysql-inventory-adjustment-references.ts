@@ -1,3 +1,6 @@
+import { captureDate } from '../../../../general-data/company/domain/capture-period.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { env } from '../../../../../config/env.js';
@@ -41,11 +44,12 @@ export class MysqlInventoryAdjustmentReferences {
   async capture(): Promise<References> {
     // EI/SI de EINV#3 y TR de EINV#17/401–402. Se habilita el TR ordinario de un folio de TUVANSA.
     const [[settings], [types], [warehouses]] = await Promise.all([
-      legacyMysqlPool.execute<(RowDataPacket & { warehouse: string; supportsTransfer: number; automaticPeps: number })[]>(
+      queryEffectiveCompany<(RowDataPacket & { warehouse: string; supportsTransfer: number; automaticPeps: number; captureFrom: string | null; captureUntil: string | null })[]>(
         `SELECT CIAALM AS warehouse,(CIANOCOSTOS=0 AND SUBSTRING(CIACOMPORTA,42,1)='1'
            AND SUBSTRING(CIACOMPORTA,45,1)='1' AND SUBSTRING(CIACOMPORTA,75,1)='0'
            AND SUBSTRING(CIACOMPORTA,94,1)='0') AS supportsTransfer,
-           (${mexicoGlobalPepsCondition}) AS automaticPeps FROM FCIA c
+           (${mexicoGlobalPepsCondition}) AS automaticPeps,
+           NULLIF(c.CIAFI,'1900-12-31') AS captureFrom, NULLIF(c.CIAFFU,'1900-12-31') AS captureUntil FROM {{FCIA!}} c
          WHERE CIASEQ=? AND CIAALIAS='TUVANSA' AND SUBSTRING(CIACOMPORTA,37,1)='1' LIMIT 1`, [company],
       ),
       queryEffectiveMovementTypes<(RowDataPacket & References['types'][number])[]>(
@@ -54,12 +58,13 @@ export class MysqlInventoryAdjustmentReferences {
            AND TIMODULO=2 AND TIMULTICIA IN (0,?) AND TIAFCXC=0 AND TIAFVTS=0 AND TIAFBCS=0 AND TITRASPASOS=0
          ORDER BY TICLA, TIMULTICIA DESC, TISEQ`, [company], { company, modules: [2], codes: ['EI', 'SI', 'TR'] },
       ),
-      legacyMysqlPool.execute<(RowDataPacket & References['warehouses'][number])[]>(
-        `SELECT CATALM AS code, CATDESCR AS name FROM FALMCAT
+      queryEffectiveCatalog<(RowDataPacket & References['warehouses'][number])[]>(
+        `SELECT CATALM AS code, CATDESCR AS name FROM {{FALMCAT}}
          WHERE CATTIPO='' AND CATMULTICIA=? AND CATALM<>'' ORDER BY CATALM,CATSEQ`, [company],
       ),
     ]);
     const companySettings = settings[0];
+    const capturePeriod = { start: companySettings?.captureFrom ?? null, end: companySettings?.captureUntil ?? null };
     const validWarehouses = warehouses.filter((row, index) => warehouseScope.includes(row.code)
       && warehouses.findIndex(({ code }) => code === row.code) === index).map(({ code, name }) => ({ code, name }));
     const validTypes = types.filter((row, index) => types.findIndex(({ code }) => code === row.code) === index
@@ -71,7 +76,8 @@ export class MysqlInventoryAdjustmentReferences {
     return {
       reason,
       automaticPeps: Boolean(companySettings?.automaticPeps),
-      defaultDate: localDate.format(),
+      defaultDate: captureDate(localDate.format(), capturePeriod),
+      capturePeriod,
       defaultWarehouse: validWarehouses.find(({ code }) => code === companySettings?.warehouse)?.code ?? validWarehouses[0]?.code ?? '',
       types: validTypes,
       warehouses: validWarehouses,

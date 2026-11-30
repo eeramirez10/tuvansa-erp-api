@@ -1,7 +1,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import {
-  mexicoCompany, movementDefaults, type CompanyDetails, type MovementSettings, type MovementType, type NativeGeneralData,
+  mexicoCompany, movementDefaults, type MovementSettings, type MovementType, type NativeGeneralData,
 } from '../../domain/movement-type.js';
 
 export const movementColumns = {
@@ -11,7 +11,7 @@ export const movementColumns = {
   bankEffect: 'TIAFBCS', termEffect: 'TIAFPZO', warehouse: 'TIALM', sequenceType: 'TIAFECTA',
   convertTo: 'TICONVERTIR', franchiseConvertTo: 'TICONVERTIRFRANQ', businessConvertTo: 'TICONVERTIRNEG',
   groupConvertTo: 'TICONVERTIRFRANG', cfd: 'TIFISCAL', acceptsTransfers: 'TITRASPASOS', webReservation: 'TIAPARTAWEB',
-  accountMode: 'TICONTA', account: 'TICUENTA', format: 'TIREPNAME', adHoc: 'TIADHOC', noPadding: 'TIPRELLENO',
+  accountMode: 'TICONTA', account: 'TICUENTA', format: 'TIREPNAME', printerName: 'TIPRINTERNAME', adHoc: 'TIADHOC', noPadding: 'TIPRELLENO',
   copies: 'TICOPIAS', length: 'TILARGO', spacing: 'TILARGO2', topMargin: 'TIMARGENSUP', bottomMargin: 'TIMARGENINF',
   beforeText: 'TICHR1', afterText: 'TICHR2', title1: 'TICOML1', title2: 'TICOML2', title3: 'TICOML3',
   title4: 'TICOML4', title5: 'TICOML5', text1: 'TITEXTO1', text2: 'TITEXTO2', users: 'TIUSUARIOS',
@@ -28,20 +28,7 @@ function settingsFromRow(row: RowDataPacket): MovementSettings {
   })) as MovementSettings;
 }
 
-const configuredDate = (column: string) => `CASE WHEN ${column} > '1900-12-31' THEN CAST(${column} AS CHAR) ELSE NULL END`;
-
 export const mysqlGeneralData: NativeGeneralData = {
-  async company() {
-    // Derivada. ECIA#1 usa CIAFI/CIAFFU para captura; el ejercicio web usa CIAFI/CIAFF.
-    const [[row]] = await legacyMysqlPool.execute<Array<RowDataPacket & CompanyDetails>>(
-      `SELECT TRIM(CIANAME) AS name, TRIM(CIAALIAS) AS alias, TRIM(CIAALM) AS warehouse,
-        TRIM(CIAPDD1) AS currency, CIATASAIVA AS vatRate, ${configuredDate('CIAALTA')} AS createdAt,
-        ${configuredDate('CIACIERRE')} AS lastClosedAt, ${configuredDate('CIAFI')} AS captureFrom,
-        ${configuredDate('CIAFFU')} AS captureUntil, ${configuredDate('CIAFI')} AS fiscalFrom,
-        ${configuredDate('CIAFF')} AS fiscalUntil, TRIM(CIATMFACT) AS invoiceType, TRIM(CIATMNC) AS creditNoteType
-       FROM FCIA WHERE CIASEQ=? AND CIAALIAS='TUVANSA'`, [mexicoCompany]);
-    return row ?? null;
-  },
   async types() {
     // Derivada. TISEQ identifica de manera estable incluso claves en blanco o repetidas históricamente.
     const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>(

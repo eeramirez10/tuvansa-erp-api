@@ -19,6 +19,7 @@ import { createCollectionCommissionsModule } from './modules/sales/commissions/c
 import { createBankingModule } from './modules/treasury/banking/banking-module.js';
 import { createCompaniesRouter } from './modules/companies/presentation/http/companies-routes.js';
 import { createMovementTypesModule } from './modules/general-data/movement-types/movement-types-module.js';
+import { createCatalogsModule } from './modules/general-data/catalogs/catalogs-module.js';
 import { webAccess } from './modules/general-data/users/users-module.js';
 import { createUserDirectoryRouter, createWebSessionRouter } from './modules/general-data/users/presentation/web-access-router.js';
 import { webSessionCors } from './modules/general-data/users/presentation/web-session-http.js';
@@ -45,6 +46,7 @@ export const createApp = (businessAccess: RequestHandler = createBusinessAccess(
   app.use(`${env.API_PREFIX}/session`, createWebSessionRouter(webAccess));
   app.use(`${env.API_PREFIX}/general-data`, createUserDirectoryRouter(webAccess));
   app.use(`${env.API_PREFIX}/general-data`, createMovementTypesModule());
+  app.use(`${env.API_PREFIX}/general-data/catalogs`, createCatalogsModule());
   app.use(env.API_PREFIX, businessAccess);
   app.use(`${env.API_PREFIX}/accounts-receivable/clients`, createClientsModule());
   app.use(`${env.API_PREFIX}/accounts-payable/suppliers`, createSuppliersModule());

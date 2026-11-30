@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { customerSql } from '../../../../../shared/infrastructure/http/customer-scope.js';
@@ -82,7 +83,7 @@ const selectHeader = `
   DFECHAPAGO AS paidAt,
   DFECHATALON AS deliveryNoteAt,
   DATEDIFF(DFECHA, DVENCE) AS delayDays,
-  COALESCE((SELECT AGDESCR FROM FAG WHERE AGTNUM = DPAR1 LIMIT 1), DPAR1) AS attention,
+  COALESCE((SELECT AGDESCR FROM {{FAG!}} WHERE AGTNUM = DPAR1 LIMIT 1), DPAR1) AS attention,
   DPAR1 AS attentionCode,
   DSUCURSAL AS branch,
   DDEPTO AS department,
@@ -210,7 +211,7 @@ export class LegacyMysqlInvoicesDataSource implements InvoicesDataSource {
 
   private async headerById(invoiceId: number): Promise<HeaderRow | undefined> {
     const scope = customerSql('FDOC.CLISEQ');
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const [rows] = await queryEffectiveCatalog<HeaderRow[]>(
       `SELECT ${selectHeader}
          FROM FDOC
          LEFT JOIN FCLI ON FDOC.CLISEQ = FCLI.CLISEQ
@@ -228,7 +229,7 @@ export class LegacyMysqlInvoicesDataSource implements InvoicesDataSource {
 
   async findByNumber(invoiceNumber: string): Promise<Invoice | null> {
     const scope = customerSql('FDOC.CLISEQ');
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const [rows] = await queryEffectiveCatalog<HeaderRow[]>(
       `SELECT ${selectHeader}
          FROM FDOC
          LEFT JOIN FCLI ON FDOC.CLISEQ = FCLI.CLISEQ
@@ -303,7 +304,7 @@ export class LegacyMysqlInvoicesDataSource implements InvoicesDataSource {
     const scope = customerSql('FDOC.CLISEQ');
     const where = conditions.join(' AND ') + scope.condition;
     parameters.push(...scope.values);
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const [rows] = await queryEffectiveCatalog<HeaderRow[]>(
       `SELECT ${selectHeader}
          FROM FDOC
          LEFT JOIN FCLI ON FDOC.CLISEQ = FCLI.CLISEQ

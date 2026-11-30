@@ -1,3 +1,4 @@
+import { dateInCapturePeriod } from '../../../../general-data/company/domain/capture-period.js';
 import { createHash } from 'node:crypto';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
@@ -265,6 +266,7 @@ export class PostgresInventoryAdjustmentsDataSource implements InventoryAdjustme
 
       const capture = await this.capture();
       if (!capture.writable) throw unsupported(capture.reason ?? 'La captura no está disponible.');
+      if (!dateInCapturePeriod(date, capture.capturePeriod)) throw unsupported('La fecha está fuera del periodo de captura de la compañía.');
       const movement = capture.types.find(({ code }) => code === type);
       if (!movement || !capture.warehouses.some(({ code }) => code === warehouse)) {
         throw unsupported('Selecciona un tipo de movimiento y un almacén habilitados.');

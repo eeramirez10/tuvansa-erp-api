@@ -16,7 +16,14 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
   const movementTypes = (req.method === 'POST' && (path === '/general-data/movement-types' ||
     /^\/general-data\/movement-types\/[1-9]\d*\/actions\/duplicate$/.test(path))) ||
     (req.method === 'PATCH' && /^\/general-data\/movement-types\/[1-9]\d*$/.test(path));
-  if (webSession || webUsers || movementTypes) { next(); return; }
+  const company = req.method === 'PATCH' &&
+    /^\/general-data\/company\/(general|currencies|accounts|address|special-parameters|commission-volume|inventory-specifications)$/.test(path);
+  const generalCatalog = /^\/general-data\/catalogs\/(units|parameters|families|warehouses)(.*)$/.exec(path);
+  const catalogPath = generalCatalog?.[2];
+  const catalog = (req.method === 'POST' && (catalogPath === '' ||
+    /^\/[1-9]\d*\/actions\/(duplicate|remove)$/.test(catalogPath ?? ''))) ||
+    (req.method === 'PATCH' && /^\/[1-9]\d*$/.test(catalogPath ?? ''));
+  if (webSession || webUsers || movementTypes || company || catalog) { next(); return; }
   const readOnlyCalculation = req.method==='POST' && path==='/sales/reports/collection-commissions/preview';
   const create = req.method==='POST' && (path==='/sales/orders' || path==='/sales/orders/capture');
   const orderAction = req.method==='POST' && /^\/sales\/orders\/[1-9]\d*\/actions\/(quote-conversion|authorization|assignment|duplicate)$/.test(path);

@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -84,8 +85,8 @@ export class MysqlPurchaseReceptionCommentsSource implements PurchaseReceptionCo
 
   async transportName(code: string): Promise<string> {
     if (!code) return '';
-    const [[row]] = await legacyMysqlPool.execute<(RowDataPacket & { name: string })[]>(
-      "SELECT AGDESCR AS name FROM FAG WHERE AGT='7' AND AGTNUM=? ORDER BY AGSEQ LIMIT 1", [code],
+    const [[row]] = await queryEffectiveCatalog<(RowDataPacket & { name: string })[]>(
+      "SELECT AGDESCR AS name FROM {{FAG!}} WHERE AGT='7' AND AGTNUM=? ORDER BY AGSEQ LIMIT 1", [code],
     );
     return row?.name ?? '';
   }

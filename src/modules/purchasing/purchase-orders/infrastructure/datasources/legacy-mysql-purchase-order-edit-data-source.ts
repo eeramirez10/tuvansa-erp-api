@@ -1,4 +1,5 @@
-import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
+import { queryEffectiveCompany, queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { documentSeries, movementCodePattern } from '../../../../general-data/movement-types/domain/document-series.js';
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -83,8 +84,8 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
   readComments(id: number) { return this.orders.getPanel(id, 'comments'); }
 
   async commentCurrencyName(id: number): Promise<string> {
-    const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & { currency: string | null }>>(
-      `SELECT ELT(? + 1, ${currencies}) AS currency FROM FCIA WHERE CIASEQ=1`, [id],
+    const [rows] = await queryEffectiveCompany<Array<RowDataPacket & { currency: string | null }>>(
+      `SELECT ELT(? + 1, ${currencies}) AS currency FROM {{FCIA}} WHERE CIASEQ=1`, [id],
     );
     return rows[0]?.currency ?? '';
   }
@@ -100,7 +101,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
   }
 
   async rules(id: number): Promise<PurchaseOrderEditRules | null> {
-    const [rows] = await legacyMysqlPool.execute<RulesRow[]>(
+    const [rows] = await queryEffectiveCompany<RulesRow[]>(
       `SELECT PEMULTICIA AS companyId,
         (SUBSTRING(CIACOMPORTA,71,1)='1') AS priceLocked,
         (SUBSTRING(CIACOMPORTA,56,1)='1') AS supplierUnits,
@@ -108,7 +109,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
         PEMONEDA AS currencyId, COALESCE(ELT(PEMONEDA + 1, ${currencies}), '') AS currencyName,
         FPRV.PRVCOD AS supplierCode, FPRV.PRVDESC1 AS discount1, FPRV.PRVDESC2 AS discount2
        FROM FPENC LEFT JOIN FPRV ON FPRV.PRVSEQ=FPENC.PRVSEQ
-       LEFT JOIN FCIA ON FCIA.CIASEQ=1
+       LEFT JOIN {{FCIA}} ON FCIA.CIASEQ=1
        WHERE FPENC.PESEQ=? AND FPENC.PESPEDIDO IN (2,5)`, [id],
     );
     const row = rows[0];
@@ -123,15 +124,15 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
 
   async creationDefaults(companyId = 1, movementType?: string): Promise<PurchaseOrderCreateDefaults | null> {
     const branch = await readDocumentBranch(companyId);
-    const [rows] = await queryEffectiveMovementTypes<(DefaultsRow & { code: string; counter: number; width: number })[]>(
+    const [rows] = await queryEffectiveCompanyMovement<(DefaultsRow & { code: string; counter: number; width: number })[]>(
       `SELECT TRIM(TICLA) AS code, TINUM AS counter, TICEROS AS width, TIDESCR AS movement, TILARGO AS maxLines, CIAALIAS AS alias,
         CAST(NULLIF(CIAFI, '1900-12-31') AS DATE) AS periodStart,
-        CAST(NULLIF(CIAFF, '1900-12-31') AS DATE) AS periodEnd,
+        CAST(COALESCE(NULLIF(CIAFFU, '1900-12-31'), NULLIF(CIAFF, '1900-12-31')) AS DATE) AS periodEnd,
         TIIVA0 AS tax0, TIIVA1 AS tax1, TIIVA2 AS tax2,
         SUBSTRING(CIACOMPORTA, 95, 1) = '1' AS discountLocked,
         SUBSTRING(CIACOMPORTA, 37, 1) = '1' AS selectWarehouse, CIAALM AS warehouse, ${exchangeRates},
         TICOML1, TICOML2, TICOML3, TICOML4, TICOML5
-       FROM {{FTIPMV}} mt JOIN FCIA ON FCIA.CIASEQ=1
+       FROM {{FTIPMV}} mt JOIN {{FCIA}} ON FCIA.CIASEQ=1
        WHERE TICLA<>'' AND TIMULTICIA IN (0,?)
          AND (TIMODULO=6 OR (TIMODULO=0 AND SUBSTRING(CIACOMPORTA,76,1)<>'1'))
        ORDER BY TIMULTICIA DESC,TIMODULO DESC,TICLA,TISEQ`, [companyId], { company: companyId, modules: [0, 6] },
@@ -148,7 +149,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
     if (row.alias === 'STYLO') dueAt.setUTCDate(dueAt.getUTCDate() + 30);
     return {
       today, from: today, dueAt: dueAt.toISOString().slice(0, 10),
-      warehouse: branch.warehouse,
+      warehouse: companyId === 1 ? row.warehouse || branch.warehouse : branch.warehouse,
       selectWarehouse: Boolean(row.selectWarehouse),
       movement: row.movement,
       movements: [...types.values()].map(entry => ({ code: entry.code, description: entry.movement })),
@@ -162,7 +163,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
   }
 
   async creationSuppliers(query: string, exact = false): Promise<PurchaseOrderSupplier[]> {
-    const [rows] = await legacyMysqlPool.execute<SupplierRow[]>(
+    const [rows] = await queryEffectiveCompany<SupplierRow[]>(
       `SELECT PRVSEQ AS id, TRIM(PRVCOD) AS code, PRVNOM AS name, PRVPLAZO AS terms,
         PRVTIPOIVA AS taxType, PRVMONEDA AS currencyId,
         COALESCE(ELT(PRVMONEDA + 1, ${currencies}), '') AS currencyName,
@@ -171,7 +172,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
         (SUBSTRING(CIACOMPORTA,97,1)='1') AS validateSupplier,
         PRVDESC1 AS discount1, PRVDESC2 AS discount2,
         ${classifierColumns.map((col) => `PRVPAR${col}`).join(', ')}
-       FROM FPRV JOIN FCIA ON FCIA.CIASEQ=1
+       FROM FPRV JOIN {{FCIA}} ON FCIA.CIASEQ=1
        WHERE PRVBAJA='1900-12-31' AND (${exact ? 'PRVCOD=?' : 'PRVCOD LIKE ? OR PRVNOM LIKE ?'})
        ORDER BY PRVCOD=? DESC, PRVCOD, PRVSEQ LIMIT ${exact ? 1 : 35}`,
       exact ? [query, query] : [`${query}%`, `%${query}%`, query],
@@ -210,11 +211,11 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
       !deleted && supplier.isActive && !merged.has(supplier.id) &&
       (exact ? supplier.code.toUpperCase() === search : supplier.code.toUpperCase().startsWith(search) || supplier.name.toUpperCase().includes(search)));
     if (missing.length) {
-      const [settings] = await legacyMysqlPool.query<(RowDataPacket & Pick<RulesRow, 'priceLocked' | 'supplierUnits' | 'validateSupplier'>)[]>(
+      const [settings] = await queryEffectiveCompany<(RowDataPacket & Pick<RulesRow, 'priceLocked' | 'supplierUnits' | 'validateSupplier'>)[]>(
         `SELECT (SUBSTRING(CIACOMPORTA,71,1)='1') AS priceLocked,
           (SUBSTRING(CIACOMPORTA,56,1)='1') AS supplierUnits,
           (SUBSTRING(CIACOMPORTA,97,1)='1') AS validateSupplier,${currencies}
-         FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' LIMIT 1`,
+         FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' LIMIT 1`,
       );
       const config = settings[0];
       if (config) for (const { supplier: { id, code, name, terms }, vatCode, classifications } of missing) {
@@ -295,8 +296,8 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
     const scope = codes.length > 0
       ? `CATALM IN (${codes.map(() => '?').join(', ')})`
       : "CATUSUARIOS=''";
-    const [rows] = await legacyMysqlPool.execute<(RowDataPacket & PurchaseOrderWarehouse)[]>(
-      `SELECT CATALM AS code, CATDESCR AS description FROM FALMCAT
+    const [rows] = await queryEffectiveCatalog<(RowDataPacket & PurchaseOrderWarehouse)[]>(
+      `SELECT CATALM AS code, CATDESCR AS description FROM {{FALMCAT}}
        WHERE CATTIPO='' AND CATMULTICIA IN (0, ?) AND CATALM<>'' AND ${scope}
        ORDER BY CATALM, CATSEQ`, [companyId, ...codes],
     );
@@ -308,14 +309,14 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
   }
 
   async hasPurchaseAgent(code: string): Promise<boolean> {
-    const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>(
-      "SELECT 1 AS found FROM FAG WHERE AGTNUM=? AND AGT='1' AND AGTIPO IN (0, 2) LIMIT 1", [`1${code}`],
+    const [rows] = await queryEffectiveCatalog<RowDataPacket[]>(
+      "SELECT 1 AS found FROM {{FAG}} WHERE AGTNUM=? AND AGT='1' AND AGTIPO IN (0, 2) LIMIT 1", [`1${code}`],
     );
     return rows.length > 0;
   }
 
   private async productRows(where: string, values: (string | number)[], orderBy = 'FINV.ISEQ') {
-    const [rows] = await legacyMysqlPool.execute<ProductRow[]>(
+    const [rows] = await queryEffectiveCatalog<ProductRow[]>(
       `SELECT FINV.ISEQ AS id, ICOD AS code, IDESCR AS description, IPRV AS supplierCode,
         ICODPRV AS supplierProductCode, (IINACTIVO=1 OR IFAM9='9INA') AS inactive,
         (IPORCIVA=0) AS taxable, IPORCIEPES AS exciseTaxPercentage, IMONEDA AS currencyId,
@@ -325,7 +326,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
         FINV.IDENSIDAD AS density, FINV.IPESOMTRO AS weightPerMeter,
         FINV.ICANTCAJA AS box, FINV.ICANTCAJA2 AS box2
        FROM FINV LEFT JOIN FCIA ON FCIA.CIASEQ=1
-       LEFT JOIN FUNIDAD ON FUNIDAD.USEQ=FINV.USEQ
+       LEFT JOIN {{FUNIDAD!}} ON FUNIDAD.USEQ=FINV.USEQ
        WHERE ${where} ORDER BY ${orderBy}`,
       values,
     );
@@ -340,7 +341,7 @@ export class LegacyMysqlPurchaseOrderEditDataSource implements PurchaseOrderEdit
     const legacyRows = [...legacy, ...renamed];
     const current = await catalogProductsById(legacyRows.map(({ id }) => id));
     const [units] = (supplierUnits || current.size > 0 || changed.length > 0) && (legacyRows.length + changed.length > 0)
-      ? await legacyMysqlPool.query<UnitRow[]>('SELECT UCOD AS code, UTIPO AS type, UEQUIV AS equivalence FROM FUNIDAD WHERE UCOD <> \'\' ORDER BY USEQ')
+      ? await queryEffectiveCatalog<UnitRow[]>("SELECT UCOD AS code, UTIPO AS type, UEQUIV AS equivalence FROM {{FUNIDAD}} WHERE UCOD <> '' AND UINACTIVO=0 ORDER BY USEQ")
       : [[]];
     const rows = legacyRows.flatMap((row) => {
       const ref = current.get(row.id);

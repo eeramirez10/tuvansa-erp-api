@@ -1,7 +1,11 @@
+import type { CapturePeriod } from '../../../../general-data/company/domain/capture-period.js';
 import type { Order } from '../entities/order.js';
 import type { OrderAuthorizationActor } from '../datasources/order-authorization-access.js';
 
 export interface CaptureOptions {
+  defaultDate?: string;
+  defaultWarehouse?: string;
+  capturePeriod?: CapturePeriod;
   warehouses: Array<{ code: string; description: string }>;
   types: Array<{ code: string; description: string; nextNumber: string; taxPercentage: number }>;
   agents: Array<{ code: string; displayCode: string; name: string }>;

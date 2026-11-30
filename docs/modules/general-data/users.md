@@ -20,7 +20,15 @@ del runtime Windows confirmó **Proscai → Datos Generales (F10)** y la ficha
 `INICIO/30` está exportado en
 `captures/ui/omnis7-developer-check/20261123-INICIO30-ACCESOS.txt`.
 El alcance de la ficha web es el perfil de cuenta y los permisos por grupo.
-Queda pendiente el cotejo de ejecución de los botones nativos en una base aislada.
+### Asignar un grupo y configurar sus permisos en OMNIS
+
+En **Datos Generales → Catálogos → Usuarios**, el campo **Grupo** corresponde a `FUSERS.USRGROUP` en `EMAIL#1`. El procedimiento del botón **Cambio** pide `ECIA#14/9`, valida el grupo y confirma el cambio de ficha con `MBASE/69` sobre `FUSERS`. Así se cambia el grupo al que pertenece el usuario.
+
+El menú **Datos generales → Seguridad** llama a `MCIA/15`, que comprueba `MCIA15` mediante `INICIO/30` y abre `EWIZARD1`. La rutina `INICIO/30` también contiene una rama para `#UL=0` que abre `ECIA#9` para la acción actual y guarda sus cambios en `FHELP` al confirmar. Cuando el comportamiento 39 está activo, la comprobación ordinaria lee la columna `HUSER` del grupo de la sesión. El bloque compilado de **Autorizar pedido** referencia `MPED5` y llama a la rutina de accesos.
+
+Ambas entradas se confirmaron en el menú de la sesión OMNIS abierta el 30 de noviembre de 2026 mediante Win32. Los procedimientos se cotejaron en los exports de `EMAIL#1/39`, `MCIA/15` e `INICIO/30` y en la copia de German de pruebas con SHA-256 `390cec2c524214c134a2d3472b004a50ad900d07d794f47099b19784adb10279`. Queda pendiente ejecutar en una copia aislada la concesión y el retiro de `MPED5` para un grupo de prueba y verificar el resultado en **Pedidos → Autorizar**.
+
+### Aplicación web
 
 - **Lectura adaptada de German.** `FUSERS` acotado por `USRMULTICIA IN (0,1)`,
   con `USRBAJA='1900-12-31'` como marca de vigencia. Campos de directorio

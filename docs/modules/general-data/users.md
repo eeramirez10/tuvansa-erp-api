@@ -40,6 +40,8 @@ El 30 de noviembre de 2026, en la copia aislada confirmada por el operador, **Da
 
 La evidencia privada está en `captures/ui/native-user-permissions-20261130/`. Las lecturas comparativas son derivadas y `general_log` se mantuvo apagado. La sesión probada tenía `CIACLAVES=0`. En ese modo, `INICIO/30` concede el acceso antes de consultar el permiso. El ejercicio acredita el guardado y la restitución de la matriz. La comprobación del rechazo en **Pedidos → Autorizar** requiere una copia con control de claves activo y una sesión de prueba de grupo distinto de 0.
 
+En una sesión separada se inició con la cuenta de grupo 0 indicada para QA. El registro de `FUSL` comprobó la identidad de la sesión y **Pedidos → Autorizar pedido** apareció habilitado. `FHELP.HUSER0` ya valía `1` para `MPED5` y la matriz coincidió con la lectura anterior.
+
 ### Aplicación web
 
 - **Lectura adaptada de German.** `FUSERS` acotado por `USRMULTICIA IN (0,1)`,

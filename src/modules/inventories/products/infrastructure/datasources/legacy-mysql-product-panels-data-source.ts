@@ -1,3 +1,5 @@
+import { effectiveInventorySpecificationTitles } from '../../../../general-data/company/infrastructure/datasources/mysql-company-settings.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { excludeRemovedPurchaseOrders, legacyPurchaseOrderRemovals } from '../../../../../shared/infrastructure/datasources/postgres-purchase-order-removals.js';
@@ -711,10 +713,11 @@ export class LegacyMysqlProductPanelsDataSource implements ProductPanelsDataSour
         criteria.offset,
       ],
     );
-    const [assignments, supplierChanges] = await Promise.all([
+    const [assignments, supplierChanges, specificationTitles] = await Promise.all([
       panel === 'supplier-orders' ? purchaseOrderLineAssignments(product.id, rows.map((row) => Number(row.id))) : [],
       panel === 'supplier-orders' || panel === 'supplier-orders-ct'
         ? purchaseOrderSupplierChanges([...new Set(rows.map((row) => Number(row.orderId)))]) : [],
+      panel === 'specifications' ? effectiveInventorySpecificationTitles() : undefined,
     ]);
     const confirmedOrders = new Set(assignments.map(({ orderId, number }) => `${orderId}/${number}`));
     const confirmedByLine = new Map(assignments.map(({ id, orderId, number, assigned }) => [`${orderId}/${number}/${id}`, assigned]));
@@ -737,6 +740,7 @@ export class LegacyMysqlProductPanelsDataSource implements ProductPanelsDataSour
       ...(customerOrdersTotals === undefined ? {} : { customerOrdersTotals }),
       ...(supplierOrdersTotals === undefined ? {} : { supplierOrdersTotals: { remaining: supplierOrdersTotals.remaining } }),
       ...(customerSalesTotals === undefined ? {} : { customerSalesTotals }),
+      ...(specificationTitles?.some(Boolean) ? { specificationTitles } : {}),
     };
   }
 
@@ -745,11 +749,11 @@ export class LegacyMysqlProductPanelsDataSource implements ProductPanelsDataSour
     panel: 'annual-sales' | 'annual-sales-summary',
     criteria: ProductPanelCriteria,
   ): Promise<ProductPanelResult> {
-    const [companyRows] = await legacyMysqlPool.execute<Array<RowDataPacket & {
+    const [companyRows] = await queryEffectiveCompany<Array<RowDataPacket & {
       movements: string; fromDate: string; state: number;
     }>>(
       `SELECT SUBSTRING(CIACOMPORTA, 30, 1) AS movements, CIAVANUALDEL AS fromDate,
-        CIAKYT AS state FROM fcia WHERE CIASEQ = 1`,
+        CIAKYT AS state FROM {{FCIA}} WHERE CIASEQ = 1`,
     );
     const company = companyRows[0];
     const useMovements = company === undefined || company.movements === '1';
@@ -847,8 +851,8 @@ export class LegacyMysqlProductPanelsDataSource implements ProductPanelsDataSour
   }
 
   private async getProductRootRange(product: ProductHeaderRow): Promise<[string, string]> {
-    const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & { prefix: string }>>(
-      'SELECT LEFT(?, CIARAIZ) AS prefix FROM fcia WHERE CIASEQ = 1',
+    const [rows] = await queryEffectiveCompany<Array<RowDataPacket & { prefix: string }>>(
+      'SELECT LEFT(?, CIARAIZ) AS prefix FROM {{FCIA}} WHERE CIASEQ = 1',
       [product.code],
     );
     const prefix = rows[0]?.prefix ?? product.code;

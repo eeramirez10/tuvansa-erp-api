@@ -7,14 +7,16 @@ export interface PostgresClient {
   release(): void;
 }
 export type PostgresConnectionFactory = () => Promise<PostgresClient>;
-let pool: pg.Pool | undefined;
+type PoolName = 'erp' | 'movement-types';
+const pools = new Map<PoolName, pg.Pool>();
 
 export const postgresConfigured = () => env.NEON_DATABASE_URL !== '';
 export const postgresUnavailable = () => new ApplicationError(
   'Configura NEON_DATABASE_URL para habilitar las escrituras en PostgreSQL.', 'POSTGRES_NOT_CONFIGURED', 503);
 
-export const connectPostgres: PostgresConnectionFactory = async () => {
+export const connectPostgres = async (name: PoolName = 'erp'): Promise<PostgresClient> => {
   if (!postgresConfigured()) throw postgresUnavailable();
+  let pool = pools.get(name);
   if (!pool) {
     let url: URL;
     try { url = new URL(env.NEON_DATABASE_URL); }
@@ -27,15 +29,18 @@ export const connectPostgres: PostgresConnectionFactory = async () => {
       url.searchParams.set('sslmode', 'verify-full');
     }
     // Keep the URL private; only its in-memory TLS mode is normalized.
-    pool = new pg.Pool({ connectionString: url.toString(), max: 5, connectionTimeoutMillis: 10_000,
+    // Posting transactions can consult the movement catalog while holding an ERP connection.
+    pool = new pg.Pool({ connectionString: url.toString(), max: name === 'erp' ? 5 : 2, connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 30_000, application_name: 'tuvansa-erp-api' });
     pool.on('error', () => console.error('PostgreSQL: conexión inactiva interrumpida.'));
+    pools.set(name, pool);
   }
   const client = await pool.connect();
   return { query: (sql, values) => client.query(sql, values), release: () => client.release() };
 };
 
 export async function closePostgresPool(): Promise<void> {
-  const current = pool; pool = undefined;
-  await current?.end();
+  const current = [...pools.values()];
+  pools.clear();
+  await Promise.all(current.map(pool => pool.end()));
 }

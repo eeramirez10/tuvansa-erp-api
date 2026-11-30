@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
+import { requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
 import type { CreatePurchaseReception } from '../../application/use-cases/create-purchase-reception.js';
 import type { GetPurchaseReceptionByNumber } from '../../application/use-cases/get-purchase-reception-by-number.js';
@@ -54,26 +55,28 @@ export class PurchaseReceptionsController {
     private readonly navigateReception: NavigatePurchaseReception,
     private readonly getPanel: GetPurchaseReceptionPanel,
     private readonly createReception: CreatePurchaseReception,
-    private readonly lookupOrderId: (number: string) => Promise<number | undefined>,
+    private readonly lookupOrder: (number: string) => Promise<{ id: number; companyId?: number } | number | undefined>,
   ) {}
 
-  private async orderId(orderNumber: string) {
-    const id = await this.lookupOrderId(orderNumber);
-    if (!id) throw new NotFoundError('Orden de compra para recibir');
-    return id;
+  private async order(orderNumber: string) {
+    const order = await this.lookupOrder(orderNumber);
+    if (!order) throw new NotFoundError('Orden de compra para recibir');
+    return typeof order === 'number' ? { id: order, companyId: 1 } : { id: order.id, companyId: order.companyId ?? 1 };
   }
 
   prepare: RequestHandler = async (request, response, next) => {
     try {
       const number = orderNumberSchema.parse(request.query.orderNumber);
-      response.json({ data: await this.createReception.get(1, await this.orderId(number)) });
+      const order = await this.order(number);
+      response.json({ data: await this.createReception.get(requireDocumentBranch(order.companyId, response), order.id) });
     } catch (error) { next(error); }
   };
 
   create: RequestHandler = async (request, response, next) => {
     try {
       const { orderNumber, pedimento, ...fields } = receiveSchema.parse(request.body);
-      const result = await this.createReception.save({ companyId: 1, userId: 0 }, await this.orderId(orderNumber), {
+      const order = await this.order(orderNumber);
+      const result = await this.createReception.save({ companyId: requireDocumentBranch(order.companyId, response), userId: 0 }, order.id, {
         ...fields, ...(pedimento === undefined ? {} : { pedimento }),
       });
       response.status(201).json({ data: result });

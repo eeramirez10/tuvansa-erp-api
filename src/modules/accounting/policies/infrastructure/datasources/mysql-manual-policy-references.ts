@@ -1,3 +1,4 @@
+import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { BankAccountProps } from '../../../../treasury/banking/domain/entities/bank-account.js';
@@ -24,11 +25,12 @@ export class MysqlManualPolicyReferences implements ManualPolicyReferences {
 
   async settings(): Promise<ManualPolicySettings | null> {
     const [[companies], [centers]] = await Promise.all([
-      legacyMysqlPool.query<SettingsRow[]>(`SELECT c.CIAFI AS fiscalStart,c.CIAFF AS fiscalEnd,c.CIAPERIODO AS periodYear,
+      queryEffectiveCompanyMovement<SettingsRow[]>(`SELECT c.CIAFI AS fiscalStart,c.CIAFF AS fiscalEnd,c.CIAPERIODO AS periodYear,
         c.CIACONNIV1,c.CIACONNIV2,c.CIACONNIV3,c.CIACONNIV4,c.CIACONNIV5,c.CIACONNIV6,c.CIACONNIV7,c.CIACONNIV8
-        FROM FCIA c WHERE c.CIASEQ=1 AND c.CIAALIAS='TUVANSA' AND SUBSTRING(c.CIAPLUGS,4,1)='X'
-        AND TRIM(c.CIAPOLIZACONT)='3' AND EXISTS (SELECT 1 FROM FTIPMV t
-          WHERE t.TICLA='3' AND t.TIMULTICIA IN (0,1) AND t.TIFISCAL=0 AND TRIM(t.TIUSUARIOS)='') LIMIT 1`),
+        FROM {{FCIA!}} c WHERE c.CIASEQ=1 AND c.CIAALIAS='TUVANSA' AND SUBSTRING(c.CIAPLUGS,4,1)='X'
+        AND TRIM(c.CIAPOLIZACONT)='3' AND EXISTS (SELECT 1 FROM {{FTIPMV}} t
+          WHERE t.TICLA='3' AND t.TIMULTICIA IN (0,1) AND t.TIMODULO=9
+            AND t.TIFISCAL=0 AND TRIM(t.TIUSUARIOS)='') LIMIT 1`, [], { company: 1, modules: [9], codes: ['3'] }),
       legacyMysqlPool.query<CenterRow[]>(`SELECT CAST(CATCOD AS UNSIGNED) AS code,TRIM(CATDESCR) AS name FROM FALMCAT
         WHERE CATKEY=CONCAT('CEN',TRIM(CATCOD)) AND CATCOD REGEXP '^[1-9][0-9]* *$' AND CATCIA IN (0,1)
         ORDER BY CAST(CATCOD AS UNSIGNED),CATSEQ`),

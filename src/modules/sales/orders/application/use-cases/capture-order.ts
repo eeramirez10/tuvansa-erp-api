@@ -9,7 +9,9 @@ export class CaptureOrder {
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number) { return this.repository.searchCustomers(criteria, limit); }
   searchProducts(criteria: CaptureProductSearchCriteria, warehouse: string, limit: number) { return this.repository.searchProducts(criteria, warehouse, limit); }
   productFamilies() { return this.repository.productFamilies(); }
-  product(code: string, warehouse: string, typeCode: string, customerCode: string) { return this.repository.product(code, warehouse, typeCode, customerCode); }
+  product(code: string, warehouse: string, typeCode: string, customerCode: string, companyId?: number) {
+    return this.repository.product(code, warehouse, typeCode, customerCode, companyId);
+  }
   async create(input: CaptureInput) { return toOrderResponse(await this.repository.create(input)); }
   async convertQuote(id: number) { return toOrderResponse(await this.repository.convertQuote(id)); }
   async setAuthorization(id: number, input: { authorized: boolean; revision: number }, sessionToken: string | undefined) {

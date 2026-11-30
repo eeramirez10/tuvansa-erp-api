@@ -33,9 +33,10 @@ const repository = (): OrderCaptureRepository => ({
   productFamilies: vi.fn(),
   setAuthorization: vi.fn(), setAssignment: vi.fn(),
 });
-const app = (repo: OrderCaptureRepository) => express().use(express.json())
+const app = (repo: OrderCaptureRepository, company?: number) => express().use(express.json())
+  .use((_req, res, next) => { res.locals.userAccess = { company }; next(); })
   .use(createOrderCaptureRouter(new CaptureOrder(repo, { verify: async () => 21 }))).use(errorHandler);
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
+afterEach(() => { pool.execute.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 
 describe('Alta de pedidos capturada', () => {
   it('excluye las versiones locales con parámetros en la búsqueda y el conteo de MySQL legado', async () => {
@@ -92,41 +93,47 @@ describe('Alta de pedidos capturada', () => {
   it('consulta sólo los almacenes configurados del catálogo de México', async () => {
     pool.execute
       .mockResolvedValueOnce([[{ code: '01', description: 'SUC. MEXICO' }, { code: '12', description: 'RESGUARDO MTY' }]])
-      .mockResolvedValueOnce([[]]);
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[{ warehouse: '12', captureFrom: '2025-01-01', captureUntil: '2025-10-31' }]]);
 
     const source = new LegacyMysqlOrderReferenceDataSource(['1', '12', '01', '02', '99']);
     await expect(source.options()).resolves.toMatchObject({
       warehouses: [{ code: '01', description: 'SUC. MEXICO' }, { code: '12', description: 'RESGUARDO MTY' }],
+      defaultWarehouse: '12',
+      capturePeriod: { start: '2025-01-01', end: '2025-10-31' },
     });
     const [sql, params] = pool.execute.mock.calls[0]!;
-    expect(sql).toContain("WHERE CATTIPO='' AND CATMULTICIA=1 AND CATCIA IN (0,1)");
+    expect(sql).toContain("WHERE CATTIPO='' AND CATMULTICIA=? AND CATCIA IN (0,?)");
     expect(sql).toContain('AND CATALM IN (?,?,?,?)');
     expect(sql).toContain('ORDER BY CATALM,CATSEQ');
-    expect(params).toEqual(['01', '12', '02', '99']);
+    expect(params).toEqual([1, 1, '01', '12', '02', '99']);
     expect(pool.getConnection).not.toHaveBeenCalled();
   });
 
   it('resuelve el tipo de México y usa un folio histórico superior al contador', async () => {
     pool.execute
+      .mockResolvedValueOnce([[{ id: 1, warehouse: '01', orderType: 'P' }]])
       .mockResolvedValueOnce([[{ code: 'P', counter: 19405, width: 7, taxPercentage: 16, description: 'PEDIDO MEX' }]])
       .mockResolvedValueOnce([[{ number: 'P019410' }]]);
     const source = new LegacyMysqlOrderReferenceDataSource();
     await expect(source.orderNumberSeries(1)).resolves.toMatchObject({ code: 'P', digits: 6, lastNumber: 19410 });
-    expect(pool.execute).toHaveBeenNthCalledWith(1, expect.stringContaining("TIMULTICIA=? AND TIMODULO=3 AND TICLA='P'"), [1]);
-    expect(pool.execute).toHaveBeenNthCalledWith(2, expect.stringContaining('FROM FPENC'), ['P%', '^P[0-9]{6}$']);
-    pool.execute.mockResolvedValueOnce([[]]);
-    await expect(source.orderNumberSeries(1)).rejects.toMatchObject({ code: 'ORDER_MOVEMENT_MISSING' });
+    expect(pool.execute).toHaveBeenNthCalledWith(2, expect.stringContaining("TIMULTICIA IN (0,?) AND TIMODULO=3 AND TICLA=?"), [1, 'P']);
+    expect(pool.execute).toHaveBeenNthCalledWith(3, expect.stringContaining('FROM FPENC'), ['P%', '^P[0-9]{6}$']);
+    pool.execute.mockResolvedValueOnce([[{ id: 3, warehouse: '03', orderType: 'PV' }]]).mockResolvedValueOnce([[]]);
+    await expect(source.orderNumberSeries(3)).rejects.toMatchObject({ code: 'ORDER_MOVEMENT_MISSING' });
   });
 
   it('validates the company for options and order creation', async () => {
     const repo = repository();
-    const http = request(app(repo));
+    const http = request(app(repo, 1));
     await http.get('/capture/options').expect(200);
     expect(repo.options).toHaveBeenLastCalledWith(1);
     await http.get('/capture/options?companyId=2').expect(403);
     await http.post('/capture?companyId=2').send(input).expect(403);
     await http.get('/capture/options?companyId=invalid').expect(400);
     expect(repo.create).not.toHaveBeenCalled();
+    await request(app(repo, 2)).get('/capture/options?companyId=2').expect(200);
+    expect(repo.options).toHaveBeenLastCalledWith(2);
   });
 
   it('reproduce los importes de 01300958 y admite múltiples partidas con descuento', () => {

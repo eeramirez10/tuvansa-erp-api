@@ -1,4 +1,5 @@
 ﻿import type { RowDataPacket } from 'mysql2/promise';
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type {
   ReceptionDocumentationPreview, ReceptionDocumentationSource,
@@ -31,11 +32,11 @@ interface NativeAuxiliaryRow extends RowDataPacket {
 
 export class MysqlPurchaseReceptionDocumentationSource {
   async enabled(): Promise<boolean> {
-    const [rows] = await legacyMysqlPool.execute<(RowDataPacket & { enabled: number })[]>(
+    const [rows] = await queryEffectiveMovementTypes<(RowDataPacket & { enabled: number })[]>(
       `SELECT (c.CIACLAVES=0
-         AND EXISTS(SELECT 1 FROM FTIPMV m WHERE m.TICLA='DO' AND m.TIMULTICIA=0
+         AND EXISTS(SELECT 1 FROM {{FTIPMV}} m WHERE m.TICLA='DO' AND m.TIMULTICIA=0
            AND m.TIMODULO=0 AND m.TIAFCXC=1 AND m.TIAFINV=0 AND m.TIAFVTS=0 AND m.TIAFBCS=0)) AS enabled
-       FROM FCIA c WHERE c.CIASEQ=1 AND c.CIAALIAS='TUVANSA'`,
+       FROM FCIA c WHERE c.CIASEQ=1 AND c.CIAALIAS='TUVANSA'`, [], { company: 0, modules: [0], codes: ['DO'] },
     );
     return rows[0]?.enabled === 1;
   }

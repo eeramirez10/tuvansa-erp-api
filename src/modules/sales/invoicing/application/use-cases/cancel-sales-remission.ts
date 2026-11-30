@@ -20,7 +20,8 @@ function blockingReason(source: SalesRemissionCancellationSource) {
   if (alreadyRecorded || invoice.canceled) return 'La remisión ya fue cancelada.';
   if (source.historical?.blockedReason) return source.historical.blockedReason;
   if (invoice.cfdStatus !== '0' || invoice.folio.trim() !== '') return 'El documento tiene un estado fiscal o folio de timbrado.';
-  if (invoice.movementType !== 'FA' || movement.header.type !== 'FA' || movement.header.inventoryFlag !== 1
+  if ((source.historical ? invoice.movementType !== 'FA' : !/^[A-Z0-9]{1,2}$/.test(invoice.movementType))
+    || movement.header.type !== invoice.movementType || movement.header.inventoryFlag !== 1
     || invoice.currency.id !== 1 || invoice.currency.exchangeRate !== 1 || source.charge <= 0
     || !source.warehouse || !lineEffects.length || movement.lines.length !== lineEffects.length
     || invoice.lines.length !== lineEffects.length) return 'El documento requiere una cancelación distinta.';

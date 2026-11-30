@@ -140,6 +140,7 @@ Content-Type: application/json
 }
 
 ### Nueva recepción
+# El folio de la orden confirmada determina la multicía, el tipo y el almacén aplicable.
 GET {{baseUrl}}/purchasing/purchase-receptions/create?orderNumber={{orderNumber}}
 
 ### Guardar recepción parcial en Neon de pruebas

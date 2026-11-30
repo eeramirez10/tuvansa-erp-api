@@ -31,6 +31,7 @@ export interface OrderProps {
   id: number;
   number: string;
   companyId?: number;
+  movementType?: string;
   customerOrderNumber: string;
   customer: { id: number; code: string; name: string };
   documentKind: OrderDocumentKind;

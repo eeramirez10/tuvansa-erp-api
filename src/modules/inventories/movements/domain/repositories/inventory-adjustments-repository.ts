@@ -1,3 +1,4 @@
+import type { CapturePeriod } from '../../../../general-data/company/domain/capture-period.js';
 import type { MovementDocument } from '../entities/inventory-movement.js';
 
 export type InventoryAdjustmentType = 'EI' | 'SI' | 'TR';
@@ -18,6 +19,7 @@ export interface InventoryAdjustmentCapture {
   reason: string | null;
   automaticPeps?: boolean;
   defaultDate: string;
+  capturePeriod?: CapturePeriod;
   defaultWarehouse: string;
   types: { code: InventoryAdjustmentType; name: string; sign: -1 | 0 | 1 }[];
   warehouses: { code: string; name: string }[];

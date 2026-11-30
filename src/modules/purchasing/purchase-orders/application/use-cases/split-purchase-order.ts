@@ -86,6 +86,7 @@ export class SplitPurchaseOrder {
     const parentLines = lines.filter((line) => !selected.has(line.id));
     const childLines = moved.map((line) => ({ ...line, currencyId: 1, currencyName }));
     const childHeader: Omit<PurchaseOrderProps, 'id' | 'number'> = {
+      companyId: rules.companyId, ...(current.movementType ? { movementType: current.movementType } : {}),
       supplierOrderNumber: current.supplierOrderNumber, supplier: current.supplier, supplierParameter: current.supplier.code,
       documentKind: 'order', status: '', received: { quantity: 0, pieces: 0 },
       branch: 0, department: '', dates: current.dates, warehouse: current.warehouse, initial: false,

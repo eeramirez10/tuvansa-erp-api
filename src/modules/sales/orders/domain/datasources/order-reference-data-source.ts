@@ -4,7 +4,7 @@ import type { OrderNumberSeries } from '../entities/order-number-series.js';
 export type OrderAuthorizationCost = Pick<CaptureProduct, 'cost' | 'costCurrencyId'>;
 
 export interface OrderReferenceDataSource {
-  options(): Promise<Omit<CaptureOptions, 'types'>>;
+  options(companyId?: number): Promise<Omit<CaptureOptions, 'types'>>;
   orderNumberSeries(companyId: number): Promise<OrderNumberSeries>;
   customer(code: string): Promise<CaptureCustomer>;
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number): Promise<CaptureCustomerMatch[]>;
@@ -12,7 +12,7 @@ export interface OrderReferenceDataSource {
   productFamilies(): Promise<CaptureProductFamily[]>;
   customerById(id: number): Promise<CaptureCustomer>;
   productCodeById(id: number): Promise<string>;
-  product(code: string, warehouse: string, type: string, customerCode: string): Promise<CaptureProduct>;
+  product(code: string, warehouse: string, type: string, customerCode: string, companyId?: number): Promise<CaptureProduct>;
   canAuthorizeCustomer(id: number): Promise<boolean>;
   authorizationCosts(productIds: number[]): Promise<ReadonlyMap<number, OrderAuthorizationCost>>;
   hasInvoices(number: string): Promise<boolean>;

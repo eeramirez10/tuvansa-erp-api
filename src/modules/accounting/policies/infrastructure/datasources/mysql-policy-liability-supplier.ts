@@ -1,5 +1,5 @@
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { PolicyLiabilitySupplier } from '../../domain/datasources/policy-liability-data-source.js';
 
 interface SupplierRow extends RowDataPacket {
@@ -14,11 +14,11 @@ interface SupplierRow extends RowDataPacket {
 
 export async function mysqlPolicyLiabilitySupplier(code: string): Promise<PolicyLiabilitySupplier | null> {
   // Derivada de EPASIV#13/4. El cargo toma moneda y plazo de FPRV y paridad de FCIA.
-  const [rows] = await legacyMysqlPool.execute<SupplierRow[]>(
+  const [rows] = await queryEffectiveCompany<SupplierRow[]>(
     `SELECT p.PRVSEQ AS id,TRIM(p.PRVCOD) AS code,TRIM(p.PRVNOM) AS name,
           TRIM(p.PRVCTA) AS accountCode,p.PRVPLAZO AS terms,p.PRVMONEDA AS currency,
           CASE p.PRVMONEDA WHEN 1 THEN c.CIATIP1 WHEN 2 THEN c.CIATIP2 END AS exchangeRate
-     FROM FPRV p JOIN FCIA c ON c.CIASEQ=1 AND c.CIAALIAS='TUVANSA'
+     FROM FPRV p JOIN {{FCIA!}} c ON c.CIASEQ=1 AND c.CIAALIAS='TUVANSA'
      WHERE p.PRVCOD=? AND p.PRVBAJA='1900-12-31' LIMIT 2`, [code],
   );
   const row = rows.length === 1 ? rows[0] : undefined;

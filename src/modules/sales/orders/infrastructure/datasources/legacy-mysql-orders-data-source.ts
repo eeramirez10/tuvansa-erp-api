@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { normalizeOrderWarehouse } from '../../domain/entities/order-warehouse.js';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -52,7 +53,7 @@ const selectHeader = `
   PEFECHA AS orderedAt,
   PEDESDE AS fromDate,
   PEVENCE AS dueAt,
-  COALESCE((SELECT AGDESCR FROM FAG WHERE AGTNUM = PEPAR1 LIMIT 1), PEPAR1) AS attention,
+  COALESCE((SELECT AGDESCR FROM {{FAG!}} WHERE AGTNUM = PEPAR1 LIMIT 1), PEPAR1) AS attention,
   PEPLAZO AS termsDays,
   CASE WHEN PEPAR9 = 'O.K.' THEN 'O.K.' ELSE '' END AS authorization,
   PEUSRAUT AS authorizedBy,
@@ -172,20 +173,20 @@ export class LegacyMysqlOrdersDataSource implements OrdersDataSource {
   }
 
   async findById(orderId: number, db: Pick<PoolConnection, 'execute'> = legacyMysqlPool): Promise<Order | null> {
-    const [rows] = await db.execute<HeaderRow[]>(
+    const [rows] = await queryEffectiveCatalog<HeaderRow[]>(
       `SELECT ${selectHeader}
        FROM FPENC
        LEFT JOIN FCLI ON FPENC.CLISEQ = FCLI.CLISEQ
        WHERE FPENC.PESEQ = ?
        LIMIT 1`,
-      [orderId],
+      [orderId], db,
     );
     const row = rows[0];
     return row === undefined ? null : toOrder(row, await this.lines(orderId, db));
   }
 
   async findByNumber(orderNumber: string): Promise<Order | null> {
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const [rows] = await queryEffectiveCatalog<HeaderRow[]>(
       `SELECT ${selectHeader}
        FROM FPENC
        LEFT JOIN FCLI ON FPENC.CLISEQ = FCLI.CLISEQ
@@ -237,7 +238,7 @@ export class LegacyMysqlOrdersDataSource implements OrdersDataSource {
     const scope = customerSql('FPENC.CLISEQ');
     const where = conditions.join(' AND ') + scope.condition;
     parameters.push(...scope.values);
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const [rows] = await queryEffectiveCatalog<HeaderRow[]>(
       `SELECT ${selectHeader}
        FROM FPENC
        LEFT JOIN FCLI ON FPENC.CLISEQ = FCLI.CLISEQ

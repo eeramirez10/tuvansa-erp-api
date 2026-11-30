@@ -42,7 +42,7 @@ const codeExists = async (client: PostgresClient, code: string, excludingId?: nu
     [code, excludingId ?? null],
   )).rows.length > 0;
 
-const findUnit = async (client: PostgresClient, unitId: number) =>
+const findSnapshotUnit = async (client: PostgresClient, unitId: number) =>
   (await client.query<ProductUnit>(
     `SELECT id, code, description, uses_color_and_size AS "usesColorAndSize"
      FROM tuvansa.inventory_product_units WHERE id = $1`,
@@ -103,7 +103,7 @@ export class PostgresProductsDataSource implements ProductsDataSource {
   constructor(
     private readonly connect: PostgresConnectionFactory,
     private readonly configured: () => boolean = () => true,
-    private readonly native?: Pick<LegacyMysqlProductsDataSource, 'getEditRules' | 'catalogRemovalRelation' | 'catalogRenameRelation'>,
+    private readonly native?: Pick<LegacyMysqlProductsDataSource, 'getEditRules' | 'catalogRemovalRelation' | 'catalogRenameRelation' | 'catalogUnits' | 'listUnits'>,
   ) {}
 
   async catalogWritable(): Promise<boolean> {
@@ -115,22 +115,46 @@ export class PostgresProductsDataSource implements ProductsDataSource {
   private async writableProduct(client: PostgresClient, row?: DocumentRow): Promise<Product | null> {
     if (!row) return null;
     const { id, code, classification } = row.document;
-    const rules = await this.native?.getEditRules(code, classification.unit.id);
+    const [rules, units] = await Promise.all([
+      this.native?.getEditRules(code, classification.unit.id),
+      this.native?.catalogUnits({ id: classification.unit.id, includeInactive: true }),
+    ]);
     const editableFields = catalogFields.filter((field) => !rules?.hideCosts || !costFields.includes(field));
     const nativeLinks = !isNewCatalogProduct(id) && (this.native
       ? Boolean(await this.native.catalogRenameRelation(id))
       : ['fens', 'fplin'].includes(row.deletionRelation ?? ''));
     if (!nativeLinks && !await localReference(client, id)) editableFields.unshift('code');
+    const unit = units?.[0];
+    const effectiveUnit = unit ? {
+      ...classification.unit, code: unit.code, description: unit.description,
+      ...(classification.unit.catalogOption?.code === unit.code && {
+        catalogOption: { code: unit.code, description: unit.description },
+      }),
+    } : classification.unit;
     return Product.create({
       ...normalizeProductDates(row.document),
+      classification: { ...classification, unit: effectiveUnit },
       editing: { writable: true, revision: catalogRevision(row.revision), editableFields },
     });
   }
 
   async listUnits() {
+    if (this.native) return this.native.listUnits();
     return this.read(async (client) => (await client.query<ProductUnit>(
       'SELECT id,code,description FROM tuvansa.inventory_product_units ORDER BY id',
     )).rows);
+  }
+
+  private async findUnit(client: PostgresClient, id: number) {
+    return this.native ? (await this.native.catalogUnits({ id }))[0] : findSnapshotUnit(client, id);
+  }
+
+  private async defaultUnitId(client: PostgresClient) {
+    const option = this.native ? (await this.native.catalogUnits({ code: '1' }))[0]
+      : (await client.query<{ id: number }>(
+        "SELECT id FROM tuvansa.inventory_product_units WHERE code='1' ORDER BY id LIMIT 1",
+      )).rows[0];
+    return option?.id ?? 1;
   }
 
   private async read<T>(operation: (client: PostgresClient) => Promise<T>): Promise<T> {
@@ -208,7 +232,7 @@ export class PostgresProductsDataSource implements ProductsDataSource {
   }
 
   unitExists(unitId: number): Promise<boolean> {
-    return this.read(async (client) => (await findUnit(client, unitId)) !== undefined);
+    return this.read(async (client) => (await this.findUnit(client, unitId)) !== undefined);
   }
 
   accountingAccountExists(account: string): Promise<boolean> {
@@ -220,10 +244,7 @@ export class PostgresProductsDataSource implements ProductsDataSource {
       if (await codeExists(client, values.code)) {
         throw new ConflictError('Ya existe un producto con ese código', 'PRODUCT_CODE_EXISTS');
       }
-      const fallbackUnit = values.unitId === undefined ? (await client.query<{ id: number }>(
-        "SELECT id FROM tuvansa.inventory_product_units WHERE code='1' ORDER BY id LIMIT 1",
-      )).rows[0]?.id ?? 1 : values.unitId;
-      const unit = await findUnit(client, fallbackUnit);
+      const unit = await this.findUnit(client, values.unitId ?? await this.defaultUnitId(client));
       if (!unit) throw new ConflictError('La unidad no existe', 'PRODUCT_UNIT_NOT_FOUND');
       await validateAccounts(client, values);
       const created = await client.query<{ id: string; date: string }>(
@@ -250,7 +271,7 @@ export class PostgresProductsDataSource implements ProductsDataSource {
       if (values.code && values.code !== product.document.code && await codeExists(client, values.code, productId)) {
         throw new ConflictError('Ya existe un producto con ese código', 'PRODUCT_CODE_EXISTS');
       }
-      const unit = values.unitId === undefined ? undefined : await findUnit(client, values.unitId);
+      const unit = values.unitId === undefined ? undefined : await this.findUnit(client, values.unitId);
       if (values.unitId !== undefined && !unit) {
         throw new ConflictError('La unidad no existe', 'PRODUCT_UNIT_NOT_FOUND');
       }

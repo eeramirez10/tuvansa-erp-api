@@ -63,7 +63,7 @@ export const createPurchaseReceptionsModule = (): Router => {
     new NavigatePurchaseReception(repository),
     new GetPurchaseReceptionPanel(repository),
     new CreatePurchaseReception(receptionReferences, new PostgresPurchaseReceptionWrites(edits, undefined, undefined, nativePieces)),
-    async (number) => (await edits.findLocalByNumber(number))?.order.identity.id ?? (await legacyOrders.findByNumber(number))?.identity.id,
+    async (number) => ((await edits.findLocalByNumber(number))?.order ?? await legacyOrders.findByNumber(number))?.toPrimitives(),
   );
   const expenses = new CreatePurchaseExpenses(new MysqlPurchaseExpenseReferences(), new PostgresPurchaseExpenses());
   const fiscal = new MysqlPostingReversalReferences();

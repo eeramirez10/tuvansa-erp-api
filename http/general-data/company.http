@@ -1,0 +1,48 @@
+﻿@api = http://localhost:3000/api
+@origin = http://localhost:3000
+@revision = 0
+@requestKey = 00000000-0000-4000-8000-000000000001
+
+### Sesión web existente. La herramienta HTTP debe conservar la cookie.
+GET {{api}}/session
+
+### Ficha desde Proscai → Datos Generales / F10
+GET {{api}}/general-data/company
+
+### Ficha desde menú contextual
+GET {{api}}/general-data/company?contextual=true
+
+### Editar en PostgreSQL aislado. Usa la revisión de GET y un UUID nuevo por cambio.
+PATCH {{api}}/general-data/company/general
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "requestKey": "{{requestKey}}",
+  "revision": {{revision}},
+  "values": {
+    "captureFrom": "2025-01-01",
+    "captureUntil": "2025-09-30",
+    "fiscalUntil": "2025-12-31",
+    "statementComment": "Empresa ficticia para pruebas"
+  }
+}
+
+###
+GET {{api}}/general-data/company/currencies
+
+###
+GET {{api}}/general-data/company/accounts
+
+###
+GET {{api}}/general-data/company/address
+
+###
+GET {{api}}/general-data/company/special-parameters
+
+###
+GET {{api}}/general-data/company/commission-volume
+
+###
+GET {{api}}/general-data/company/inventory-specifications
+

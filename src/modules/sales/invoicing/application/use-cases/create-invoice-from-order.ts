@@ -36,10 +36,14 @@ export class CreateInvoiceFromOrder {
     let lines: ReturnType<typeof invoiceOrderLines> = [];
     let fiscalStart: string | null = null;
     let fiscalEnd: string | null = null;
+    let invoiceType: string | null = null;
+    let creditNoteType: string | null = null;
     if (!reason) {
       const context = await this.references.context(companyId, order);
       fiscalStart = context.fiscalStart || null;
       fiscalEnd = context.fiscalEnd || null;
+      invoiceType = context.invoiceType ?? null;
+      creditNoteType = context.creditNoteType ?? null;
       lines = context.reason ? [] : invoiceOrderLines(order, context);
       reason = context.reason ?? (lines.length ? null : 'No hay partidas asignadas en su unidad base para la remisión estándar.');
     }
@@ -47,7 +51,7 @@ export class CreateInvoiceFromOrder {
     return {
       orderId: order.id, number: order.number, customer: order.customer,
       warehouse: normalizeOrderWarehouse(order.warehouse), revision, canWrite: reason === null, reason,
-      fiscalStart, fiscalEnd,
+      fiscalStart, fiscalEnd, invoiceType, creditNoteType,
       defaults: { issuedAt: fiscalStart && fiscalEnd && today >= fiscalStart && today <= fiscalEnd ? today : null }, lines,
     };
   }

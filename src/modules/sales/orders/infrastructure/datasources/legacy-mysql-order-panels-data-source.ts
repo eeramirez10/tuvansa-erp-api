@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { orderPanelLabels } from '../../domain/entities/order-panel-labels.js';
 import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -150,9 +151,9 @@ export class LegacyMysqlOrderPanelsDataSource implements OrderPanelsDataSource {
       };
     } else if (key === 'classifications') {
       const [current] = await legacyMysqlPool.execute<RowDataPacket[]>(queries[key]!, [orderId]);
-      const [options] = await legacyMysqlPool.execute<RowDataPacket[]>(
+      const [options] = await queryEffectiveCatalog<RowDataPacket[]>(
         `SELECT AGT AS classifier, AGNUM AS code, AGDESCR AS description, AGTNUM AS compositeCode
-         FROM FAG WHERE AGT BETWEEN '1' AND '7' AND AGTIPO IN (0, 1)
+         FROM {{FAG}} WHERE AGT BETWEEN '1' AND '7' AND AGTIPO IN (0, 1)
          ORDER BY AGT, FAG.AGSEQ`,
       );
       items = [

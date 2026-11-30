@@ -46,7 +46,7 @@ export class HybridPurchaseReceptionsDataSource implements PurchaseReceptionsDat
       const { rows: [row] } = await client.query<LocalReceptionViewRecord>(
         `SELECT reception,principal::float8 AS principal,movement_type AS "movementType",
                 policy_number AS "policyNumber",policy_id::float8 AS "policyId"
-         FROM (${view}) documents WHERE company_id=1 AND ${field}=$1`, [value],
+         FROM (${view}) documents WHERE ${field}=$1`, [value],
       );
       return row ?? null;
     });
@@ -66,7 +66,7 @@ export class HybridPurchaseReceptionsDataSource implements PurchaseReceptionsDat
   }
 
   private async localDetail(receipt: PurchaseReceptionProps) {
-    const document = /^RW\d/.test(receipt.number) ? await withReceiptPieceLines(receipt) : receipt;
+    const document = isLocalPurchaseReceptionId(receipt.id) ? await withReceiptPieceLines(receipt) : receipt;
     const classified = await withReceiptClassifications(await withReceiptComments(document));
     return (await this.withBalances([PurchaseReception.create(await withReceiptSupplierChange(classified))]))[0]!;
   }
@@ -141,7 +141,7 @@ export class HybridPurchaseReceptionsDataSource implements PurchaseReceptionsDat
 
   private searchLocal({ query, documentNumber, receivedAt, orderNumber, supplierReference, deliveryNote, folio, supplierCode, warehouse, offset, limit }: PurchaseReceptionSearchCriteria) {
     if (deliveryNote !== undefined || folio !== undefined) return Promise.resolve(empty);
-    const conditions = ['company_id=1'];
+    const conditions = ['TRUE'];
     const parameters: Array<string | number> = [];
     const escape = (value: string) => value.replace(/[!_%]/g, '!$&');
     if (query !== undefined) {
@@ -198,7 +198,7 @@ export class HybridPurchaseReceptionsDataSource implements PurchaseReceptionsDat
     const [local, legacy] = await Promise.all([
       readLocalReceptionView<PurchaseReceptionProps | null>(null, true, async (client, view) => {
         const { rows: [row] } = await client.query<Pick<LocalReceptionViewRecord, 'reception'>>(
-          `SELECT reception FROM (${view}) documents WHERE company_id=1 AND number ${previous ? '<' : '>'} $1
+          `SELECT reception FROM (${view}) documents WHERE number ${previous ? '<' : '>'} $1
            ORDER BY number ${previous ? 'DESC' : 'ASC'} LIMIT 1`, [number],
         );
         return row?.reception ?? null;

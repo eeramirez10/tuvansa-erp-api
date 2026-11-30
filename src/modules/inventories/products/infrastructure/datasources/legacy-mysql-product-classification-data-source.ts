@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { ProductClassificationCatalogDataSource } from '../../domain/datasources/product-classification-data-source.js';
@@ -42,10 +43,10 @@ export class LegacyMysqlProductClassificationDataSource implements ProductClassi
       legacyMysqlPool.execute<LabelRow[]>(
         `SELECT YGDAT AS labels FROM fyg WHERE YGKEY = 'ABITITFAM1' ORDER BY YGSEQ LIMIT 1`,
       ),
-      legacyMysqlPool.execute<OptionRow[]>(
+      queryEffectiveCatalog<OptionRow[]>(
         `SELECT FAMSEQ AS id, TRIM(FAMT) AS \`key\`, TRIM(FAMTNUM) AS code, TRIM(FAMNUM) AS number,
                 TRIM(FAMDESCR) AS description, TRIM(COALESCE(FAMPADRE, '')) AS parent
-         FROM ffam WHERE FAMT IN (${productClassificationKeys.map(() => '?').join(', ')})
+         FROM {{ffam}} WHERE FAMT IN (${productClassificationKeys.map(() => '?').join(', ')})
          ORDER BY FAMT, FAMTNUM, FAMSEQ LIMIT 32767`, productClassificationKeys,
       ),
       legacyMysqlPool.execute<PolicyRow[]>(

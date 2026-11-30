@@ -1,10 +1,13 @@
+import { companyPermissionLabels } from '../../company/domain/company-settings.js';
+import { catalogPermissionKeys } from '../../catalogs/domain/catalog.js';
+import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { accessGroups, duplicatePolicyLiabilityPermission, invoiceTransferPermission, type LegacyUserDirectory, type NativePermission, type NativeUser, type NativeUserDetails } from '../domain/user-directory.js';
 
 const userColumns = `USRSEQ AS legacyId, TRIM(USRCOD) AS identification, TRIM(USRNAME) AS name,
   USRGROUP AS \`group\`, USRMULTICIA=0 AS shared, USRBAJA='1900-12-31' AS active`;
-const userDetails = `USRCIA AS company, USRDEPTO AS department, USRMULTICIA AS multiCompany, NULLIF(TRIM(USROBS),'') AS notes,
+const userDetails = `USRSTATUS=1 AS mailPending, USRCIA AS company, USRDEPTO AS department, USRMULTICIA AS multiCompany, NULLIF(TRIM(USROBS),'') AS notes,
   USRNOCOSTOS AS hideCosts, USRNOSALDOS AS hideBalances, USRSOLOEL AS ownCustomersOnly,
   NULLIF(TRIM(USRPAR),'') AS parameter, NULLIF(USRES,0) AS classifier,
   NULLIF(TRIM(USRPRINTERNAME),'') AS printer, NULLIF(USRSIPETIQ,0) AS labelPrinter,
@@ -20,8 +23,8 @@ function nativeUser(row: NativeUser): NativeUser {
     group: row.group, active: Boolean(row.active), shared: Boolean(row.shared) };
 }
 
-type DetailRow = Omit<NativeUserDetails, 'hideCosts' | 'hideBalances' | 'ownCustomersOnly'> & {
-  hideCosts: number | null; hideBalances: number | null; ownCustomersOnly: number | null;
+type DetailRow = Omit<NativeUserDetails, 'hideCosts' | 'hideBalances' | 'ownCustomersOnly' | 'mailPending'> & {
+  mailPending: number | null; hideCosts: number | null; hideBalances: number | null; ownCustomersOnly: number | null;
 };
 
 const flag = (value: number | null) => value === null ? null : value !== 0;
@@ -40,6 +43,7 @@ export const legacyUserDirectory: LegacyUserDirectory = {
     return {
       ...user,
       details: {
+        mailPending: flag(row.mailPending),
         company: row.company, department: row.department, multiCompany: row.multiCompany, notes: row.notes,
         hideCosts: flag(row.hideCosts), hideBalances: flag(row.hideBalances), ownCustomersOnly: flag(row.ownCustomersOnly),
         parameter: row.parameter, classifier: row.classifier ?? null, printer: row.printer,
@@ -74,6 +78,22 @@ export const legacyUserDirectory: LegacyUserDirectory = {
     if ((!keys || keys.includes(invoiceTransferPermission)) && !permissions.has(invoiceTransferPermission)) {
       permissions.set(invoiceTransferPermission, {
         key: invoiceTransferPermission, label: 'Traspaso', module: 'Facturación', allowed: false, requiresSupervisor: false,
+      });
+    }
+    for (const [key, label] of Object.entries(companyPermissionLabels)) {
+      if ((!keys || keys.includes(key)) && !permissions.has(key)) {
+        permissions.set(key, { key, label, module: 'Datos Generales', allowed: false, requiresSupervisor: false });
+      }
+    }
+    for (const key of catalogPermissionKeys) {
+      if ((!keys || keys.includes(key)) && !permissions.has(key)) {
+        permissions.set(key, { key, label: key, module: 'Datos Generales', allowed: false, requiresSupervisor: false });
+      }
+    }
+    if ((!keys || keys.includes(behaviorPermission)) && !permissions.has(behaviorPermission)) {
+      permissions.set(behaviorPermission, {
+        key: behaviorPermission, label: 'Comportamientos', module: 'Datos Generales',
+        allowed: false, requiresSupervisor: false,
       });
     }
     return [...permissions.values()];

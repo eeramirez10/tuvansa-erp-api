@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { ProductsDataSource } from '../../domain/datasources/products-data-source.js';
@@ -11,7 +12,7 @@ import type {
   ProductSearchResult,
   ProductWriteValues,
 } from '../../domain/repositories/products-repository.js';
-import { normalizeProductDate } from './product-catalog-record.js';
+import { normalizeProductDate, type ProductUnit } from './product-catalog-record.js';
 
 type LegacyProductDate = string | Buffer | null;
 
@@ -73,7 +74,7 @@ interface CountRow extends RowDataPacket { total: number }
 interface ExistsRow extends RowDataPacket { found: number }
 interface IdCodeRow extends RowDataPacket { id: number; code: string }
 interface UnitRow extends RowDataPacket { code: string }
-interface CatalogUnitRow extends RowDataPacket, ProductCatalogUnit {}
+interface CatalogUnitRow extends RowDataPacket, ProductCatalogUnit { usesColorAndSize: number }
 interface EditRulesRow extends RowDataPacket {
   hideCosts: number;
   hasComponents: number;
@@ -141,12 +142,14 @@ export const selectProductFields = `
 `;
 
 // EINV#1 uses USEQ for the connected UCOD field and selects the dropdown by IUM in /239.
-export const productSource = `FROM finv
-  LEFT JOIN funidad ON FINV.USEQ = FUNIDAD.USEQ
-  LEFT JOIN funidad AS catalog_unit ON catalog_unit.USEQ = (
-    SELECT candidate.USEQ FROM funidad AS candidate
+const productJoins = (unit: string, catalogUnit: string, candidate: string) => `FROM finv
+  LEFT JOIN ${unit} ON FINV.USEQ = FUNIDAD.USEQ
+  LEFT JOIN ${catalogUnit} ON catalog_unit.USEQ = (
+    SELECT candidate.USEQ FROM ${candidate}
     WHERE candidate.UCOD = FINV.IUM ORDER BY candidate.USEQ LIMIT 1
   )`;
+export const productSource = productJoins('funidad', 'funidad AS catalog_unit', 'funidad AS candidate');
+const effectiveProductSource = productJoins('{{funidad!}}', '{{funidad!:catalog_unit}}', '{{funidad!:candidate}}');
 
 export const legacyProductRemovalRelation = `CASE
   WHEN FINV.ISTKACT <> 0 THEN 'Existencias'
@@ -330,9 +333,9 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
   }
 
   async findById(productId: number): Promise<Product | null> {
-    const [rows] = await legacyMysqlPool.execute<ProductRow[]>(
+    const [rows] = await queryEffectiveCatalog<ProductRow[]>(
       `SELECT ${selectProductFields}
-       ${productSource}
+       ${effectiveProductSource}
        WHERE FINV.ISEQ = ?
        LIMIT 1`,
       [productId],
@@ -341,9 +344,9 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
   }
 
   async findFirstActive(): Promise<Product | null> {
-    const [rows] = await legacyMysqlPool.execute<ProductRow[]>(
+    const [rows] = await queryEffectiveCatalog<ProductRow[]>(
       `SELECT ${selectProductFields}
-       ${productSource}
+       ${effectiveProductSource}
        WHERE IBAJA = '1900-12-31'
        ORDER BY ICOD, FINV.ISEQ
        LIMIT 1`,
@@ -371,9 +374,9 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
       match('ICOD'), match('IDESCR', 'description'), match('IEAN', 'ean'), match('IUPC', 'upc'),
     ].join(' OR ')})`;
     const where = `1 = 1${statusCondition(criteria.status)}${searchCondition}`;
-    const [rows] = await legacyMysqlPool.execute<ProductRow[]>(
+    const [rows] = await queryEffectiveCatalog<ProductRow[]>(
       `SELECT ${selectProductFields}
-       ${productSource}
+       ${effectiveProductSource}
        WHERE ${where}
        ORDER BY ICOD
        LIMIT ? OFFSET ?`,
@@ -399,9 +402,9 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
     if (current === undefined) return null;
     const operator = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
-    const [rows] = await legacyMysqlPool.execute<ProductRow[]>(
+    const [rows] = await queryEffectiveCatalog<ProductRow[]>(
       `SELECT ${selectProductFields}
-       ${productSource}
+       ${effectiveProductSource}
        WHERE ICOD ${operator} ?
        ORDER BY ICOD ${order}, FINV.ISEQ ${order}
        LIMIT 1`,
@@ -421,31 +424,40 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
   }
 
   async unitExists(unitId: number): Promise<boolean> {
-    const [rows] = await legacyMysqlPool.execute<ExistsRow[]>(
-      'SELECT 1 AS found FROM funidad WHERE USEQ = ? LIMIT 1',
+    const [rows] = await queryEffectiveCatalog<ExistsRow[]>(
+      'SELECT 1 AS found FROM {{funidad}} WHERE USEQ = ? AND UINACTIVO=0 LIMIT 1',
       [unitId],
     );
     return rows.length > 0;
   }
 
   async listUnits(): Promise<ProductCatalogUnit[]> {
-    const [rows] = await legacyMysqlPool.execute<CatalogUnitRow[]>(
-      `SELECT USEQ AS id, UCOD AS code, UDESCR AS description FROM funidad
-       WHERE USEQ > 0 ORDER BY UCOD, USEQ`,
+    return (await this.catalogUnits()).map(({ id, code, description }) => ({ id, code, description }));
+  }
+
+  async catalogUnits(filter?: { id: number; includeInactive?: boolean } | { code: string }): Promise<ProductUnit[]> {
+    const lookup = filter && 'id' in filter ? { where: ' AND USEQ=?', value: filter.id }
+      : filter ? { where: ' AND UCOD=?', value: filter.code } : null;
+    const includeInactive = filter && 'includeInactive' in filter && filter.includeInactive;
+    const source = includeInactive ? '{{funidad!}}' : '{{funidad}}';
+    const [rows] = await queryEffectiveCatalog<CatalogUnitRow[]>(
+      `SELECT USEQ AS id, UCOD AS code, UDESCR AS description, UTIPO<>0 AS usesColorAndSize
+       FROM ${source} WHERE USEQ>0${includeInactive ? '' : ' AND UINACTIVO=0'}${lookup?.where ?? ''}
+       ORDER BY UCOD,USEQ`, lookup ? [lookup.value] : [],
     );
-    return rows;
+    return rows.map(({ id, code, description, usesColorAndSize }) => ({ id, code, description, usesColorAndSize: Boolean(usesColorAndSize) }));
   }
 
   async getEditRules(code: string, unitId: number): Promise<ProductCatalogEditRules> {
     const sizes = (start: number) => Array.from({ length: 8 }, (_, index) => `UTALLA${start + index}` as const);
     const [sizesA, sizesB] = [sizes(11), sizes(19)];
-    const [rows] = await legacyMysqlPool.execute<EditRulesRow[]>(
+    const [rows] = await queryEffectiveCatalog<EditRulesRow[]>(
       `SELECT COALESCE(CIANOCOSTOS, 0) AS hideCosts,
         EXISTS (SELECT 1 FROM fens WHERE EPRO = ?) AS hasComponents,
         COALESCE(SUBSTRING(CIAPLUGS, 11, 1), '') <> 'X' AS assemblyTypeOverride,
         CIAALIAS AS companyAlias, CIARAIZ AS rootLength, CIATALLA AS colorLength, u.USEQ AS linkedUnit,
         ${[...sizesA, ...sizesB].map((column) => `u.${column}`).join(', ')}
-       FROM fcia LEFT JOIN funidad u ON u.USEQ = ? WHERE CIASEQ = 1`, [code, unitId],
+       FROM fcia LEFT JOIN {{funidad!::u}} ON u.USEQ = ? WHERE CIASEQ = 1`, [code, unitId],
     );
     const row = rows[0];
     if (!row) return { hideCosts: false, hasComponents: false, assemblyTypeOverride: false };
@@ -472,8 +484,8 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
   }
 
   private async unitCode(unitId: number): Promise<string> {
-    const [rows] = await legacyMysqlPool.execute<UnitRow[]>(
-      'SELECT UCOD AS code FROM funidad WHERE USEQ = ? LIMIT 1',
+    const [rows] = await queryEffectiveCatalog<UnitRow[]>(
+      'SELECT UCOD AS code FROM {{funidad}} WHERE USEQ = ? AND UINACTIVO=0 LIMIT 1',
       [unitId],
     );
     return rows[0]?.code ?? '';

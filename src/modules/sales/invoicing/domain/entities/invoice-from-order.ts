@@ -88,6 +88,7 @@ export function postInvoiceFromOrder(
   const discounts = order.captureDetails?.orderDiscounts?.slice(0, 3) ?? [0, 0, 0];
   const discountFactor = discounts.reduce((factor, percent) => factor * (1 - percent / 100), 1);
   const warehouse = normalizeOrderWarehouse(order.warehouse);
+  const movementType = context.invoiceType ?? 'FA';
   const stock = new Map<number, InvoiceFromOrderStock>();
   const invoiceLines: InvoiceFromOrderPosting['invoice']['lines'] = [];
   const movementLines: InvoiceFromOrderPosting['movement']['lines'] = [];
@@ -110,7 +111,7 @@ export function postInvoiceFromOrder(
     });
     movementLines.push({
       productId: line.productId, productCode: line.productCode, description: line.description, quantity: -delivered,
-      unit: line.unit, cost: product.cost, pieces: 0, piecesText: '', warehouse, type: 'FA', lotId: 0, userId,
+      unit: line.unit, cost: product.cost, pieces: 0, piecesText: '', warehouse, type: movementType, lotId: 0, userId,
     });
     lineEffects.push({ orderLineId: line.id, productId: line.productId, quantity: delivered });
     const prior = stock.get(line.productId);
@@ -148,7 +149,7 @@ export function postInvoiceFromOrder(
     invoice: {
       orderNumber: order.number, customerOrderNumber: order.customerOrderNumber,
       customer: { ...order.customer, billedName: order.customer.name },
-      movementType: 'FA', status: '', canceled: false, dates: { issuedAt, dueAt, paidAt: null, deliveryNoteAt: null },
+      movementType, status: '', canceled: false, dates: { issuedAt, dueAt, paidAt: null, deliveryNoteAt: null },
       delayDays: -(order.termsDays || context.customerTermsDays), attention: order.attention,
       attentionCode: order.classifications[0] ?? '', branch: order.branch, department: order.department, route: 0,
       pieces: units, warehouse, currency: { id: 1, name: 'PESOS', exchangeRate: 1 }, initial: order.initial,
@@ -162,7 +163,7 @@ export function postInvoiceFromOrder(
     movement: {
       header: {
         date: issuedAt, reference: order.number, reference2: order.customerOrderNumber, warehouse, supplierCode: '',
-        customerCode: order.customer.code, customerName: order.customer.name, type: 'FA', status: 0,
+        customerCode: order.customer.code, customerName: order.customer.name, type: movementType, status: 0,
         company: companyId, userId, inventoryFlag: 1, billingFlag: 1,
       },
       lines: movementLines,

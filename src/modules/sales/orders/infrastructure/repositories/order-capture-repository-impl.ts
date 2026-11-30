@@ -8,7 +8,9 @@ export class OrderCaptureRepositoryImpl implements OrderCaptureRepository {
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number) { return this.source.searchCustomers(criteria, limit); }
   searchProducts(criteria: CaptureProductSearchCriteria, warehouse: string, limit: number) { return this.source.searchProducts(criteria, warehouse, limit); }
   productFamilies() { return this.source.productFamilies(); }
-  product(code: string, warehouse: string, typeCode: string, customerCode: string) { return this.source.product(code, warehouse, typeCode, customerCode); }
+  product(code: string, warehouse: string, typeCode: string, customerCode: string, companyId?: number) {
+    return this.source.product(code, warehouse, typeCode, customerCode, companyId);
+  }
   create(input: CaptureInput) { return this.source.create(input); }
   convertQuote(orderId: number) { return this.source.convertQuote(orderId); }
   setAuthorization(orderId: number, command: Parameters<OrderCaptureRepository['setAuthorization']>[1]) {

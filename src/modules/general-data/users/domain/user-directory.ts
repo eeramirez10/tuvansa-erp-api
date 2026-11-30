@@ -1,5 +1,10 @@
 export const generalDataPermission = 'INICIO13';
 export const userCatalogPermission = 'MCATALOGOS8';
+export const userActionPermissions = {
+  create: 'ECIA#14/7', edit: 'ECIA#14/9', remove: 'EMAIL#1/40',
+  activation: 'EMAIL#1/36', fingerprints: 'EMAIL#1/39',
+} as const;
+export type UserAction = keyof typeof userActionPermissions;
 export const salesOrderPermission = 'MPED5';
 export const duplicatePolicyLiabilityPermission = 'EPASIV#13/19';
 export const invoiceTransferPermission = 'EFACT#13/34';
@@ -17,6 +22,7 @@ export interface NativeUser {
 }
 
 export interface NativeUserDetails {
+  mailPending?: boolean | null;
   company: number | null;
   department: number | null;
   multiCompany: number | null;
@@ -36,7 +42,7 @@ export interface NativeUserDetails {
   position: string | null;
 }
 
-export type UserSettings = Omit<NativeUserDetails, 'hideCosts' | 'hideBalances' | 'ownCustomersOnly' | 'classifier'> & {
+export type UserSettings = Omit<NativeUserDetails, 'hideCosts' | 'hideBalances' | 'ownCustomersOnly' | 'classifier' | 'mailPending'> & {
   hideCosts: boolean;
   hideBalances: boolean;
   ownCustomersOnly: boolean;

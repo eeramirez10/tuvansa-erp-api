@@ -1,4 +1,5 @@
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import { reserveWebDocumentNumber } from '../../../../general-data/movement-types/infrastructure/datasources/postgres-document-series.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import {
   connectPostgres, postgresConfigured, postgresUnavailable, type PostgresClient, type PostgresConnectionFactory,
@@ -377,7 +378,8 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
     await assertActiveCatalogProducts(client, order.document.lines.map(({ productId }) => productId));
     const allocation = (await client.query<{ id: string }>("SELECT nextval('tuvansa.purchase_order_ids') AS id")).rows[0]!;
     const id = Number(allocation.id);
-    const number = splitNumber ?? `OW${String(id - localPurchaseOrderIdStart + 1).padStart(8, '0')}`;
+    const number = splitNumber ?? (order.series ? await reserveWebDocumentNumber(client, 'purchase_orders', order.series)
+      : `OW${String(id - localPurchaseOrderIdStart + 1).padStart(8, '0')}`);
     const lines = await this.allocateLineIds(client, order.document.lines);
     await client.query(
       `INSERT INTO tuvansa.purchase_order_edits(order_id, order_number, revision, legacy_version, document)

@@ -38,9 +38,13 @@ El 30 de noviembre de 2026, en la copia aislada confirmada por el operador, **Da
 | Pulsar **OK** | La fila `MPED5` guardó `HUSER1=1`. Al cerrar y volver a abrir **Seguridad → Pedidos**, la casilla seguía marcada. |
 | Desmarcar y pulsar **OK** | La fila volvió a `HUSER1=0`. Los valores de los 42 grupos en las 1142 filas de la matriz coincidieron con el estado inicial. |
 
-La evidencia privada está en `captures/ui/native-user-permissions-20261130/`. Las lecturas comparativas son derivadas y `general_log` se mantuvo apagado. La sesión probada tenía `CIACLAVES=0`. En ese modo, `INICIO/30` concede el acceso antes de consultar el permiso. El ejercicio acredita el guardado y la restitución de la matriz. La comprobación del rechazo en **Pedidos → Autorizar** requiere una copia con control de claves activo y una sesión de prueba de grupo distinto de 0.
+La evidencia privada está en `captures/ui/native-user-permissions-20261130/`. Las lecturas comparativas son derivadas y `general_log` se mantuvo apagado. Durante esta prueba de guardado, `CIACLAVES=0` hizo que `INICIO/30` concediera el acceso antes de consultar la matriz.
 
 En una sesión separada se inició con la cuenta de grupo 0 indicada para QA. El registro de `FUSL` comprobó la identidad de la sesión y **Pedidos → Autorizar pedido** apareció habilitado. `FHELP.HUSER0` ya valía `1` para `MPED5` y la matriz coincidió con la lectura anterior.
+
+En una segunda prueba se activó **Seguridad** en **Datos generales → Datos de la empresa** y se inició sesión con una cuenta temporal de grupo 1. Se confirmó `CIACLAVES=1` y `MPED5.HUSER1=0`. Tanto el ejecutable de desarrollo como el runtime registraron `USLUL=0` en `FUSL`. Al abrir Pedidos, ambos siguieron la rama `#UL=0` de `INICIO/30` y abrieron **ACCESO**, el editor de permisos. La prueba de rechazo de **Autorizar pedido** sigue pendiente en una sesión que ejecute la comprobación ordinaria del grupo.
+
+Al cerrar la prueba se eliminó la cuenta temporal y se verificó `CIACLAVES=0` y la coincidencia de los valores de los 42 grupos en las 1142 filas de `FHELP` con el estado inicial.
 
 ### Aplicación web
 

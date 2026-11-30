@@ -1,5 +1,7 @@
 import type { Order } from '../entities/order.js';
 
+import type { OrderAuthorizationActor } from '../datasources/order-authorization-access.js';
+
 export type OrderNavigationDirection = 'previous' | 'next';
 
 export interface OrderSearchCriteria {
@@ -29,6 +31,7 @@ export interface OrderSearchCriteria {
 export interface OrderSearchResult { items: Order[]; total: number }
 
 export interface OrderLineWriteValues {
+  lineId?: number;
   productId: number;
   quantity: number;
   price: number;
@@ -54,6 +57,7 @@ export interface OrderCreateValues {
 }
 
 export type OrderUpdateValues = Partial<Omit<OrderCreateValues, 'number' | 'customerId' | 'lines'>> & {
+  actor?: OrderAuthorizationActor;
   customerId?: number;
   status?: string;
   classifications?: string[];

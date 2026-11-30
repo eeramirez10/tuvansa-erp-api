@@ -1,8 +1,13 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { noSessionCache, requireSessionOrigin, sessionToken } from '../../../../general-data/users/presentation/web-session-http.js';
 import { documentBranchQuery, requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
+import { captureDate, type CapturePeriod } from '../../../../general-data/company/domain/capture-period.js';
+import type { WebIdentity } from '../../../../general-data/users/domain/user-directory.js';
+import type { OrderAuthorizationActor } from '../../domain/datasources/order-authorization-access.js';
 import type { CaptureOrder } from '../../application/use-cases/capture-order.js';
+
+export type PilotCaptureAccess = (response: Response) => Promise<OrderAuthorizationActor>;
 
 const productCode = z.string().trim().min(1).max(13);
 const productIdentifier = z.string().trim().min(1).max(30);
@@ -10,6 +15,7 @@ const date = z.iso.date();
 const typeCode = z.string().trim().toUpperCase().regex(/^[A-Z]{1,2}$/);
 export const captureInputSchema = z.object({
   warehouse: z.string().trim().min(1).max(6), typeCode,
+  requestKey: z.uuid().transform(value => value.toLowerCase()).optional(),
   customerCode: z.string().trim().min(1).max(6), customerOrderNumber: z.string().trim().max(30).default(''),
   orderedAt: date, from: date, dueAt: date, department: z.string().trim().max(20).default(''),
   initial: z.boolean().default(false), agentCode: z.string().trim().min(1).max(5),
@@ -37,10 +43,25 @@ export const captureInputSchema = z.object({
   }).strict()).min(1).max(500),
 }).strict().refine(v => v.from <= v.dueAt, { message: 'Desde no puede ser posterior a Vence', path: ['dueAt'] });
 
-export const createOrderCaptureRouter = (useCase: CaptureOrder): Router => {
+function effectivePeriod(available: CapturePeriod | undefined, user?: WebIdentity): CapturePeriod {
+  const start = [available?.start, user?.access.captureFrom].filter(Boolean).sort().at(-1);
+  const end = [available?.end, user?.access.captureUntil].filter(Boolean).sort()[0];
+  return { start: start ?? null, end: end ?? null };
+}
+
+export const createOrderCaptureRouter = (useCase: CaptureOrder, requirePilotCapture?: PilotCaptureAccess): Router => {
   const router = Router();
   router.get('/capture/options', async (req, res, next) => {
-    try { res.json({ data: await useCase.options(requireDocumentBranch(documentBranchQuery.parse(req.query).companyId, res)) }); } catch (error) { next(error); }
+    try {
+      const companyId = requireDocumentBranch(documentBranchQuery.parse(req.query).companyId, res);
+      if (companyId === 1) await requirePilotCapture?.(res);
+      const options = await useCase.options(companyId);
+      if (options.webSalesPilot) {
+        options.capturePeriod = effectivePeriod(options.capturePeriod, res.locals.webIdentity as WebIdentity | undefined);
+        if (options.defaultDate) options.defaultDate = captureDate(options.defaultDate, options.capturePeriod);
+      }
+      res.json({ data: options });
+    } catch (error) { next(error); }
   });
   router.get('/capture/customers', async (req, res, next) => {
     try {
@@ -105,14 +126,17 @@ export const createOrderCaptureRouter = (useCase: CaptureOrder): Router => {
   router.post('/capture', async (req, res, next) => {
     try {
       const companyId = requireDocumentBranch(documentBranchQuery.parse(req.query).companyId, res);
-      const input = captureInputSchema.parse(req.body);
-      res.status(201).json({ data: await useCase.create({ ...input, companyId }) });
+      const actor = companyId === 1 ? await requirePilotCapture?.(res) : undefined;
+      const { requestKey, ...input } = captureInputSchema.parse(req.body);
+      res.status(201).json({ data: await useCase.create({
+        ...input, companyId, ...(requestKey && { requestKey }), ...(actor && { actor }),
+      }) });
     } catch (error) { next(error); }
   });
   router.post('/:orderId/actions/quote-conversion', async (req, res, next) => {
     try {
       z.object({}).strict().parse(req.body ?? {});
-      res.json({ data: await useCase.convertQuote(z.coerce.number().int().positive().parse(req.params.orderId)) });
+      res.json({ data: await useCase.convertQuote(z.coerce.number().int().positive().parse(req.params.orderId), res.locals.orderCaptureActor) });
     } catch (error) { next(error); }
   });
   router.post('/:orderId/actions/authorization', noSessionCache, async (req, res, next) => {

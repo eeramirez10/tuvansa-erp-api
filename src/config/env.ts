@@ -55,6 +55,7 @@ const envSchema = z.object({
   WEB_SESSION_ORIGIN: z.string().trim().default('').refine((value) => !value || /^https?:\/\/[^/?#]+$/.test(value)),
   WEB_SESSION_CROSS_ORIGIN_PATH: z.string().trim().default('')
     .refine(value => !value || /^(?:\/[a-zA-Z0-9_-]+)+$/.test(value), 'Indica la ruta pública de la API sin barra final.'),
+  MEXICO_WEB_SALES_SERIES: z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default(''),
   SALES_ORDER_WAREHOUSES: warehouseCodes.refine((codes) => codes.every((code) => code.length <= 6),
     'Los códigos de almacén de pedidos no pueden exceder seis caracteres.').default(['01']),
   INVENTORY_MOVEMENTS_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),

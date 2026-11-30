@@ -31,6 +31,7 @@ const searchSchema = z.object({
   pageSize: z.coerce.number().int().positive().max(100).default(25),
 });
 const lineSchema = z.object({
+  lineId: z.number().int().positive().optional(),
   productId: z.number().int().positive(), quantity: z.number().positive(),
   price: z.number().nonnegative(), discount: z.number().min(0).max(100).optional(),
 }).strict();
@@ -131,7 +132,7 @@ export class OrdersController {
     try {
       const { orderId } = orderParamsSchema.parse(request.params);
       const input = updateSchema.parse(request.body) as OrderUpdateValues;
-      response.json({ data: await this.updateOrder.execute(orderId, input) });
+      response.json({ data: await this.updateOrder.execute(orderId, { ...input, ...(response.locals.orderCaptureActor && { actor: response.locals.orderCaptureActor }) }) });
     } catch (error) { next(error); }
   };
 
@@ -139,7 +140,7 @@ export class OrdersController {
     try {
       const { orderId } = orderParamsSchema.parse(request.params);
       const input = commentsUpdateSchema.parse(request.body) as OrderUpdateValues;
-      response.json({ data: await this.updateOrder.execute(orderId, input) });
+      response.json({ data: await this.updateOrder.execute(orderId, { ...input, ...(response.locals.orderCaptureActor && { actor: response.locals.orderCaptureActor }) }) });
     } catch (error) { next(error); }
   };
 

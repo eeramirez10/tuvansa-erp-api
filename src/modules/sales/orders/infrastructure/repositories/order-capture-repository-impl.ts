@@ -12,7 +12,7 @@ export class OrderCaptureRepositoryImpl implements OrderCaptureRepository {
     return this.source.product(code, warehouse, typeCode, customerCode, companyId);
   }
   create(input: CaptureInput) { return this.source.create(input); }
-  convertQuote(orderId: number) { return this.source.convertQuote(orderId); }
+  convertQuote(...args: Parameters<OrderCaptureRepository['convertQuote']>) { return this.source.convertQuote(...args); }
   setAuthorization(orderId: number, command: Parameters<OrderCaptureRepository['setAuthorization']>[1]) {
     return this.source.setAuthorization(orderId, command);
   }

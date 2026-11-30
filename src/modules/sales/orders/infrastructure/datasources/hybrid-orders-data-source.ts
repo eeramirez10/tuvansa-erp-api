@@ -21,15 +21,35 @@ import { ApplicationError } from '../../../../../shared/domain/errors/applicatio
 import { readSalesRemissions } from '../../../invoicing/infrastructure/datasources/postgres-sales-remissions.js';
 import { salesTicketConversionSql } from '../../../invoicing/infrastructure/datasources/sales-ticket-conversion-reads.js';
 import { compareOrders, matchesOrder } from './order-overlay-filter.js';
+import type { OrderAuthorizationActor } from '../../domain/datasources/order-authorization-access.js';
+import { rejectLineDiscount, sameOrderLine, validateEditedLineDiscounts } from '../../domain/entities/order-discount-policy.js';
 import type { OrderNumberSeries } from '../../domain/entities/order-number-series.js';
 
 type LegacyRead = Pick<OrdersDataSource,'findById'|'findByNumber'|'search'|'findAdjacent'|'customerExists'>;
 const localDocument = (row: OrderOverlay): OrderProps => ({...row.document,warehouse:normalizeOrderWarehouse(row.document.warehouse),storage:{source:'postgres',legacyId:row.base?.id ?? null,revision:row.revision}});
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const auditDate = new Intl.DateTimeFormat('es-MX', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Mexico_City' });
 
 export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDataSource, OrderPanelsDataSource {
   constructor(private readonly legacy: LegacyRead, private readonly local: OrderOverlayDataSource,
-    private readonly references: OrderReferenceDataSource, private readonly legacyPanels: OrderPanelsDataSource) {}
+    private readonly references: OrderReferenceDataSource, private readonly legacyPanels: OrderPanelsDataSource,
+    private readonly pilot?: { enabled: boolean; discountsLocked(): Promise<boolean> }) {}
+
+  private pilotActor(actor?: OrderAuthorizationActor) {
+    if (!actor?.webUserId) {
+      throw new ApplicationError('Tu grupo no tiene permiso para capturar Ventas web de México.', 'ORDER_CAPTURE_FORBIDDEN', 403);
+    }
+    return { ...actor, webUserId: actor.webUserId };
+  }
+
+  private validateCaptureContext(orderedAt: string | null, warehouse: string, options: Awaited<ReturnType<OrderReferenceDataSource['options']>>) {
+    if (!orderedAt || !dateInCapturePeriod(orderedAt, options.capturePeriod)) {
+      throw new ConflictError('La fecha está fuera del periodo de captura de la compañía.', 'ORDER_CAPTURE_DATE_INVALID');
+    }
+    if (!options.warehouses.some(item => item.code === warehouse)) {
+      throw new ConflictError('El almacén no está habilitado para esta captura.', 'ORDER_REFERENCE_INVALID');
+    }
+  }
   private writable() {
     if (!this.local.configured) throw new ApplicationError('Configura NEON_DATABASE_URL para guardar los cambios.', 'POSTGRES_NOT_CONFIGURED',503);
   }
@@ -81,7 +101,9 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
       this.references.options(companyId), this.references.orderNumberSeries(companyId),
     ]);
     const { code, description, taxPercentage } = series;
-    return { ...options, types: [{ code, description, taxPercentage, nextNumber: await this.local.previewNumber(series) }] };
+    return { ...options, ...(series.webOnly && {
+      webSalesPilot: true as const, blockLineDiscount: await this.pilot?.discountsLocked() ?? false,
+    }), types: [{ code, description, taxPercentage, nextNumber: await this.local.previewNumber(series) }] };
   }
   customer(code: string) { return this.references.customer(code); }
   searchCustomers(criteria: Parameters<OrderReferenceDataSource['searchCustomers']>[0], limit: number) { return this.references.searchCustomers(criteria, limit); }
@@ -125,6 +147,9 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
       throw new ConflictError('El código del cliente ya no corresponde al documento original.', 'ORDER_DUPLICATE_CUSTOMER_CHANGED');
     }
     const options = await this.references.options(companyId);
+    if (series.webOnly && input.lines.some(line => line.discount !== 0) && await this.pilot?.discountsLocked()) {
+      rejectLineDiscount();
+    }
     if (!dateInCapturePeriod(input.orderedAt, options.capturePeriod)) {
       throw new ConflictError('La fecha está fuera del periodo de captura de la compañía.', 'ORDER_CAPTURE_DATE_INVALID');
     }
@@ -151,9 +176,12 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
         price:roundCapturePrice(convertCaptureAmount(l.price,l.currencyId ?? p.currencyId,currencyId,input.exchangeRate)),
         sourcePrice:l.price,sourceCurrencyId:l.currencyId ?? p.currencyId,classCode:'',currencyId:documentCurrencyId,
         piecesAssignment:'',discount:l.discount,publicPrice:roundCapturePrice(convertCaptureAmount(p.price,p.currencyId,currencyId,input.exchangeRate)),sku:'',color:'',size:''}));
-      return {id,number,companyId,movementType:series.code,customerOrderNumber:input.customerOrderNumber,customer:{id:customer.id,code:customer.code,name:customer.name},
+      const activity = series.webOnly ? {
+        webSalesPilot: true as const, webSalesActivity: { ...this.pilotActor(input.actor), operation: 'save' as const, revision: 1 },
+      } : {};
+      return {...activity,id,number,companyId,movementType:series.code,customerOrderNumber:input.customerOrderNumber,customer:{id:customer.id,code:customer.code,name:customer.name},
         documentKind:input.documentKind,status:'',fulfilledAmount:0,branch:input.branch,department:input.department,
-        dates:{orderedAt:input.orderedAt,from:input.from,dueAt:input.dueAt},attention:original ? agent.name : customer.agentName,termsDays:input.termsDays,
+        dates:{orderedAt:input.orderedAt,from:input.from,dueAt:input.dueAt},attention:original || series.webOnly ? agent.name : customer.agentName,termsDays:input.termsDays,
         authorization:'',initial:input.initial,warehouse:input.warehouse,currencyId:documentCurrencyId,exchangeRate:input.exchangeRate,minimumFulfillmentPercentage:0,
         observations:input.observations,captureDetails:{boxes:input.boxes,collectionCurrency:input.collectionCurrency,orderDiscounts:input.orderDiscounts,commission:input.commission,
           noPartialDeliveries:input.noPartialDeliveries,transportation:input.transportation,deliveryAddress:input.deliveryAddress,
@@ -170,8 +198,22 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
 
   async create(values: CaptureInput | OrderCreateValues): Promise<Order> {
     this.writable();
+    if (this.pilot?.enabled && !('customerCode' in values)) {
+      throw new ConflictError('Usa la captura de Ventas para guardar el documento.', 'ORDER_CAPTURE_REQUIRED');
+    }
     const input = 'customerCode' in values ? values : await this.fromClassic(values);
-    const series = await this.references.orderNumberSeries(input.companyId ?? 1);
+    const { requestKey, actor, ...fields } = input;
+    const companyId = input.companyId ?? 1;
+    let receipt;
+    if (this.pilot?.enabled && companyId === 1) {
+      const { webUserId } = this.pilotActor(actor);
+      if (!requestKey) throw new ConflictError('Falta la clave de solicitud del guardado.', 'ORDER_CAPTURE_REQUEST_REQUIRED');
+      receipt = { actor: webUserId, key: requestKey, fingerprint: hash({ ...fields, companyId,
+        warehouse: normalizeOrderWarehouse(fields.warehouse) }) };
+      const saved = await this.local.findCapture(receipt);
+      if (saved) return this.created(saved);
+    }
+    const series = await this.references.orderNumberSeries(companyId);
     if ('customerCode' in values && input.typeCode !== series.code) {
       throw new ConflictError('El tipo de pedido cambió para esta multicía. Vuelve a abrir la captura.', 'ORDER_MOVEMENT_CHANGED');
     }
@@ -179,10 +221,10 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     const explicitNumber = 'number' in values ? values.number : undefined;
     if (explicitNumber && await this.numberExists(explicitNumber)) throw new ConflictError('El número ya existe.', 'ORDER_NUMBER_EXISTS');
     const numbering = explicitNumber ?? series;
-    return this.created(await this.local.create(build, numbering));
+    return this.created(await this.local.create(build, numbering, receipt));
   }
 
-  private async duplicatePreview(id: number, companyId: number, date: string) {
+  private async duplicatePreview(id: number, companyId: number, date: string, actor?: OrderAuthorizationActor) {
     const local = await this.local.get(id);
     if (local?.deleted) throw new NotFoundError('Pedido');
     const order = local ? localDocument(local) : await this.original(id);
@@ -199,8 +241,7 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     const source = { ...order, lines };
     const input = duplicateCaptureInput(source, companyId, date, discounts);
     const series = await this.references.orderNumberSeries(companyId);
-    const { build, totals, prepared } = await this.prepareCreation(input, series, source);
-    const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    const { build, totals, prepared } = await this.prepareCreation({ ...input, ...(actor && { actor }) }, series, source);
     const sourceVersion = hash(order);
     const revision = hash([sourceVersion, input, series, prepared.map(({product}) => [product.taxPercentage, product.excisePercentage]), totals]);
     return { order, lines, sourceVersion, revision, input, totals, build, series, localRevision: local?.revision ?? null };
@@ -222,10 +263,12 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
 
   async duplicate(id: number, companyId: number, input: DuplicateOrderInput): Promise<Order> {
     this.writable();
+    const actor = this.pilot?.enabled && companyId === 1 ? this.pilotActor(input.actor) : undefined;
     const saved = await this.local.findDuplicate(id, input);
     if (saved) return this.created(saved);
+    if (actor) input = { ...input, actor };
     if (input.orderedAt !== ((await this.references.options(companyId)).defaultDate ?? todayInMexico())) throw duplicateStale();
-    const current = await this.duplicatePreview(id, companyId, input.orderedAt);
+    const current = await this.duplicatePreview(id, companyId, input.orderedAt, input.actor);
     if (input.revision !== current.revision) throw duplicateStale();
     if (current.localRevision === null) {
       const original = await this.original(id);
@@ -246,11 +289,22 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
   async update(id: number, values: OrderUpdateValues): Promise<Order | null> {
     this.writable();
     values = {...values,...(values.warehouse !== undefined ? {warehouse:normalizeOrderWarehouse(values.warehouse)} : {})};
-    const result = await this.local.change(id,await this.original(id),'update',async doc => {
+    const result = await this.local.change(id,await this.original(id),'update',async (doc, revision) => {
       await this.assertMutable(doc);
       doc.warehouse = normalizeOrderWarehouse(doc.warehouse);
+      if (doc.webSalesPilot) {
+        doc.webSalesActivity = { ...this.pilotActor(values.actor), operation: 'save', revision: revision + 1 };
+        await this.validateCaptureContext(values.orderedAt ?? doc.dates.orderedAt, values.warehouse ?? doc.warehouse,
+          await this.references.options(1));
+      }
+      const blockLineDiscount = (doc.webSalesPilot || this.pilot?.enabled && (doc.companyId ?? 1) === 1)
+        && values.lines?.some(line => (line.discount ?? 0) !== 0)
+        && await this.pilot?.discountsLocked();
+      if (blockLineDiscount && values.lines) validateEditedLineDiscounts(values.lines, doc.lines);
+      const replacingLines = values.lines !== undefined && !(blockLineDiscount && values.lines.length === doc.lines.length
+        && values.lines.every((line, index) => sameOrderLine(line, doc.lines[index]!)));
       const commentsReprice = values.exchangeRate !== undefined || values.collectionCurrency !== undefined;
-      const reprice = values.lines !== undefined ||
+      const reprice = replacingLines ||
         (values.customerId !== undefined && values.customerId !== doc.customer.id) ||
         (values.warehouse !== undefined && values.warehouse !== doc.warehouse) || commentsReprice;
       if (values.currencyId !== undefined && values.currencyId !== doc.currencyId) throw new ConflictError('El cambio de moneda requiere conversión de importes.');
@@ -327,11 +381,14 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
       throw error;
     }
   }
-  async convertQuote(id: number): Promise<Order> {
+  async convertQuote(id: number, actor?: OrderAuthorizationActor): Promise<Order> {
     this.writable();
-    const result = await this.local.change(id,await this.original(id),'convert',async doc => {
+    const result = await this.local.change(id,await this.original(id),'convert',async (doc, revision) => {
       if (!['order','quote'].includes(doc.documentKind)) throw new ConflictError('El documento no es un pedido ni una cotización.');
       await this.assertMutable(doc);
+      if (doc.webSalesPilot) {
+        doc.webSalesActivity = { ...this.pilotActor(actor), operation: 'convert', revision: revision + 1 };
+      }
       doc.documentKind=doc.documentKind==='quote' ? 'order' : 'quote';
       return doc;
     });
@@ -444,8 +501,13 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     }
     if (key==='comments') {
       const entries = await this.local.authorizationHistory(id);
-      const auditTrail = entries.map(({ authorized, userId, userName, userIdentification, changedAt }) =>
-        `${authorized ? 'AUTORIZA' : 'DESAUTORIZA'} · Usuario ${userIdentification ?? userName ?? userId} · ${auditDate.format(new Date(changedAt))}`).join('\n');
+      const pilotEntries = doc.webSalesPilot ? await this.local.pilotHistory(id) : [];
+      const auditTrail = [
+        ...pilotEntries.map(entry => ({ ...entry, label: entry.operation === 'save' ? 'GUARDA' : 'CONVIERTE' })),
+        ...entries.map(entry => ({ ...entry, label: entry.authorized ? 'AUTORIZA' : 'DESAUTORIZA' })),
+      ].sort((left, right) => left.revision - right.revision)
+        .map(({ label, userId, userName, userIdentification, webUserId, changedAt }) =>
+          `${label} · Usuario ${userIdentification || userName || webUserId || userId} · ${auditDate.format(new Date(changedAt))}`).join('\n');
       return {...result,button:'Comentarios',available:true,reason:'',items:[{comments:'',customerDocumentNumber:doc.number,
         amountInWords:amountInWords(doc.totals.total),auditTrail}],
         summary:{customerOrderNumber:doc.customerOrderNumber,orderedAt:doc.dates.orderedAt,fromDate:doc.dates.from,dueAt:doc.dates.dueAt,

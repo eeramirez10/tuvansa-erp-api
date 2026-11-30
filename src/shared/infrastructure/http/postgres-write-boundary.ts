@@ -23,7 +23,8 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
   const catalog = (req.method === 'POST' && (catalogPath === '' ||
     /^\/[1-9]\d*\/actions\/(duplicate|remove)$/.test(catalogPath ?? ''))) ||
     (req.method === 'PATCH' && /^\/[1-9]\d*$/.test(catalogPath ?? ''));
-  if (webSession || webUsers || movementTypes || company || catalog) { next(); return; }
+  const behavior = req.method === 'PATCH' && path === '/general-data/behaviors/5';
+  if (webSession || webUsers || movementTypes || company || catalog || behavior) { next(); return; }
   const readOnlyCalculation = req.method==='POST' && path==='/sales/reports/collection-commissions/preview';
   const create = req.method==='POST' && (path==='/sales/orders' || path==='/sales/orders/capture');
   const orderAction = req.method==='POST' && /^\/sales\/orders\/[1-9]\d*\/actions\/(quote-conversion|authorization|assignment|duplicate)$/.test(path);

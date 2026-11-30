@@ -15,15 +15,18 @@ import { readDocumentBranch } from '../../../../companies/infrastructure/datasou
 // Read-only reference port. No capture/create/update/delete method is exposed here.
 export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSource {
   private readonly source = new LegacyMysqlOrderCaptureDataSource();
-  constructor(private readonly warehouseCodes: readonly string[] = env.SALES_ORDER_WAREHOUSES) {}
+  constructor(private readonly warehouseCodes: readonly string[] = env.SALES_ORDER_WAREHOUSES,
+    private readonly pilotCode = env.MEXICO_WEB_SALES_SERIES) {}
   async options(companyId = 1) {
     const warehouseCodes = companyId === 1 ? this.warehouseCodes : [(await readDocumentBranch(companyId)).warehouse];
-    return this.source.referenceOptions(warehouseCodes, companyId);
+    return this.source.referenceOptions(warehouseCodes, companyId, companyId === 1 && Boolean(this.pilotCode));
   }
 
   async orderNumberSeries(companyId: number): Promise<OrderNumberSeries> {
     // Alta nativa MPED/31 y contexto de MMULTICIAS/21. La multicía aporta la clave de pedido.
-    const { orderType } = await readDocumentBranch(companyId);
+    const webOnly = companyId === 1 && Boolean(this.pilotCode);
+    const orderType = webOnly ? this.pilotCode : (await readDocumentBranch(companyId)).orderType;
+    if (!webOnly && this.pilotCode && orderType.toUpperCase() === this.pilotCode) throw this.seriesInUse();
     const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
       code: string; description: string; counter: number; width: number; taxPercentage: number;
     })[]>(
@@ -44,6 +47,21 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       throw new ConflictError('El formato del tipo de movimiento de pedidos no es válido.', 'ORDER_NUMBER_FORMAT_INVALID');
     }
 
+    if (webOnly) {
+      if (movement.taxPercentage == null || !Number.isFinite(Number(movement.taxPercentage))) {
+        throw new ConflictError('El tipo de movimiento web requiere un IVA válido.', 'ORDER_MOVEMENT_TAX_INVALID');
+      }
+      // Derivada: la serie del piloto se crea en el catálogo web y debe ser exclusiva.
+      const [[collision]] = await legacyMysqlPool.execute<RowDataPacket[]>(
+        `SELECT 1 FROM FTIPMV WHERE UPPER(TRIM(TICLA))=?
+         UNION ALL SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND UPPER(TRIM(CATMCIATMP))=?
+         UNION ALL SELECT 1 FROM FPENC WHERE PENUM LIKE ? AND PENUM REGEXP ? LIMIT 1`,
+        [code, code, `${code}%`, `^${code}[0-9]+$`],
+      );
+      if (collision) throw this.seriesInUse();
+      return { code, description: movement.description, taxPercentage: Number(movement.taxPercentage), digits, lastNumber: counter, webOnly: true };
+    }
+
     // Derivada. PENUM es un identificador compartido, incluso para folios históricos de otra compañía.
     const [[historical]] = await legacyMysqlPool.execute<(RowDataPacket & { number: string })[]>(
       'SELECT PENUM AS number FROM FPENC WHERE PENUM LIKE ? AND PENUM REGEXP ? ORDER BY PENUM DESC LIMIT 1',
@@ -52,6 +70,10 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     const lastNumber = Math.max(counter, historical ? Number(historical.number.slice(code.length)) : 0);
     return { code, description: movement.description, taxPercentage: Number(movement.taxPercentage), digits, lastNumber };
   }
+  private seriesInUse() {
+    return new ConflictError('La clave web de Ventas ya está en uso en OMNIS.', 'ORDER_WEB_SERIES_IN_USE');
+  }
+
   customer(code: string) { return this.source.customer(code); }
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number) { return this.source.searchCustomers(criteria, limit); }
   searchProducts(criteria: CaptureProductSearchCriteria, warehouse: string, limit: number) { return this.source.searchProducts(criteria, warehouse, limit); }

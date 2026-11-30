@@ -27,6 +27,8 @@ export interface OrderLine {
 }
 
 export interface OrderProps {
+  webSalesPilot?: true;
+  webSalesActivity?: OrderAuthorizationActor & { operation: 'save' | 'convert'; revision: number };
   storage?: { source: 'postgres'; legacyId: number | null; revision: number };
   id: number;
   number: string;

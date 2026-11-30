@@ -10,6 +10,12 @@ export interface OrderOverlay {
 }
 export type OrderAuthorizationEvent = NonNullable<OrderProps['authorizationChange']> & { authorized: boolean };
 
+export interface OrderCaptureReceipt {
+  actor: string;
+  key: string;
+  fingerprint: string;
+}
+
 export interface OrderOverlayDataSource {
   readonly configured: boolean;
   get(id: number): Promise<OrderOverlay | null>;
@@ -17,7 +23,9 @@ export interface OrderOverlayDataSource {
   authorizationHistory(id: number): Promise<OrderAuthorizationEvent[]>;
   previewNumber(series: OrderNumberSeries): Promise<string>;
   create(build: (id: number, number?: string) => Promise<OrderProps>,
-    numbering?: OrderNumberSeries | string): Promise<OrderProps>;
+    numbering?: OrderNumberSeries | string, receipt?: OrderCaptureReceipt): Promise<OrderProps>;
+  findCapture(receipt: OrderCaptureReceipt): Promise<OrderProps | null>;
+  pilotHistory(id: number): Promise<Array<NonNullable<OrderProps['webSalesActivity']> & { changedAt: Date }>>;
   findDuplicate(sourceId: number, input: DuplicateOrderInput): Promise<OrderProps | null>;
   createDuplicate(sourceId: number, input: DuplicateOrderInput, expectedLocalRevision: number | null,
     build: (id: number, number?: string) => Promise<OrderProps>, series: OrderNumberSeries): Promise<OrderProps>;

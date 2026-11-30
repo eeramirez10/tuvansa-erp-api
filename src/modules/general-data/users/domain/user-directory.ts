@@ -6,6 +6,7 @@ export const userActionPermissions = {
 } as const;
 export type UserAction = keyof typeof userActionPermissions;
 export const salesOrderPermission = 'MPED5';
+export const mexicoSalesCapturePermission = 'WEB_SALES_MX_CAPTURE';
 export const duplicatePolicyLiabilityPermission = 'EPASIV#13/19';
 export const invoiceTransferPermission = 'EFACT#13/34';
 export const accessGroups = Array.from({ length: 42 }, (_, group) => group);

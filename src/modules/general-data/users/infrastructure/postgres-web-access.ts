@@ -8,7 +8,7 @@ import { catalogCapabilities, catalogPermissionKeys } from '../../catalogs/domai
 import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import {
   accessGroups, duplicatePolicyLiabilityPermission, effectiveUserSettings, generalDataPermission, invoiceTransferPermission, salesOrderPermission, userCatalogPermission, webIdentificationPattern,
-  type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
+  mexicoSalesCapturePermission, type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
   userActionPermissions, type UserAction, type UserProfile, type UserSettings, type WebIdentity,
 } from '../domain/user-directory.js';
 import { hashPassword, newToken, tokenDigest, verifyPassword } from './web-credentials.js';
@@ -107,7 +107,11 @@ export class PostgresWebAccess {
   }
 
   private async permissions(client: PostgresClient, group: number, keys?: string[]) {
-    const native = await this.native.permissions(group, keys);
+    const native = (await this.native.permissions(group, keys)).filter(permission => permission.key !== mexicoSalesCapturePermission);
+    if (!keys || keys.includes(mexicoSalesCapturePermission)) native.push({
+      key: mexicoSalesCapturePermission, label: 'Capturar cotizaciones y pedidos web de México',
+      module: 'Pedidos', allowed: false, requiresSupervisor: false,
+    });
     const { rows } = await client.query<{ key: string; allowed: boolean }>(
       'SELECT permission_key AS key, allowed FROM tuvansa.web_permission_overrides WHERE group_id=$1', [group]);
     const overrides = new Map(rows.map(row => [row.key, row.allowed]));
@@ -120,7 +124,7 @@ export class PostgresWebAccess {
   private async capabilities(client: PostgresClient, user: WebIdentity) {
     const permissions = await this.permissions(client, user.group, [
       ...requiredCatalog, ...Object.values(userActionPermissions), salesOrderPermission, companyPermission, movementCatalogPermission, ...Object.values(movementPermissions),
-      ...Object.values(companyActionPermissions), ...catalogPermissionKeys, behaviorPermission,
+      ...Object.values(companyActionPermissions), ...catalogPermissionKeys, behaviorPermission, mexicoSalesCapturePermission,
     ]);
     const allowed = (key: string) => permissions.some(permission => permission.key === key && permission.allowed);
     const generalData = allowed(generalDataPermission);
@@ -145,6 +149,7 @@ export class PostgresWebAccess {
         create: movementTypes && allowed(movementPermissions.create),
         edit: movementTypes && allowed(movementPermissions.edit),
       },
+      captureMexicoSales: allowed(mexicoSalesCapturePermission),
       authorizeOrders: allowed(salesOrderPermission) };
   }
 
@@ -171,6 +176,13 @@ export class PostgresWebAccess {
     if (!user) throw sessionRequired();
     if (!(await this.session(user)).capabilities.users) throw catalogDenied();
     return user;
+  }
+
+  async requireMexicoSalesCapture(user: WebIdentity) {
+    const [permission] = await this.connection(client => this.permissions(client, user.group, [mexicoSalesCapturePermission]));
+    if (!permission?.allowed) {
+      throw new ApplicationError('Tu grupo no tiene permiso para capturar Ventas web de México.', 'ORDER_CAPTURE_FORBIDDEN', 403);
+    }
   }
 
   async orderActor(token?: string) {

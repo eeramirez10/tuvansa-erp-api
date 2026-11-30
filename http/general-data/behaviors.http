@@ -1,5 +1,8 @@
 @baseUrl = http://localhost:3000/api
 
+@origin = http://localhost:3000
+@revision = 0
+
 ### Todos. Ejecutar con una sesión que tenga INICIO13 y MCIA5.
 GET {{baseUrl}}/general-data/behaviors
 Accept: application/json
@@ -11,3 +14,11 @@ Accept: application/json
 ### Facturacion
 GET {{baseUrl}}/general-data/behaviors?module=FACT
 Accept: application/json
+
+### Activar el comportamiento 5 en PostgreSQL de QA con una sesión de administrador.
+### Usar la revisión de data.pilot. Enviar false para desactivar o null para usar el valor de OMNIS.
+PATCH {{baseUrl}}/general-data/behaviors/5
+Origin: {{origin}}
+Content-Type: application/json
+
+{ "revision": {{revision}}, "override": true }

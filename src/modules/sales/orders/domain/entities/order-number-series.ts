@@ -6,6 +6,7 @@ export interface OrderNumberSeries {
   taxPercentage: number;
   digits: number;
   lastNumber: number;
+  webOnly?: true;
 }
 
 export const orderNumberPattern = (code: string, digits: number) => `^${code}[0-9]{${digits}}$`;

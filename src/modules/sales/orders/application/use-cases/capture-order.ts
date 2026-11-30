@@ -13,7 +13,7 @@ export class CaptureOrder {
     return this.repository.product(code, warehouse, typeCode, customerCode, companyId);
   }
   async create(input: CaptureInput) { return toOrderResponse(await this.repository.create(input)); }
-  async convertQuote(id: number) { return toOrderResponse(await this.repository.convertQuote(id)); }
+  async convertQuote(...args: Parameters<OrderCaptureRepository['convertQuote']>) { return toOrderResponse(await this.repository.convertQuote(...args)); }
   async setAuthorization(id: number, input: { authorized: boolean; revision: number }, sessionToken: string | undefined) {
     const actor = await this.authorizationAccess.verify(sessionToken);
     return toOrderResponse(await this.repository.setAuthorization(id, { ...input, ...actor }));

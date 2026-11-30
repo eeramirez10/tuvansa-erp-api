@@ -23,6 +23,16 @@ Las opciones sin categoría acreditada tienen `modules: []` y aparecen en
 etiquetadas en OMNIS que la consulta web no incorpora. La respuesta actual
 devuelve `[]`.
 
+## Configuración web del comportamiento 5
+
+Un administrador con `INICIO13` y `MCIA5` puede activar, desactivar o elegir **Usar valor de OMNIS** para **No aceptar descuento por línea en facturas ni pedidos**. El control está disponible en **Todos**, **Pedidos** y **Facturacion**. La respuesta de consulta incluye `pilot` cuando se muestra la posición 5, con `revision`, `override`, `nativeEnabled` y `canEdit`. `override: null` vuelve a leer la posición 5 de `FCIA.CIACOMPORTA`.
+
+| Vista | Control | Endpoint | Procedencia y tablas |
+| --- | --- | --- | --- |
+| Comportamientos | Guardar | `PATCH /api/general-data/behaviors/5` | Derivada. Nueva revisión en `tuvansa.sales_discount_behavior_audit`, con valor, actor y fecha |
+
+Envía `revision` y `override`. Una revisión desactualizada devuelve `409 BEHAVIOR_REVISION_CONFLICT`. Los usuarios con permiso de consulta pueden ver el estado web y el valor de OMNIS. La configuración se aplica a cotizaciones y pedidos de México en el piloto web. Los descuentos registrados se conservan en las partidas que permanecen iguales. Las nuevas partidas y las modificadas admiten descuento cero mientras la regla está activa.
+
 ## Evidencia de OMNIS
 
 El export de `MCOMPORTA/21` confirma el acceso `MCIA5`, los filtros y la

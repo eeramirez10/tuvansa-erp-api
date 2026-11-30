@@ -70,7 +70,7 @@ const input: CaptureInput = {warehouse:'01',typeCode:'P',customerCode:'000001',c
 beforeAll(async()=>{await store.initialize();},30_000);
 beforeEach(async()=>{
   failAudit=false; forbidden.mockClear();
-  await db.exec('TRUNCATE tuvansa.order_duplicate_requests,tuvansa.order_changes,tuvansa.order_stock_deltas,tuvansa.orders; ALTER SEQUENCE tuvansa.order_ids RESTART WITH 5000000000;');
+  await db.exec('TRUNCATE tuvansa.order_capture_requests,tuvansa.order_duplicate_requests,tuvansa.order_changes,tuvansa.order_stock_deltas,tuvansa.orders; ALTER SEQUENCE tuvansa.order_ids RESTART WITH 5000000000;');
 });
 afterAll(async()=>{await db.close();});
 
@@ -172,8 +172,63 @@ describe('Neon orders / real embedded PostgreSQL',()=>{
   it('applies migrations once and preserves their checksum',async()=>{
     await new PostgresOrderOverlayDataSource(connect,()=>true).initialize();
     const result=await db.query('SELECT id,checksum FROM tuvansa.schema_migrations');
-    expect(result.rows.map(({id}) => id).sort()).toEqual(['001_orders_overlay', 'sales_order_duplicate_requests']);
+    expect(result.rows.map(({id}) => id).sort()).toEqual(['001_orders_overlay', 'mexico_web_sales_order_capture_requests', 'sales_order_duplicate_requests']);
   });
+  it('shares and replays pilot folios across kinds, even after conversion or a change to the series', async () => {
+    let counter = 100;
+    let digits = 6;
+    const actor = { webUserId: 'capture-qa', userIdentification: 'capture-qa' };
+    const api = new HybridOrdersDataSource(legacy, store, {
+      ...references,
+      orderNumberSeries: async () => ({ code: 'WZ', description: 'Ventas web', taxPercentage: 16,
+        digits, lastNumber: counter, webOnly: true }),
+    }, { getPanel: async () => null }, { enabled: true, discountsLocked: async () => false });
+    const request = { ...input, typeCode: 'WZ', actor, requestKey: randomUUID() };
+    const quote = (await api.create(request)).toPrimitives();
+    expect(quote.number).toBe('WZ000101');
+    expect((await api.convertQuote(quote.id, actor)).toPrimitives()).toMatchObject({ number: quote.number, documentKind: 'order' });
+    counter = 190;
+    digits = 7;
+    const order = (await api.create({ ...request, requestKey: randomUUID(), documentKind: 'order' })).toPrimitives();
+    expect(order.number).toBe('WZ0000191');
+    counter = 0;
+    digits = 6;
+    expect((await api.options()).types[0]?.nextNumber).toBe('WZ000192');
+    expect((await api.create(request)).toPrimitives()).toEqual(quote);
+    await expect(api.create({ ...request, customerOrderNumber: 'another' })).rejects.toMatchObject({ code: 'ORDER_CAPTURE_REQUEST_CONFLICT' });
+    expect(await store.pilotHistory(quote.id)).toMatchObject([
+      { operation: 'save', ...actor, revision: 1 },
+      { operation: 'convert', ...actor, revision: 2 },
+    ]);
+  });
+
+  it('validates effective pilot options and allows only unchanged persisted discounts while behavior 5 is active', async () => {
+    let lock = false;
+    const actor = { webUserId: 'capture-qa' };
+    const api = new HybridOrdersDataSource(legacy, store, {
+      ...references,
+      options: async () => ({ ...await references.options(), warehouses: [{ code: '01', description: 'Mexico' }],
+        capturePeriod: { start: '2026-09-14', end: '2026-09-15' } }),
+      orderNumberSeries: async () => ({ code: 'WZ', description: 'Ventas web', taxPercentage: 16,
+        digits: 6, lastNumber: 0, webOnly: true }),
+    }, { getPanel: async () => null }, { enabled: true, discountsLocked: async () => lock });
+    const request = { ...input, typeCode: 'WZ', actor, requestKey: randomUUID(),
+      lines: input.lines.map(line => ({ ...line, discount: 5 })) };
+    const quote = (await api.create(request)).toPrimitives();
+    const line = quote.lines[0]!;
+    const unchanged = { lineId: line.id, productId: line.productId, quantity: line.ordered, price: line.price, discount: line.discount };
+    lock = true;
+    await expect(api.create({ ...request, requestKey: randomUUID() })).rejects.toMatchObject({ code: 'ORDER_LINE_DISCOUNT_FORBIDDEN' });
+    await expect(api.update(quote.id, { actor, lines: [{ ...unchanged, quantity: 2 }] }))
+      .rejects.toMatchObject({ code: 'ORDER_LINE_DISCOUNT_FORBIDDEN' });
+    const kept = (await api.update(quote.id, { actor, lines: [unchanged] }))?.toPrimitives();
+    expect(kept?.totals).toEqual(quote.totals);
+    expect(kept?.lines).toEqual(quote.lines);
+    const undiscounted = { ...request, requestKey: randomUUID(), lines: [{ ...request.lines[0]!, discount: 0 }] };
+    await expect(api.create({ ...undiscounted, warehouse: '02' })).rejects.toMatchObject({ code: 'ORDER_REFERENCE_INVALID' });
+    await expect(api.create({ ...undiscounted, orderedAt: '2026-09-13' })).rejects.toMatchObject({ code: 'ORDER_CAPTURE_DATE_INVALID' });
+  });
+
   it('creates, reads, edits and deletes local orders without a MySQL write',async()=>{
     const api=make();const created=(await api.create(input)).toPrimitives();
     expect(created.id).toBe(5000000000);expect(created.number).toBe('P019406');expect(created.totals.total).toBe(68.5);

@@ -74,6 +74,7 @@ export function createBusinessAccess(authenticate: Authenticate, clients: FindCl
     const user = await authenticate(sessionToken(request));
     if (!user) throw sessionRequired();
     response.locals.userAccess = user.access;
+    response.locals.webIdentity = user;
     if (!read.includes(request.method)) requireSessionOrigin(request);
     const path = decodeURIComponent(request.path).toLowerCase().replace(/\/+$/, '');
     enforceAccess(path, request.method, user.access);

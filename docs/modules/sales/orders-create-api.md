@@ -40,7 +40,7 @@ Después del alta, **Comentarios** permite modificar `exchangeRate` y `collectio
 - Guarda FCOMENT con `1000000000 + PESEQ`, COMDNUM y total en letras; PECLINO conserva `clienteId.folio`. No suplanta el usuario 73 de OMNIS: PEUSRALTA conserva su valor por defecto hasta integrar identidad ERP.
 - `documentKind=quote` es el valor predeterminado y el usado por la UI. Reproduce el estado final observado después de Comentarios (4), moviendo el acumulado de pedidos a cotizaciones. `documentKind=order` permite guardar el estado neto de pedido (1) sin realizar la ida/vuelta intermedia: es una adaptación deliberada.
 - POST Cotiz alterna 4↔1 sin partidas asignadas, surtidas ni autorización, conforme a la captura posterior de `P021066`.
-- El número de la pantalla es orientativo; se asigna definitivamente al guardar. No hay reintentos automáticos de creación ni claves de idempotencia persistidas: ante pérdida de respuesta, consultar el catálogo antes de reenviar. `Cotiz` alterna el estado en cada ejecución, por lo que tampoco debe reintentarse automáticamente.
+- El número de la pantalla es orientativo; se asigna definitivamente al guardar. Para el alta fuera del piloto, consulta el catálogo antes de reenviar si se pierde la respuesta. `Cotiz` alterna el estado en cada ejecución, por lo que tampoco debe reintentarse automáticamente.
 
 ## Diferencia deliberada del flujo
 
@@ -48,13 +48,34 @@ En OMNIS el primer OK ya inserta el pedido. En el frontend, Enter o clic en el p
 
 Se replica el alta ejercitada, con campos, orden de columnas, totales y Comentarios. Los cuatro descuentos globales son editables durante la captura; flete, seguros y sucursal por partida continúan de sólo lectura. Los campos editables de Comentarios se conservan en Neon con procedencia derivada. El mantenimiento antiguo de pedidos (editar/borrar) no debe asumirse equivalente a la contabilidad de inventario del alta nueva.
 
-## Folios de México en la beta
+## Folios de México en la beta anterior
 
 **Pedidos → Nuevo → Número** consulta `GET /api/sales/orders/capture/options?companyId=1`. **Comentarios → OK** guarda por `POST /api/sales/orders/capture?companyId=1`. Omitir `companyId` conserva México como valor predeterminado. Los endpoints validan la compañía mediante el catálogo de inicio.
 
 La lectura adaptada de `FTIPMV` acota por compañía, módulo Pedidos y tipo P. El consecutivo usa el mayor entre `TINUM`, los folios históricos del mismo formato en `FPENC` y los folios registrados en `tuvansa.orders`, incluidas bajas. La comparación de folios y la reserva en PostgreSQL son derivadas. PostgreSQL serializa la asignación por serie y guarda el documento, sus diferencias de inventario y la auditoría en la misma transacción. El ID interno y los folios existentes se conservan. La beta cuenta con la web como único emisor de la serie.
 
 En la copia consultada, `TINUM=19405` y `TICEROS=7` dieron la vista previa `P019406`. Chrome guardó ese folio y lo recuperó por número. PostgreSQL 17 aislado registró dos sesiones esperando por la serie y confirmó `P019407` y `P019408`. Quitar el tipo del catálogo de prueba durante la captura mostró el error en Comentarios y permitió volver a guardar el mismo borrador al restaurarlo.
+
+## Piloto de Ventas web de México
+
+En QA, configura una instancia separada de PostgreSQL en `NEON_DATABASE_URL` y usa MySQL de México en lectura. En **Datos Generales → Tipos de movimiento**, crea un tipo nuevo de **Pedidos** (módulo 3) para la compañía México con la clave que confirme Operación. Configura en el entorno de la API `MEXICO_WEB_SALES_SERIES` con esa clave de una o dos letras. La clave se comprueba contra los tipos de OMNIS, la configuración de multicías y los folios históricos de Pedidos. El piloto queda desactivado cuando la variable está vacía.
+
+En **Datos Generales → Empresa**, confirma el almacén y las fechas **Del** y **Al** de captura. El inicio **Del** también corresponde al ejercicio fiscal. Usa un cliente, un agente y un producto aptos para el almacén. Da el permiso **Capturar cotizaciones y pedidos web de México** (`WEB_SALES_MX_CAPTURE`) al grupo capturista y usa `MPED5` en el grupo autorizador. El administrador del comportamiento 5 requiere el rol de administrador y acceso a **Comportamientos**.
+
+| Vista | Control | Endpoint | Procedencia y tablas |
+| --- | --- | --- | --- |
+| Pedidos | Nuevo, Almacén, Fecha, Número | `GET /api/sales/orders/capture/options?companyId=1` | Adaptada de MPED/31 y del selector de almacén. Configuración efectiva de `FCIA`, `FALMCAT`, `FAG` y `FTIPMV` |
+| Comentarios del pedido | OK | `POST /api/sales/orders/capture?companyId=1` | Derivada. `tuvansa.orders`, `order_capture_requests`, `order_changes`, `order_stock_deltas` |
+| Pedidos | Editar | `GET /api/sales/orders/:id/capture-rules`, `PATCH /api/sales/orders/:id` | Derivada. `FCIA.CIACOMPORTA`, `tuvansa.sales_discount_behavior_audit`, `tuvansa.orders`, `order_changes` |
+| Pedidos | Cotiz, Autorizar, Comentarios | `POST /api/sales/orders/:id/actions/quote-conversion`, `POST /api/sales/orders/:id/actions/authorization`, `GET /api/sales/orders/:id/actions/comments` | Derivada. `tuvansa.orders`, `order_changes`, `web_permission_overrides` |
+
+El ancho de `TICEROS` incluye la clave. El consecutivo reservado en PostgreSQL es uno más que el mayor entre el `TINUM` efectivo y el último sufijo local, incluidos folios de anchos anteriores y bajas. Cotización y pedido usan la misma serie. **Cotiz** conserva el folio. Envía un UUID `requestKey` en cada borrador y reutilízalo con el mismo contenido al reintentar. La API devuelve el recibo original de alta. El `PATCH` de partidas puede incluir `lineId` para identificar un renglón existente al aplicar el comportamiento 5.
+
+Para validar QA, prepara una cotización y un pedido en dos sesiones de Chrome, guárdalos simultáneamente y comprueba ambos desde su ruta y por folio tras recargar. Convierte la cotización, repite el POST original y compara el recibo. Cambia el consecutivo, ancho, IVA y periodo desde Datos Generales y prueba el siguiente guardado. Activa y desactiva el comportamiento 5 desde **Comportamientos** y compara la captura, la edición y la respuesta HTTP. Retira `MPED5` y repite una autorización en la sesión abierta. Consulta **Comentarios** para cotejar quién guardó, convirtió y autorizó. Verifica en lectura los contadores de `FTIPMV` y la ausencia de esos folios en `FPENC`.
+
+El 30 de noviembre de 2026 se comprobó el flujo en Chrome 157 con PostgreSQL 17.12 temporal y MySQL de México en lectura. Dos sesiones de captura guardaron una cotización y un pedido sobre la misma vista previa. Los folios definitivos fueron distintos, se recuperaron tras recargar y Cotiz conservó el folio de la cotización. El reintento devolvió el alta original incluso después de convertirla. Se verificaron los cambios de consecutivo, ancho, IVA, almacén y fechas, la activación, desactivación y restauración del comportamiento 5, los tres perfiles y las auditorías. La revocación de `MPED5` y del permiso de captura surtió efecto en las sesiones abiertas. Los contadores de `FTIPMV` coincidieron con la lectura inicial y los folios web estaban ausentes de `FPENC`.
+
+Con QA aprobado y la configuración confirmada por Operación, concede el permiso de captura al grupo piloto y revisa sus primeros documentos. Si hay que detener la captura, retira **Capturar cotizaciones y pedidos web de México** al grupo. Los documentos emitidos quedan disponibles para consulta y conciliación.
 
 ## Validación
 

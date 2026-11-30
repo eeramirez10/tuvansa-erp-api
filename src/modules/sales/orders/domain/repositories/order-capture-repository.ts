@@ -4,6 +4,8 @@ import type { OrderAuthorizationActor } from '../datasources/order-authorization
 
 export interface CaptureOptions {
   defaultDate?: string;
+  webSalesPilot?: true;
+  blockLineDiscount?: boolean;
   defaultWarehouse?: string;
   capturePeriod?: CapturePeriod;
   warehouses: Array<{ code: string; description: string }>;
@@ -60,6 +62,8 @@ export interface CaptureLine {
 }
 export interface CaptureInput {
   companyId?: number;
+  requestKey?: string;
+  actor?: OrderAuthorizationActor;
   warehouse: string; typeCode: string; customerCode: string; customerOrderNumber: string;
   orderedAt: string; from: string; dueAt: string; department: string; initial: boolean;
   agentCode: string; termsDays: number; store: string; observations: string;
@@ -81,7 +85,7 @@ export interface OrderCaptureRepository {
   productFamilies(): Promise<CaptureProductFamily[]>;
   product(code: string, warehouse: string, typeCode: string, customerCode: string, companyId?: number): Promise<CaptureProduct>;
   create(input: CaptureInput): Promise<Order>;
-  convertQuote(orderId: number): Promise<Order>;
+  convertQuote(orderId: number, actor?: OrderAuthorizationActor): Promise<Order>;
   setAuthorization(orderId: number, command: OrderAuthorizationCommand): Promise<Order>;
   setAssignment(orderId: number, lines: Array<{ lineId: number; assigned: number }>): Promise<Order>;
 }

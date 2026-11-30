@@ -47,9 +47,23 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     return rows[0];
   }
 
-  async referenceOptions(warehouseCodes: readonly string[] = [supportedWarehouse], companyId = 1): Promise<Omit<CaptureOptions, 'types'>> {
+  async referenceOptions(warehouseCodes: readonly string[] = [supportedWarehouse], companyId = 1,
+    useEffectiveWarehouse = false): Promise<Omit<CaptureOptions, 'types'>> {
     // Adaptada del selector de Nuevo. El alcance configurado sustituye el filtro de usuario de Omnis.
-    const codes = [...new Set(warehouseCodes.map(normalizeOrderWarehouse))];
+    const companyOptions = async () => {
+      if (companyId !== 1) return undefined;
+      // Formatting as text also handles DATE fields projected by the PostgreSQL overlay on MySQL 5.1.
+      const [[company]] = await queryEffectiveCompany<Row<{ warehouse: string; captureFrom: string | null; captureUntil: string | null }>[]>(
+        `SELECT TRIM(CIAALM) AS warehouse,
+           CONVERT(DATE_FORMAT(NULLIF(CIAFI,'1900-12-31'),'%Y-%m-%d') USING utf8) AS captureFrom,
+           CONVERT(DATE_FORMAT(NULLIF(CIAFFU,'1900-12-31'),'%Y-%m-%d') USING utf8) AS captureUntil
+         FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`);
+      return company;
+    };
+    const earlyCompany = useEffectiveWarehouse ? await companyOptions() : undefined;
+    const codes = useEffectiveWarehouse
+      ? earlyCompany?.warehouse ? [normalizeOrderWarehouse(earlyCompany.warehouse)] : []
+      : [...new Set(warehouseCodes.map(normalizeOrderWarehouse))];
     const [rows] = codes.length ? await queryEffectiveCatalog<Row<CaptureOptions['warehouses'][number]>[]>(
       `SELECT TRIM(CATALM) AS code,CATDESCR AS description FROM {{FALMCAT}}
        WHERE CATTIPO='' AND CATMULTICIA=? AND CATCIA IN (0,?)
@@ -62,15 +76,9 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     }
     const [agents] = await queryEffectiveCatalog<Row<{code: string; displayCode: string; name: string}>[]>(
       "SELECT AGTNUM AS code,AGNUM AS displayCode,AGDESCR AS name FROM {{FAG}} WHERE AGT='1' AND AGTIPO IN (0,1) ORDER BY AGTNUM");
-    const [[company]] = companyId === 1
-      ? await queryEffectiveCompany<Row<{ warehouse: string; captureFrom: string | null; captureUntil: string | null }>[]>(
-        `SELECT TRIM(CIAALM) AS warehouse,
-           CAST(NULLIF(CIAFI,'1900-12-31') AS DATE) AS captureFrom,
-           CAST(NULLIF(CIAFFU,'1900-12-31') AS DATE) AS captureUntil
-         FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`)
-      : [[]];
-    const capturePeriod = { start: company?.captureFrom ?? null, end: company?.captureUntil ?? null };
+    const company = useEffectiveWarehouse ? earlyCompany : await companyOptions();
     const preferredWarehouse = company?.warehouse ? normalizeOrderWarehouse(company.warehouse) : '';
+    const capturePeriod = { start: company?.captureFrom ?? null, end: company?.captureUntil ?? null };
     return { warehouses: [...warehouses.values()], agents, capturePeriod,
       defaultDate: captureDate(todayInMexico(), capturePeriod),
       defaultWarehouse: warehouses.has(preferredWarehouse) ? preferredWarehouse : warehouses.keys().next().value ?? '' };

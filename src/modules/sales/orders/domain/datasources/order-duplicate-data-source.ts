@@ -1,10 +1,13 @@
 import type { Order } from '../entities/order.js';
 import type { OrderPanelResult } from '../repositories/order-panels-repository.js';
 
+import type { OrderAuthorizationActor } from './order-authorization-access.js';
+
 export interface DuplicateOrderInput {
   requestKey: string;
   revision: string;
   orderedAt: string;
+  actor?: OrderAuthorizationActor;
 }
 
 export interface OrderDuplicateDataSource {

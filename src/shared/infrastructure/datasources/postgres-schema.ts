@@ -54,6 +54,16 @@ CREATE TABLE tuvansa.order_duplicate_requests (
 );
 ` }];
 
+export const orderCaptureMigrations: readonly PostgresMigration[] = [{ id: 'mexico_web_sales_order_capture_requests', sql: `
+CREATE TABLE tuvansa.order_capture_requests (
+  actor text NOT NULL,
+  request_key uuid NOT NULL,
+  fingerprint char(64) NOT NULL,
+  order_id bigint NOT NULL UNIQUE REFERENCES tuvansa.orders(id),
+  PRIMARY KEY (actor,request_key)
+);
+` }];
+
 export const webAccessMigrations: readonly PostgresMigration[] = [{ id: '002_web_users', sql: `
 CREATE TABLE tuvansa.web_users (
   id text PRIMARY KEY,

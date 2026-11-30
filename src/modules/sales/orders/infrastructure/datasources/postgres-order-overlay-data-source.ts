@@ -2,14 +2,14 @@ import type { DuplicateOrderInput } from '../../domain/datasources/order-duplica
 import { duplicateStale } from '../../domain/entities/order-duplicate.js';
 import { normalizeOrderWarehouse } from '../../domain/entities/order-warehouse.js';
 import { customerScope, requireCustomer } from '../../../../../shared/infrastructure/http/customer-scope.js';
-import type { OrderAuthorizationEvent, OrderOverlay, OrderOverlayDataSource } from '../../domain/datasources/order-overlay-data-source.js';
+import type { OrderAuthorizationEvent, OrderCaptureReceipt, OrderOverlay, OrderOverlayDataSource } from '../../domain/datasources/order-overlay-data-source.js';
 import { nextOrderNumber, orderNumberPattern, type OrderNumberSeries } from '../../domain/entities/order-number-series.js';
 import type { OrderProps } from '../../domain/entities/order.js';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
 import { connectPostgres, postgresConfigured, postgresUnavailable, type PostgresClient, type PostgresConnectionFactory } from '../../../../../shared/infrastructure/database/postgres-pool.js';
-import { migratePostgres, orderDuplicateMigrations, postgresMigrations } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
+import { migratePostgres, orderCaptureMigrations, orderDuplicateMigrations, postgresMigrations } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
 import { assertClientCatalogCreditAllowed } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
 import { assertActiveCatalogProducts } from '../../../../inventories/products/infrastructure/datasources/product-catalog-references.js';
 import { readLegacySaleStock, verifyLocalOrderAssignment } from './sales-order-inventory-stock.js';
@@ -40,7 +40,7 @@ export class PostgresOrderOverlayDataSource implements OrderOverlayDataSource {
   }
   async initialize() {
     if (!this.initialized) {
-      this.initialized = this.connection(client => migratePostgres(client, [...postgresMigrations, ...orderDuplicateMigrations])).catch(error => { this.initialized = undefined; throw error; });
+      this.initialized = this.connection(client => migratePostgres(client, [...postgresMigrations, ...orderDuplicateMigrations, ...orderCaptureMigrations])).catch(error => { this.initialized = undefined; throw error; });
     }
     await this.initialized;
   }
@@ -76,6 +76,14 @@ export class PostgresOrderOverlayDataSource implements OrderOverlayDataSource {
     });
   }
   private async seriesNumber(client: PostgresClient, series: OrderNumberSeries): Promise<string> {
+    if (series.webOnly) {
+      // Keep every issued suffix reserved, including deletions and earlier widths.
+      const { rows: [issued] } = await client.query<{ last: string | null }>(
+        'SELECT max(substring(number,$1::int)::bigint)::text AS last FROM tuvansa.orders WHERE upper(number) ~ $2',
+        [series.code.length + 1, `^${series.code}[0-9]+$`],
+      );
+      return nextOrderNumber(series, Number(issued?.last ?? 0));
+    }
     const { rows: [latest] } = await client.query<{ number: string }>(
       'SELECT upper(number) AS number FROM tuvansa.orders WHERE upper(number) ~ $1 ORDER BY upper(number) DESC LIMIT 1',
       [orderNumberPattern(series.code, series.digits)],
@@ -89,9 +97,54 @@ export class PostgresOrderOverlayDataSource implements OrderOverlayDataSource {
     return this.connection(client => this.seriesNumber(client, series));
   }
 
+  private async captureReceipt(client: PostgresClient, receipt: OrderCaptureReceipt) {
+    const { rows: [saved] } = await client.query<{ fingerprint: string; document: OrderProps }>(
+      `SELECT r.fingerprint, c.document FROM tuvansa.order_capture_requests r
+       JOIN tuvansa.order_changes c ON c.order_id=r.order_id AND c.revision=1
+       WHERE r.actor=$1 AND r.request_key=$2::uuid`, [receipt.actor, receipt.key],
+    );
+    if (!saved) return null;
+    requireCustomer(saved.document.customer.id);
+    if (saved.fingerprint !== receipt.fingerprint) {
+      throw new ConflictError('La clave de guardado ya se usó para otra captura.', 'ORDER_CAPTURE_REQUEST_CONFLICT');
+    }
+    return saved.document;
+  }
+
+  async findCapture(receipt: OrderCaptureReceipt) {
+    await this.initialize();
+    return this.connection(client => this.captureReceipt(client, receipt));
+  }
+
   async create(build: (id: number, number?: string) => Promise<OrderProps>,
-    numbering?: OrderNumberSeries | string): Promise<OrderProps> {
-    return this.transaction(client => this.insertOrder(client, build, numbering));
+    numbering?: OrderNumberSeries | string, receipt?: OrderCaptureReceipt): Promise<OrderProps> {
+    return this.transaction(async client => {
+      if (receipt) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sales-order-capture:' || $1 || ':' || $2,0))",
+          [receipt.actor, receipt.key]);
+        const saved = await this.captureReceipt(client, receipt);
+        if (saved) return saved;
+      }
+      const order = await this.insertOrder(client, build, numbering);
+      if (receipt) await client.query(
+        'INSERT INTO tuvansa.order_capture_requests(actor,request_key,fingerprint,order_id) VALUES ($1,$2::uuid,$3,$4)',
+        [receipt.actor, receipt.key, receipt.fingerprint, order.id],
+      );
+      return order;
+    });
+  }
+
+  async pilotHistory(id: number) {
+    if (!this.configured) return [];
+    await this.initialize();
+    return this.connection(async client => {
+      const { rows } = await client.query<{ entry: NonNullable<OrderProps['webSalesActivity']>; changedAt: Date }>(
+        `SELECT document->'webSalesActivity' AS entry, created_at AS "changedAt"
+         FROM tuvansa.order_changes WHERE order_id=$1 AND document->'webSalesActivity'->>'revision'=revision::text
+         ORDER BY revision`, [id],
+      );
+      return rows.map(({ entry, changedAt }) => ({ ...entry, changedAt }));
+    });
   }
 
   private async insertOrder(c: PostgresClient, build: (id: number, number?: string) => Promise<OrderProps>,
@@ -123,7 +176,9 @@ export class PostgresOrderOverlayDataSource implements OrderOverlayDataSource {
     );
     if (!saved) return null;
     requireCustomer(saved.document.customer.id);
-    if (!saved.matches) throw new ConflictError('La confirmación ya se usó para otra copia.', 'ORDER_DUPLICATE_REQUEST_CONFLICT');
+    if (!saved.matches || (saved.document.webSalesPilot && saved.document.webSalesActivity?.webUserId !== input.actor?.webUserId)) {
+      throw new ConflictError('La confirmación ya se usó para otra copia.', 'ORDER_DUPLICATE_REQUEST_CONFLICT');
+    }
     return saved.document;
   }
 

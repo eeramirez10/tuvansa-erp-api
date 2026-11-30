@@ -45,6 +45,8 @@ Queda pendiente el cotejo de ejecución de los botones nativos en una base aisla
   Pedidos. Las escrituras en Usuarios también verifican el permiso vigente
   de la acción dentro de la transacción.
 
+El grupo del piloto de Ventas recibe `WEB_SALES_MX_CAPTURE` desde **Usuarios → Permisos por grupo**. Su valor inicial es denegado y la API vuelve a comprobarlo en cada captura. `MPED5` sigue siendo el permiso para autorizar. Retirar cualquiera de estos permisos surte efecto en la siguiente operación de una sesión abierta.
+
 ## Restricciones en operación
 
 Los módulos de negocio requieren la sesión del mismo origen y verifican

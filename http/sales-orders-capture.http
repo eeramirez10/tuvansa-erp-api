@@ -3,12 +3,15 @@
 @orderRevision = 1
 @origin = http://localhost:3000
 @sessionCookie = tuvansa_session=sesion-de-prueba
+@captureType = P
+@captureRequestKey = 3be0200d-b618-4ed3-8c51-dd877e16183c
 
 ### Persistencia actual: PostgreSQL/Neon. MySQL sólo aporta referencias.
 ### Configurar NEON_DATABASE_URL; el primer uso crea el esquema tuvansa.
 
 ### Nuevo: almacenes, tipo, próximo folio orientativo y agentes
-GET {{baseUrl}}/sales/orders/capture/options
+GET {{baseUrl}}/sales/orders/capture/options?companyId=1
+Cookie: {{sessionCookie}}
 
 ### Alta en Monterrey. La respuesta incluye el tipo PB y el almacén 02.
 GET {{baseUrl}}/sales/orders/capture/options?companyId=2
@@ -33,13 +36,17 @@ GET {{baseUrl}}/sales/orders/capture/products/tsc480?warehouse=01&typeCode=P&cus
 GET {{baseUrl}}/sales/orders/capture/products?warehouse=01&code=TSC480&description=TUBO&supplierCode=PRV&limit=50
 
 ### OK final de Comentarios. Sólo ejecutar en una copia aislada autorizada.
-### El folio se asigna dentro de la transacción; no enviar number ni totales.
-POST {{baseUrl}}/sales/orders/capture
+### Reusar la misma clave y el mismo contenido para comprobar el recibo original del piloto.
+### Usar el tipo, almacén y fecha devueltos por capture/options. Cambiar documentKind a order para un pedido.
+POST {{baseUrl}}/sales/orders/capture?companyId=1
 Content-Type: application/json
+Origin: {{origin}}
+Cookie: {{sessionCookie}}
 
 {
+  "requestKey": "{{captureRequestKey}}",
   "warehouse": "01",
-  "typeCode": "P",
+  "typeCode": "{{captureType}}",
   "customerCode": "000001",
   "customerOrderNumber": "PRUEBA-API",
   "orderedAt": "2026-09-14",
@@ -88,6 +95,8 @@ Cookie: {{sessionCookie}}
 
 ### Cotiz: alterna cotización y pedido
 POST {{baseUrl}}/sales/orders/{{orderId}}/actions/quote-conversion
+Origin: {{origin}}
+Cookie: {{sessionCookie}}
 Content-Type: application/json
 
 {}
@@ -128,6 +137,10 @@ Content-Type: application/json
 
 ### Leer el pedido local
 GET {{baseUrl}}/sales/orders/{{orderId}}
+
+### Regla vigente para el descuento por partida
+GET {{baseUrl}}/sales/orders/{{orderId}}/capture-rules
+Cookie: {{sessionCookie}}
 
 ### Editar sin modificar MySQL
 PATCH {{baseUrl}}/sales/orders/{{orderId}}

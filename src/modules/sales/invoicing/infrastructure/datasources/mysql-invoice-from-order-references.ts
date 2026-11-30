@@ -56,8 +56,8 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
     const ids = [...new Set(order.lines.filter(({ assigned }) => assigned > 0).map(({ productId }) => productId))];
     const client = await clientCatalogRecord(order.customer.id);
     const query = await prepareEffectiveCatalogQuery(
-      `SELECT NULLIF(c.CIAFI,'1900-12-31') AS fiscalStart,
-         LEAST(NULLIF(c.CIAFF,'1900-12-31'),COALESCE(NULLIF(c.CIAFFU,'1900-12-31'),c.CIAFF)) AS fiscalEnd,
+      `SELECT CAST(NULLIF(c.CIAFI,'1900-12-31') AS DATE) AS fiscalStart,
+         CAST(LEAST(NULLIF(c.CIAFF,'1900-12-31'),COALESCE(NULLIF(c.CIAFFU,'1900-12-31'),c.CIAFF)) AS DATE) AS fiscalEnd,
          TRIM(c.CIATMFACT) AS invoiceType,TRIM(c.CIATMNC) AS creditNoteType,TRIM(cl.CLICOD) AS customerCode,
          COALESCE(cl.CLIMONEDA,1) AS customerCurrency,
          NULLIF(cl.CLIBAJA,'1900-12-31') IS NOT NULL AS blocked, COALESCE(cl.CLISOLOPOS,0)=2 AS posRestricted,

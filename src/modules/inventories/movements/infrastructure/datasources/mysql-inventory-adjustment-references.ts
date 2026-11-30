@@ -49,7 +49,9 @@ export class MysqlInventoryAdjustmentReferences {
            AND SUBSTRING(CIACOMPORTA,45,1)='1' AND SUBSTRING(CIACOMPORTA,75,1)='0'
            AND SUBSTRING(CIACOMPORTA,94,1)='0') AS supportsTransfer,
            (${mexicoGlobalPepsCondition}) AS automaticPeps,
-           NULLIF(c.CIAFI,'1900-12-31') AS captureFrom, NULLIF(c.CIAFFU,'1900-12-31') AS captureUntil FROM {{FCIA!}} c
+           CAST(NULLIF(c.CIAFI,'1900-12-31') AS DATE) AS captureFrom,
+           CAST(NULLIF(c.CIAFFU,'1900-12-31') AS DATE) AS captureUntil
+         FROM {{FCIA!}} c
          WHERE CIASEQ=? AND CIAALIAS='TUVANSA' AND SUBSTRING(CIACOMPORTA,37,1)='1' LIMIT 1`, [company],
       ),
       queryEffectiveMovementTypes<(RowDataPacket & References['types'][number])[]>(

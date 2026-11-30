@@ -64,7 +64,9 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
       "SELECT AGTNUM AS code,AGNUM AS displayCode,AGDESCR AS name FROM {{FAG}} WHERE AGT='1' AND AGTIPO IN (0,1) ORDER BY AGTNUM");
     const [[company]] = companyId === 1
       ? await queryEffectiveCompany<Row<{ warehouse: string; captureFrom: string | null; captureUntil: string | null }>[]>(
-        `SELECT TRIM(CIAALM) AS warehouse, NULLIF(CIAFI,'1900-12-31') AS captureFrom, NULLIF(CIAFFU,'1900-12-31') AS captureUntil
+        `SELECT TRIM(CIAALM) AS warehouse,
+           CAST(NULLIF(CIAFI,'1900-12-31') AS DATE) AS captureFrom,
+           CAST(NULLIF(CIAFFU,'1900-12-31') AS DATE) AS captureUntil
          FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`)
       : [[]];
     const capturePeriod = { start: company?.captureFrom ?? null, end: company?.captureUntil ?? null };

@@ -3,7 +3,10 @@ import { catalogPermissionKeys } from '../../catalogs/domain/catalog.js';
 import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../shared/infrastructure/database/legacy-mysql-pool.js';
-import { accessGroups, duplicatePolicyLiabilityPermission, invoiceTransferPermission, type LegacyUserDirectory, type NativePermission, type NativeUser, type NativeUserDetails } from '../domain/user-directory.js';
+import {
+  accessGroups, duplicatePolicyLiabilityPermission, invoiceTransferPermission, salesOrderPermission,
+  type LegacyUserDirectory, type NativePermission, type NativeUser, type NativeUserDetails,
+} from '../domain/user-directory.js';
 
 const userColumns = `USRSEQ AS legacyId, TRIM(USRCOD) AS identification, TRIM(USRNAME) AS name,
   USRGROUP AS \`group\`, USRMULTICIA=0 AS shared, USRBAJA='1900-12-31' AS active`;
@@ -65,7 +68,7 @@ export const legacyUserDirectory: LegacyUserDirectory = {
     const permissions = new Map<string, NativePermission>();
     for (const row of rows) {
       if (!permissions.has(row.key)) permissions.set(row.key, {
-        key: row.key, label: row.label, module: row.module,
+        key: row.key, label: row.label, module: row.module || (row.key === salesOrderPermission ? 'Pedidos' : ''),
         allowed: Boolean(row.allowed), requiresSupervisor: Boolean(row.requiresSupervisor),
       });
     }

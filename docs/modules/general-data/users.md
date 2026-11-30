@@ -59,11 +59,12 @@ Al cerrar la prueba se eliminó la cuenta temporal y se verificó `CIACLAVES=0` 
   cada cuenta en PostgreSQL y las cuentas existentes conservan los valores
   heredados para los campos sin modificación web.
 - **Permisos.** La matriz se lee de `FHELP.HKEY, HUSER0…HUSER41` y
-  `HVALIDACLAVE`. Los valores web pueden conservar el valor de German,
-  concederlo o retirarlo. El grupo 0 requiere un permiso efectivo web como
-  los demás grupos. La API verifica que México conserve el modo de visión
-  por grupo en `FCIA.CIACOMPORTA[39]`. La solicitud de supervisor devuelve
-  acceso denegado.
+  `HVALIDACLAVE`. **Permisos por grupo** encuentra `MPED5` por el módulo
+  **Pedidos** cuando German deja `HMODULO` vacío. Los valores web pueden
+  conservar el valor de German, concederlo o retirarlo. El grupo 0 requiere
+  un permiso efectivo web como los demás grupos. La API verifica que México
+  conserve el modo de visión por grupo en `FCIA.CIACOMPORTA[39]`. La solicitud
+  de supervisor devuelve acceso denegado.
 - **Escritura derivada.** Altas, cambios, activaciones, sesiones y permisos
   locales se registran en PostgreSQL. MySQL es de lectura. El permiso
   `INICIO13` habilita Datos Generales, `MCATALOGOS8` y el rol de

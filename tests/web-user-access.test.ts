@@ -6,9 +6,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { behaviorPermission } from '../src/modules/general-data/behaviors/domain/behavior.js';
 import type { LegacyUserDirectory, NativeUser } from '../src/modules/general-data/users/domain/user-directory.js';
 import { duplicatePolicyLiabilityPermission, userActionPermissions, type UserAction } from '../src/modules/general-data/users/domain/user-directory.js';
+import { legacyUserDirectory } from '../src/modules/general-data/users/infrastructure/legacy-user-directory.js';
 import { PostgresWebAccess } from '../src/modules/general-data/users/infrastructure/postgres-web-access.js';
 import { hashPassword, tokenDigest } from '../src/modules/general-data/users/infrastructure/web-credentials.js';
 import { createUserDirectoryRouter, createWebSessionRouter } from '../src/modules/general-data/users/presentation/web-access-router.js';
+import { legacyMysqlPool } from '../src/shared/infrastructure/database/legacy-mysql-pool.js';
 import type { PostgresConnectionFactory } from '../src/shared/infrastructure/database/postgres-pool.js';
 import { errorHandler } from '../src/shared/infrastructure/http/error-handler.js';
 import { postgresWriteBoundary } from '../src/shared/infrastructure/http/postgres-write-boundary.js';
@@ -93,6 +95,19 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => { await db.close(); });
+
+it('identifica MPED5 como permiso de Pedidos cuando German deja el módulo vacío', async () => {
+  const execute = vi.spyOn(legacyMysqlPool, 'execute').mockResolvedValueOnce([[
+    { key: 'MPED5', label: 'Autorizar', module: '', allowed: 0, requiresSupervisor: 0 },
+  ], []]);
+  try {
+    await expect(legacyUserDirectory.permissions(1, ['MPED5'])).resolves.toEqual([
+      { key: 'MPED5', label: 'Autorizar', module: 'Pedidos', allowed: false, requiresSupervisor: false },
+    ]);
+  } finally {
+    execute.mockRestore();
+  }
+});
 
 describe('Usuarios y permisos con PostgreSQL aislado', () => {
   it('protege el catálogo, filtra el directorio y conserva sólo datos de perfil', async () => {

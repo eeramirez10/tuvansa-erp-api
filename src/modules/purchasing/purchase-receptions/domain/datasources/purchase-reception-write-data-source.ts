@@ -3,6 +3,7 @@ import type { InventoryPepsCostBasis } from '../../../../inventories/movements/d
 import type { PurchaseOrderProps } from '../../../purchase-orders/domain/entities/purchase-order.js';
 import type { PurchaseReceptionLine, PurchaseReceptionProps } from '../entities/purchase-reception.js';
 import type { PurchasePedimento } from '../entities/purchase-pedimento.js';
+import type { DocumentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
 import type {
   PurchaseOrderReceiptEffect, PurchaseOrderReceiptLineInput, PurchaseOrderReceiptPolicy,
 } from '../entities/purchase-reception-order-effect.js';
@@ -20,6 +21,7 @@ export interface PurchaseReceptionCreateInput {
 }
 
 export interface PurchaseReceptionWriteContext {
+  series?: DocumentSeries;
   order: PurchaseOrderProps;
   revision: number;
   legacyVersion: string;
@@ -34,6 +36,7 @@ export interface PurchaseReceptionWriteContext {
 }
 
 export interface PurchaseReceptionPosting {
+  series?: DocumentSeries;
   document: Omit<PurchaseReceptionProps, 'id' | 'number' | 'lines'>;
   movement: Omit<MovementHeader, 'id' | 'document' | 'userId'>;
   lines: {

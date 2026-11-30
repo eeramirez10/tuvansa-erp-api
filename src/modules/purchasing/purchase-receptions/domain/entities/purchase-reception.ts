@@ -21,6 +21,8 @@ export interface PurchaseReceptionLine {
 }
 
 export interface PurchaseReceptionProps {
+  companyId?: number;
+  movementType?: string;
   id: number;
   number: string;
   orderNumber: string;

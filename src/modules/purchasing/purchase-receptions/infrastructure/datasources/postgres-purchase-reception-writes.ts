@@ -1,4 +1,5 @@
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import { reserveWebDocumentNumber } from '../../../../general-data/movement-types/infrastructure/datasources/postgres-document-series.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { connectPostgres, postgresConfigured, type PostgresClient, type PostgresConnectionFactory } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { migratePostgres } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
@@ -197,7 +198,7 @@ export class PostgresPurchaseReceptionWrites implements PurchaseReceptionWriteDa
       const { rows: [allocation] } = await client.query<{ id: string }>("SELECT nextval('tuvansa.purchase_reception_ids') AS id");
       const id = Number(allocation!.id);
       const sequence = String(id - receiptIdStart + 1).padStart(8, '0');
-      const number = `RW${sequence}`;
+      const number = posting.series ? await reserveWebDocumentNumber(client, 'purchase_receptions', posting.series) : `RW${sequence}`;
       const { rows: ids } = await client.query<{ id: string }>(
         "SELECT nextval('tuvansa.purchase_reception_line_ids') AS id FROM generate_series(1,$1::int)", [posting.lines.length],
       );

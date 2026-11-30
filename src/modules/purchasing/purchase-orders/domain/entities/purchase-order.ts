@@ -27,6 +27,8 @@ export interface PurchaseOrderLine {
 
 export interface PurchaseOrderProps {
   id: number;
+  companyId?: number;
+  movementType?: string;
   number: string;
   supplierOrderNumber: string;
   supplier: { id: number; code: string; name: string };

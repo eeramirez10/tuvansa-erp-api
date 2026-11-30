@@ -1,3 +1,5 @@
+import { prepareEffectiveCatalogQuery } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
+import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { clientCatalogRecord } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
@@ -12,8 +14,10 @@ import type {
 } from '../../domain/datasources/invoice-from-order-data-source.js';
 
 interface ReferencesRow extends RowDataPacket {
-  fiscalStart: string;
-  fiscalEnd: string;
+  fiscalStart: string | null;
+  fiscalEnd: string | null;
+  invoiceType: string;
+  creditNoteType: string;
   customerCode: string;
   customerCurrency: number;
   blocked: number;
@@ -44,15 +48,17 @@ interface ProductRow extends RowDataPacket {
   adValorem: number;
 }
 
-const noReferences = 'La configuración de Remisión México (FA) no está disponible para este pedido.';
+const noReferences = 'El tipo de factura predeterminado de México no permite remitir este pedido.';
 
 export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferences {
   async context(companyId: number, order: OrderProps): Promise<InvoiceFromOrderContext> {
     const warehouse = normalizeOrderWarehouse(order.warehouse);
     const ids = [...new Set(order.lines.filter(({ assigned }) => assigned > 0).map(({ productId }) => productId))];
     const client = await clientCatalogRecord(order.customer.id);
-    const [rows] = await legacyMysqlPool.execute<ReferencesRow[]>(
-      `SELECT c.CIAFI AS fiscalStart, c.CIAFF AS fiscalEnd, TRIM(cl.CLICOD) AS customerCode,
+    const query = await prepareEffectiveCatalogQuery(
+      `SELECT NULLIF(c.CIAFI,'1900-12-31') AS fiscalStart,
+         LEAST(NULLIF(c.CIAFF,'1900-12-31'),COALESCE(NULLIF(c.CIAFFU,'1900-12-31'),c.CIAFF)) AS fiscalEnd,
+         TRIM(c.CIATMFACT) AS invoiceType,TRIM(c.CIATMNC) AS creditNoteType,TRIM(cl.CLICOD) AS customerCode,
          COALESCE(cl.CLIMONEDA,1) AS customerCurrency,
          NULLIF(cl.CLIBAJA,'1900-12-31') IS NOT NULL AS blocked, COALESCE(cl.CLISOLOPOS,0)=2 AS posRestricted,
          TRIM(cl.CLIAPLICAR) AS alternateCustomer, COALESCE(cl.CLIINTERCIA,0) AS intercompany,
@@ -60,18 +66,19 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
          COALESCE(cl.CLICREDIT,0) AS creditLimit, COALESCE(cl.CLISACT + cl.CLITSACT,0) AS creditBalance,
          CASE COALESCE(cl.CLITIPOIVA,0) WHEN 0 THEN m.TIIVA0 WHEN 1 THEN m.TIIVA1 WHEN 2 THEN m.TIIVA2 END AS vat,
          (${mexicoGlobalPepsCondition}) AS automaticPeps
-       FROM FCIA c
-       JOIN FTIPMV m ON m.TICLA=c.CIATMFACT AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
+       FROM {{FCIA!}} c
+       JOIN {{FTIPMV}} m ON m.TICLA=c.CIATMFACT AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
        LEFT JOIN FCLI cl ON cl.CLISEQ=?
-       WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND c.CIATMFACT='FA'
+       WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND TRIM(c.CIATMFACT)<>''
          AND m.TIFISCAL=0 AND m.TIAFINV=-1 AND m.TIAFCXC=1 AND m.TIAFVTS=1 AND m.TICONVERTIR='FE'
          AND SUBSTRING(c.CIACOMPORTA,2,1)='1' AND SUBSTRING(c.CIACOMPORTA,10,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,12,1)='1' AND SUBSTRING(c.CIACOMPORTA,37,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,45,1)='1' AND SUBSTRING(c.CIACOMPORTA,108,1)='1'
-         AND EXISTS (SELECT 1 FROM FALMCAT WHERE CATALM=?)
+         AND EXISTS (SELECT 1 FROM {{FALMCAT}} WHERE CATALM=? AND CATTIPO='' AND CATMULTICIA IN (0,c.CIASEQ))
        LIMIT 2`,
       [order.customer.id, companyId, warehouse],
     );
+    const [rows] = await queryEffectiveCompanyMovement<ReferencesRow[]>(query.sql, query.values, { company: companyId, modules: [4] });
     const base = rows[0];
     if (rows.length !== 1 || !base || (!base.customerCode && (!client || client.legacy))) {
       return { reason: noReferences, fiscalStart: '', fiscalEnd: '', customerTermsDays: 0, creditLimit: 0, creditBalance: 0, vat: 0, products: new Map() };
@@ -156,7 +163,8 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
       }
     }
     return {
-      reason, fiscalStart: rules.fiscalStart, fiscalEnd: rules.fiscalEnd, customerTermsDays: rules.customerTermsDays,
+      reason, fiscalStart: rules.fiscalStart ?? '', fiscalEnd: rules.fiscalEnd ?? '',
+      invoiceType: rules.invoiceType, creditNoteType: rules.creditNoteType, customerTermsDays: rules.customerTermsDays,
       creditLimit: rules.creditLimit, creditBalance: rules.creditBalance, vat: rules.vat, products,
     };
   }

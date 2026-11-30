@@ -20,7 +20,11 @@ GET {{baseUrl}}/general-data/users?limit=25&state=pending
 Cookie: {{sessionCookie}}
 
 ### Ficha de Usuarios
-GET {{baseUrl}}/general-data/users/{{legacyUserId}}
+GET {{baseUrl}}/general-data/users/{{legacyUserId}}?position=true
+Cookie: {{sessionCookie}}
+
+### Primera ficha (usar last para la última)
+GET {{baseUrl}}/general-data/users?edge=first
 Cookie: {{sessionCookie}}
 
 ### Siguiente usuario
@@ -42,6 +46,14 @@ Cookie: {{sessionCookie}}
 Content-Type: application/json
 
 { "revision": {{revision}}, "identification": "prueba-legacy", "name": "Cuenta de German", "group": 18, "active": true, "administrator": false }
+
+### Baja de la cuenta ficticia con la revisión que devuelve su ficha
+PATCH {{baseUrl}}/general-data/users/{{legacyUserId}}
+Origin: {{origin}}
+Cookie: {{sessionCookie}}
+Content-Type: application/json
+
+{ "revision": {{revision}}, "active": false }
 
 ### Enlace de activación para un usuario activo del directorio
 POST {{baseUrl}}/general-data/users/{{legacyUserId}}/activation

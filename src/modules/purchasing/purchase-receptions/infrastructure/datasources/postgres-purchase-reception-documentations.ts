@@ -56,8 +56,8 @@ async function localReception(client: PostgresClient, companyId: number, id: num
   if (!row) return null;
   const status = await getDocumentPaymentStatus(client, companyId, [id]);
   let reason: string | null = null;
-  if (!/^RW\d/.test(row.number) || row.type !== 'RA' || row.currency !== 1 || row.exchangeRate !== 1 || !row.date || row.cancelled) {
-    reason = 'Documenta requiere una recepción ordinaria RW activa en pesos.';
+  if (row.type !== 'RA' || row.currency !== 1 || row.exchangeRate !== 1 || !row.date || row.cancelled) {
+    reason = 'Documenta requiere una recepción ordinaria activa en pesos.';
   } else if (!row.amount || row.amount < 0 || row.amount !== row.principal || status.active) {
     reason = 'El saldo debe coincidir con el cargo original de la recepción, sin pagos activos.';
   }

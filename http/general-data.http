@@ -1,0 +1,75 @@
+@base = http://localhost:3000/api
+@origin = http://localhost:3000
+@movementId = 5000000000
+@revision = 1
+@createKey = 9a423f06-7257-447d-89d4-9e845a201a66
+@changeKey = 1b9a5913-8fce-4fb5-9849-a9efbec21816
+@duplicateKey = 0ffd24bd-8724-4f70-abba-4d58b4ed7e0a
+
+### Sesión en el mismo origen. Usa el almacén de cookies del cliente HTTP.
+POST {{base}}/session
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "identification": "{{webIdentification}}",
+  "password": "{{webPassword}}"
+}
+
+### F10
+GET {{base}}/general-data/company
+
+### Empresa desde el menú contextual
+GET {{base}}/general-data/company?contextual=true
+
+### Primera ficha
+GET {{base}}/general-data/movement-types/first
+
+### Encuentra. company=0 muestra los tipos compartidos.
+GET {{base}}/general-data/movement-types?search=FA&module=4&company=1&limit=10&offset=0
+
+### Ficha y disponibilidad de navegación dentro del filtro
+GET {{base}}/general-data/movement-types/{{movementId}}?module=4&company=1
+
+### Siguiente. Usa /previous para Anterior.
+GET {{base}}/general-data/movement-types/{{movementId}}/next?module=4&company=1
+
+### Alta en PostgreSQL desechable. Reenvía el mismo contenido para probar el reintento.
+POST {{base}}/general-data/movement-types
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "requestKey": "{{createKey}}",
+  "code": "ZQ",
+  "module": 4,
+  "settings": {
+    "description": "Tipo ficticio",
+    "numberWidth": 8,
+    "vat": 16,
+    "warehouse": "01"
+  }
+}
+
+### Cambio. Actualiza movementId y revision con los de la ficha ficticia creada.
+PATCH {{base}}/general-data/movement-types/{{movementId}}
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "requestKey": "{{changeKey}}",
+  "revision": {{revision}},
+  "settings": { "description": "Tipo ficticio revisado", "title1": "Entrega" }
+}
+
+### Duplica. Usa la revisión actual de la ficha origen.
+POST {{base}}/general-data/movement-types/{{movementId}}/actions/duplicate
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "requestKey": "{{duplicateKey}}",
+  "revision": {{revision}},
+  "code": "ZR",
+  "settings": {}
+}

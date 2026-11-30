@@ -23,18 +23,18 @@ export class CreatePurchaseOrder {
     private readonly orders: PurchaseOrdersRepository,
   ) {}
 
-  private async defaults() {
-    const defaults = await this.legacy.creationDefaults();
-    if (!defaults) throw new ApplicationError('El movimiento O no está disponible para compras.', 'PURCHASE_ORDER_MOVEMENT_UNAVAILABLE', 409);
+  private async defaults(companyId: number, movementType?: string) {
+    const defaults = await this.legacy.creationDefaults(companyId, movementType);
+    if (!defaults) throw new ApplicationError('El tipo de movimiento de compra no está disponible para esta multicía.', 'PURCHASE_ORDER_MOVEMENT_UNAVAILABLE', 409);
     return defaults;
   }
 
-  async get() {
-    const [defaults, warehouses] = await Promise.all([this.defaults(), this.legacy.creationWarehouses()]);
+  async get(companyId = 1, movementType?: string) {
+    const [defaults, warehouses] = await Promise.all([this.defaults(companyId, movementType), this.legacy.creationWarehouses(companyId)]);
     const { movement, today, from, dueAt, taxPercentage, discountLocked, maxLines } = defaults;
     return {
       movement, today, from, dueAt, taxPercentage, discountLocked, maxLines, canWrite: this.storage.writable(),
-      ...warehouseSelection(defaults, warehouses),
+      ...warehouseSelection(defaults, warehouses), movementType: defaults.series?.code ?? 'O', movements: defaults.movements ?? [],
     };
   }
 
@@ -44,8 +44,8 @@ export class CreatePurchaseOrder {
     return supplier;
   }
 
-  async suppliers(query: string) {
-    const [defaults, suppliers] = await Promise.all([this.defaults(), this.legacy.creationSuppliers(query)]);
+  async suppliers(query: string, companyId = 1, movementType?: string) {
+    const [defaults, suppliers] = await Promise.all([this.defaults(companyId, movementType), this.legacy.creationSuppliers(query)]);
     return suppliers.map(({ supplier, terms, taxType, rules, classifications }) => ({
       ...supplier, terms, taxType, agent: classifications[0]?.replace(/^1/, '') ?? '',
       taxPercentage: defaults.taxRates[taxType] ?? defaults.taxPercentage,
@@ -60,14 +60,14 @@ export class CreatePurchaseOrder {
     return (await this.legacy.searchProducts(query, rules.supplierUnits)).map((product) => productEditOptions(product, rules, true));
   }
 
-  async save(input: PurchaseOrderCreateInput) {
+  async save(input: PurchaseOrderCreateInput, companyId = 1) {
     if (!this.storage.writable()) throw new ApplicationError('El alta de órdenes requiere PostgreSQL.', 'PURCHASE_ORDER_POSTGRES_UNAVAILABLE', 503);
-    const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify(companyId === 1 ? input : [companyId, input])).digest('hex');
     const existing = await this.storage.findLocalRequest(input.requestKey, fingerprint);
     if (existing) return this.readSaved(existing.id);
 
     const [defaults, supplier, warehouses] = await Promise.all([
-      this.defaults(), this.supplier(input.supplierCode), this.legacy.creationWarehouses(),
+      this.defaults(companyId, input.movementType), this.supplier(input.supplierCode), this.legacy.creationWarehouses(companyId),
     ]);
     const { orderedAt, from, dueAt } = input;
     if ((defaults.periodStart && orderedAt < defaults.periodStart) || (defaults.periodEnd && orderedAt > defaults.periodEnd)) {
@@ -85,7 +85,7 @@ export class CreatePurchaseOrder {
     if (defaults.maxLines > 0 && lines.length > defaults.maxLines) {
       throw invalid(`El movimiento permite hasta ${defaults.maxLines} partidas.`);
     }
-    const { rules } = supplier;
+    const rules = { ...supplier.rules, companyId, activeCompanyId: companyId };
     if (input.agent && `1${input.agent}` !== supplier.classifications[0] && !await this.legacy.hasPurchaseAgent(input.agent)) {
       throw invalid('El clasificador de compras no existe.');
     }
@@ -93,6 +93,7 @@ export class CreatePurchaseOrder {
     const classifications = [...supplier.classifications];
     classifications[0] = `1${input.agent}`;
     const header: Omit<PurchaseOrderProps, 'id' | 'number'> = {
+      companyId, ...(defaults.series ? { movementType: defaults.series.code } : {}),
       supplierOrderNumber: input.supplierOrderNumber,
       supplier: supplier.supplier, documentKind: 'order', status: '0',
       received: { quantity: 0, pieces: 0 }, branch: 0, department: '', dates: { orderedAt, from, dueAt },
@@ -112,6 +113,7 @@ export class CreatePurchaseOrder {
     const { stock, ...document } = calculation;
     const saved = await this.storage.create(input.requestKey, fingerprint, {
       header, document, stock,
+      ...(defaults.series ? { series: defaults.series } : {}),
       metadata: {
         rules, terms: supplier.terms, taxType: supplier.taxType, onAccount: input.onAccount, exchangeRate: defaults.exchangeRates[rules.currencyId] ?? 0,
         labels: defaults.labels, createdAt: defaults.today,

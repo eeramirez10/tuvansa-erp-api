@@ -26,8 +26,22 @@ const profile = z.strictObject({
   group: z.number().int().min(0).max(41), active: z.boolean(), administrator: z.boolean(),
   settings: settings.optional(),
 });
+const profileUpdate = z.union([profile.extend({ revision }), z.strictObject({ revision, active: z.literal(false) })]);
 const permissionChanges = z.array(z.strictObject({ key: z.string().trim().min(1).max(20), allowed: z.boolean().nullable() }))
   .min(1).max(2000).refine(changes => new Set(changes.map(change => change.key)).size === changes.length);
+const userFilters = z.object({
+  search: z.string().trim().max(100).default(''), group: group.optional(),
+  state: z.enum(['active', 'inactive', 'pending']).optional(),
+});
+
+async function findUsers(access: PostgresWebAccess, filters: z.infer<typeof userFilters>) {
+  const search = filters.search.toLocaleLowerCase('es-MX');
+  return (await access.listUsers()).filter(user =>
+    (filters.group === undefined || user.group === filters.group) &&
+    (!filters.state || filters.state === (!user.effectiveActive ? 'inactive' : user.configured ? 'active' : 'pending')) &&
+    [user.identification, user.legacyIdentification, user.name].some(value => value?.toLocaleLowerCase('es-MX').includes(search)))
+    .sort((first, second) => first.identification.localeCompare(second.identification, 'es-MX') || first.id.localeCompare(second.id));
+}
 
 export function createWebSessionRouter(access: PostgresWebAccess): Router {
   const router = Router();
@@ -59,24 +73,24 @@ export function createWebSessionRouter(access: PostgresWebAccess): Router {
 
 export function createUserDirectoryRouter(access: PostgresWebAccess): Router {
   const router = Router();
-  router.use(noSessionCache, async (req, res, next) => {
+  router.use(['/users', '/permission-groups'], noSessionCache, async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') requireSessionOrigin(req);
     res.locals.actor = await access.requireCatalog(sessionToken(req));
     next();
   });
   router.get('/users', async (req, res) => {
-    const query = z.object({
-      search: z.string().trim().max(100).default(''), group: group.optional(),
-      state: z.enum(['active', 'inactive', 'pending']).optional(),
+    const query = userFilters.extend({
       offset: z.coerce.number().int().nonnegative().default(0), limit: z.coerce.number().int().min(1).max(100).default(25),
       anchor: userId.optional(), direction: z.enum(['previous', 'next']).optional(),
-    }).refine(query => (query.anchor === undefined) === (query.direction === undefined)).parse(req.query);
-    const search = query.search.toLocaleLowerCase('es-MX');
-    const users = (await access.listUsers()).filter(user =>
-      (query.group === undefined || user.group === query.group) &&
-      (!query.state || query.state === (!user.effectiveActive ? 'inactive' : user.configured ? 'active' : 'pending')) &&
-      [user.identification, user.legacyIdentification, user.name].some(value => value?.toLocaleLowerCase('es-MX').includes(search)));
-    users.sort((first, second) => first.identification.localeCompare(second.identification, 'es-MX') || first.id.localeCompare(second.id));
+      edge: z.enum(['first', 'last']).optional(),
+    }).refine(query => (query.anchor === undefined) === (query.direction === undefined) && !(query.edge && query.anchor)).parse(req.query);
+    const users = await findUsers(access, query);
+    if (query.edge) {
+      const position = query.edge === 'first' ? 0 : users.length - 1;
+      const user = users[position];
+      res.json({ data: { items: user ? [user] : [], total: users.length, position: user ? position : null } });
+      return;
+    }
     if (query.anchor && query.direction) {
       const anchor = users.findIndex(user => user.id === query.anchor);
       const position = anchor + (query.direction === 'next' ? 1 : -1);
@@ -90,11 +104,24 @@ export function createUserDirectoryRouter(access: PostgresWebAccess): Router {
     res.status(201).json({ data: await access.createUser(res.locals.actor.id, profile.parse(req.body)) });
   });
   router.get('/users/:userId', async (req, res) => {
-    res.json({ data: await access.getUserDetail(userId.parse(req.params.userId)) });
+    const id = userId.parse(req.params.userId);
+    const filters = userFilters.extend({ position: z.literal('true').optional() }).parse(req.query);
+    const user = await access.getUserDetail(id);
+    if (!filters.position) {
+      res.json({ data: user });
+      return;
+    }
+    const users = await findUsers(access, filters);
+    const index = users.findIndex(item => item.id === id);
+    res.json({ data: { ...user, position: { index: index === -1 ? null : index, total: users.length } } });
   });
   router.patch('/users/:userId', async (req, res) => {
-    const { revision: current, ...input } = profile.extend({ revision }).parse(req.body);
-    res.json({ data: await access.updateUser(res.locals.actor.id, userId.parse(req.params.userId), current, input) });
+    const { revision: current, ...input } = profileUpdate.parse(req.body);
+    const id = userId.parse(req.params.userId);
+    const actor = res.locals.actor.id;
+    res.json({ data: await ('identification' in input
+      ? access.updateUser(actor, id, current, input)
+      : access.removeUser(actor, id, current)) });
   });
   router.post('/users/:userId/activation', async (req, res) => {
     const body = z.strictObject({ revision }).parse(req.body);

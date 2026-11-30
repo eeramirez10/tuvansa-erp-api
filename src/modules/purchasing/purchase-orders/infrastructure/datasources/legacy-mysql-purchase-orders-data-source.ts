@@ -1,3 +1,5 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { excludeRemovedPurchaseOrders } from '../../../../../shared/infrastructure/datasources/postgres-purchase-order-removals.js';
@@ -23,6 +25,7 @@ interface IdentityRow extends RowDataPacket {
 }
 
 interface HeaderRow extends IdentityRow {
+  companyId: number;
   supplierOrderNumber: string; supplierId: number;
   supplierCode: string | null; supplierName: string | null; supplierParameter: string; documentType: number;
   status: string; branch: number; department: string; orderedAt: string;
@@ -44,6 +47,7 @@ const classificationsFrom = (row: RowDataPacket) => positions.map((index) => Str
 const selectHeader = `
   FPENC.PESEQ AS id,
   PENUM AS number,
+  FPENC.PEMULTICIA AS companyId,
   PENUMELLOS AS supplierOrderNumber,
   FPENC.PRVSEQ AS supplierId,
   FPRV.PRVCOD AS supplierCode,
@@ -107,6 +111,7 @@ const documentKind = (value: number): PurchaseOrderProps['documentKind'] =>
 const toPurchaseOrder = (row: HeaderRow, lines: PurchaseOrderLine[]): PurchaseOrder => PurchaseOrder.create({
   id: row.id,
   number: row.number,
+  ...(row.companyId > 0 ? { companyId: row.companyId } : {}),
   supplierOrderNumber: row.supplierOrderNumber,
   supplier: { id: row.supplierId, code: row.supplierCode ?? '', name: row.supplierName ?? '' },
   supplierParameter: row.supplierParameter,
@@ -192,9 +197,9 @@ async function readColorSize(id: number, edited?: PurchaseOrderLine[]) {
   if (lines.length === 0) return { items: [], summary: { totals: { ordered: 0, fulfilled: 0, remaining: 0 } } };
 
   const roots = [...new Set(lines.map((line) => line.root))];
-  const [configured] = await legacyMysqlPool.execute<RowDataPacket[]>(
+  const [configured] = await queryEffectiveCatalog<RowDataPacket[]>(
     `SELECT FINV.ICOD AS root, ${sizes.map((number) => `FUNIDAD.UTALLA${number}`).join(', ')}
-     FROM FINV LEFT JOIN FUNIDAD ON FUNIDAD.USEQ = FINV.USEQ
+     FROM FINV LEFT JOIN {{FUNIDAD}} ON FUNIDAD.USEQ = FINV.USEQ
      WHERE FINV.ICOD IN (${roots.map(() => '?').join(', ')}) ORDER BY FINV.ISEQ`,
     roots,
   );
@@ -387,9 +392,9 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
     const order = orders[0];
     if (!order) return null;
     const configuredLabels = typeof order.configuredLabels === 'string' ? order.configuredLabels.split(',') : null;
-    const [options] = await legacyMysqlPool.execute<(RowDataPacket & PurchaseOrderClassifier)[]>(
+    const [options] = await queryEffectiveCatalog<(RowDataPacket & PurchaseOrderClassifier)[]>(
       `SELECT CAST(AGT AS UNSIGNED) AS classifier, AGNUM AS code, AGDESCR AS description, AGTNUM AS compositeCode
-       FROM FAG WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0, 2)
+       FROM {{FAG}} WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0, 2)
        ORDER BY AGT, AGNUM, AGSEQ`,
     );
     return {
@@ -450,17 +455,18 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
         [id],
       );
       items = rowsToItems(rows);
-      const [headers] = await legacyMysqlPool.execute<RowDataPacket[]>(
+      const [headers] = await queryEffectiveMovementTypes<RowDataPacket[]>(
         `SELECT PEPLAZO AS terms, FPENC.PETIPOC AS exchangeRate, PEMONEDA AS currencyId,
           ${currencyName('PEMONEDA')} AS currencyName, FPENC.PEDATE2 AS createdAt, FPENC.PEDATE3 AS modifiedAt,
           PEUSRALTA AS createdBy, PEUSRAUT AS authorizedBy, PECAMBIOS AS changesCount,
           TICOML1 AS label1, TICOML2 AS label2, TICOML3 AS label3, TICOML4 AS label4, TICOML5 AS label5
          FROM FPENC LEFT JOIN FCIA ON FCIA.CIASEQ = 1
-         LEFT JOIN FTIPMV ON FTIPMV.TISEQ = (
-           SELECT TISEQ FROM FTIPMV WHERE TICLA = LEFT(FPENC.PENUM, 1) ORDER BY TISEQ LIMIT 1
+         LEFT JOIN {{FTIPMV}} mv ON mv.TISEQ = (
+           SELECT TISEQ FROM {{FTIPMV}} mt WHERE mt.TICLA=LEFT(FPENC.PENUM,1)
+             AND mt.TIMULTICIA IN (0,FCIA.CIASEQ) AND mt.TIMODULO IN (0,6) ORDER BY mt.TIMODULO DESC,mt.TIMULTICIA DESC,mt.TISEQ LIMIT 1
          )
          WHERE PESEQ = ?`,
-        [id],
+        [id], { company: 1, modules: [0, 6] },
       );
       const header = headers[0];
       if (header) {

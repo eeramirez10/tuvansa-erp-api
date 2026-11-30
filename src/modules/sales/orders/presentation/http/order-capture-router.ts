@@ -1,16 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { noSessionCache, requireSessionOrigin, sessionToken } from '../../../../general-data/users/presentation/web-session-http.js';
-import { getCompanyContext } from '../../../../companies/application/company-catalog.js';
+import { documentBranchQuery, requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
 import type { CaptureOrder } from '../../application/use-cases/capture-order.js';
 
 const productCode = z.string().trim().min(1).max(13);
 const productIdentifier = z.string().trim().min(1).max(30);
 const date = z.iso.date();
-const companyQuery = z.object({ companyId: z.coerce.number().int().positive().default(1) });
-const captureCompanyId = (query: unknown) => getCompanyContext(companyQuery.parse(query).companyId).company.id;
+const typeCode = z.string().trim().toUpperCase().regex(/^[A-Z]{1,2}$/);
 export const captureInputSchema = z.object({
-  warehouse: z.string().trim().min(1).max(6), typeCode: z.literal('P'),
+  warehouse: z.string().trim().min(1).max(6), typeCode,
   customerCode: z.string().trim().min(1).max(6), customerOrderNumber: z.string().trim().max(30).default(''),
   orderedAt: date, from: date, dueAt: date, department: z.string().trim().max(20).default(''),
   initial: z.boolean().default(false), agentCode: z.string().trim().min(1).max(5),
@@ -41,7 +40,7 @@ export const captureInputSchema = z.object({
 export const createOrderCaptureRouter = (useCase: CaptureOrder): Router => {
   const router = Router();
   router.get('/capture/options', async (req, res, next) => {
-    try { res.json({ data: await useCase.options(captureCompanyId(req.query)) }); } catch (error) { next(error); }
+    try { res.json({ data: await useCase.options(requireDocumentBranch(documentBranchQuery.parse(req.query).companyId, res)) }); } catch (error) { next(error); }
   });
   router.get('/capture/customers', async (req, res, next) => {
     try {
@@ -97,13 +96,15 @@ export const createOrderCaptureRouter = (useCase: CaptureOrder): Router => {
   });
   router.get('/capture/products/:code', async (req, res, next) => {
     try {
-      const query = z.object({ warehouse: z.string().trim().min(1).max(6), typeCode: z.literal('P'), customerCode: z.string().trim().min(1).max(6) }).parse(req.query);
-      res.json({ data: await useCase.product(productIdentifier.parse(req.params.code), query.warehouse, query.typeCode, query.customerCode) });
+      const query = documentBranchQuery.extend({ warehouse: z.string().trim().min(1).max(6), typeCode,
+        customerCode: z.string().trim().min(1).max(6) }).parse(req.query);
+      const companyId = requireDocumentBranch(query.companyId, res);
+      res.json({ data: await useCase.product(productIdentifier.parse(req.params.code), query.warehouse, query.typeCode, query.customerCode, companyId) });
     } catch (error) { next(error); }
   });
   router.post('/capture', async (req, res, next) => {
     try {
-      const companyId = captureCompanyId(req.query);
+      const companyId = requireDocumentBranch(documentBranchQuery.parse(req.query).companyId, res);
       const input = captureInputSchema.parse(req.body);
       res.status(201).json({ data: await useCase.create({ ...input, companyId }) });
     } catch (error) { next(error); }

@@ -1,7 +1,11 @@
+import type { CapturePeriod } from '../../../../general-data/company/domain/capture-period.js';
 import type { Order } from '../entities/order.js';
 import type { OrderAuthorizationActor } from '../datasources/order-authorization-access.js';
 
 export interface CaptureOptions {
+  defaultDate?: string;
+  defaultWarehouse?: string;
+  capturePeriod?: CapturePeriod;
   warehouses: Array<{ code: string; description: string }>;
   types: Array<{ code: string; description: string; nextNumber: string; taxPercentage: number }>;
   agents: Array<{ code: string; displayCode: string; name: string }>;
@@ -75,7 +79,7 @@ export interface OrderCaptureRepository {
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number): Promise<CaptureCustomerMatch[]>;
   searchProducts(criteria: CaptureProductSearchCriteria, warehouse: string, limit: number): Promise<CaptureProductMatch[]>;
   productFamilies(): Promise<CaptureProductFamily[]>;
-  product(code: string, warehouse: string, typeCode: string, customerCode: string): Promise<CaptureProduct>;
+  product(code: string, warehouse: string, typeCode: string, customerCode: string, companyId?: number): Promise<CaptureProduct>;
   create(input: CaptureInput): Promise<Order>;
   convertQuote(orderId: number): Promise<Order>;
   setAuthorization(orderId: number, command: OrderAuthorizationCommand): Promise<Order>;

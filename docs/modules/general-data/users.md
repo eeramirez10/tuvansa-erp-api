@@ -2,7 +2,9 @@
 
 **Proscai → Datos Generales → Catálogos → Usuarios** abre el catálogo de
 TUVANSA México. F10 abre Datos Generales y Ctrl+U abre Usuarios en los
-navegadores que entregan el evento. La ruta directa es `/datos-generales/usuarios`.
+navegadores que entregan el evento. La vía directa al catálogo es
+`/datos-generales/usuarios` y la ficha seleccionada tiene su propia ruta
+`/datos-generales/usuarios/:userId`.
 
 ## Procedencia
 
@@ -26,7 +28,8 @@ Queda pendiente el cotejo de ejecución de los botones nativos en una base aisla
   datos y la pertenencia y vigencia en la búsqueda. La consulta exacta
   agrega los campos de referencia de la ficha y **No ver costos**,
   **No ver saldos** y **Solo ver a sus clientes** desde `USRNOCOSTOS`,
-  `USRNOSALDOS` y `USRSOLOEL`. Alta y Cambio guardan las modificaciones de
+  `USRNOSALDOS` y `USRSOLOEL`. **Status mail** muestra correo pendiente
+  con `USRSTATUS=1`, según `INICIO/27`. Alta y Cambio guardan las modificaciones de
   cada cuenta en PostgreSQL y las cuentas existentes conservan los valores
   heredados para los campos sin modificación web.
 - **Permisos.** La matriz se lee de `FHELP.HKEY, HUSER0…HUSER41` y
@@ -39,7 +42,8 @@ Queda pendiente el cotejo de ejecución de los botones nativos en una base aisla
   locales se registran en PostgreSQL. MySQL es de lectura. El permiso
   `INICIO13` habilita Datos Generales, `MCATALOGOS8` y el rol de
   administrador habilitan Usuarios, y `MPED5` habilita Autorizar en
-  Pedidos. Las demás claves están en el catálogo de grupos.
+  Pedidos. Las escrituras en Usuarios también verifican el permiso vigente
+  de la acción dentro de la transacción.
 
 ## Restricciones en operación
 
@@ -63,9 +67,10 @@ las sesiones de la cuenta y deja el historial disponible.
   enviadas por los módulos de captura.
 
 Los datos de la ficha, incluidos impresora, SIP, observaciones y nómina,
-se conservan por perfil. Para conectar **Accesos POS**, **Huellas digitales**,
-correo e impresión directa se requieren los servicios y dispositivos
-correspondientes.
+se conservan por perfil. La ficha muestra que **Huellas digitales** requiere
+la integración con un lector y que **Accesos POS** requiere la integración
+con Punto de Venta. El procedimiento `EMAIL#1/41` llama a `EHUELLAS/100`;
+la instalación web actual carece de ese adaptador.
 
 ## Puesta en marcha
 
@@ -98,14 +103,23 @@ vinculado es `g-<USRSEQ>`.
 | POST | `/session/activation` | Consumir enlace y establecer contraseña |
 | GET, POST | `/general-data/users` | Listar o crear cuentas |
 | GET | `/general-data/users/:userId` | Consultar la ficha exacta, los valores efectivos y el vencimiento del enlace pendiente |
-| PATCH | `/general-data/users/:userId` | Guardar la ficha con su revisión |
+| PATCH | `/general-data/users/:userId` | Guardar la ficha con su revisión o dar de baja mediante `{ "revision": 1, "active": false }` |
 | POST | `/general-data/users/:userId/activation` | Emitir enlace y revocar sesiones previas |
 | GET, PATCH | `/general-data/permission-groups/:group` | Consultar o cambiar permisos con revisión |
 
+| Acción | Permiso | Referencia nativa |
+| --- | --- | --- |
+| Alta | `ECIA#14/7` | `EMAIL#1/38` inserta en `FUSERS`. |
+| Cambio | `ECIA#14/9` | `EMAIL#1/39` actualiza `FUSERS`. Deshabilitar una cuenta también exige permiso de Eliminar. |
+| Eliminar | `EMAIL#1/40` | `EMAIL#1/40` consulta la confirmación y elimina en German. La baja web conserva el perfil histórico. |
+| Reinicia Clave / Activar | `EMAIL#1/36` | `EMAIL#1/42` cambia la credencial de German. El enlace web se guarda por separado. |
+| Huellas digitales | `EMAIL#1/39` | `EMAIL#1/41` abre `EHUELLAS`. |
+
 La ficha usa **Encuentra** para ubicar cuentas por código o nombre.
-En la lista, `anchor` y `direction` (`previous` o `next`) solicitan un
-vecino del usuario seleccionado aplicando los mismos filtros. Ese
-resultado incluye su posición en la lista ordenada.
+En la lista, `edge=first|last` carga el extremo inicial y `anchor` con
+`direction=previous|next` solicita un vecino con los mismos filtros.
+La ficha acepta `position=true` con `search`, `group` y `state` para
+consultar su posición y habilitar sólo las direcciones disponibles.
 
 Las sesiones vencen a los 30 minutos de inactividad o a las 8 horas de
 iniciadas. La contraseña web debe tener entre 6 y 128 caracteres.

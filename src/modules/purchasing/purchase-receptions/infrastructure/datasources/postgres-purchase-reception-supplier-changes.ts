@@ -57,7 +57,7 @@ async function localReceipt(client: PostgresClient, companyId: number, receiptId
   const supplierAccount = liability.length === 1 ? liability[0]!.account.trim() : '';
   let reason: string | null = null;
   if (receipt.cancelled || source.cancelled) reason = 'La recepción está cancelada.';
-  else if (!/^RW\d/.test(receipt.number) || source.type !== 'RA' || payable?.currencyId !== 1 || payable.exchangeRate !== 1) {
+  else if (source.type !== 'RA' || payable?.currencyId !== 1 || payable.exchangeRate !== 1) {
     reason = ordinaryReception;
   } else if (amount <= 0 || cents(amount) !== cents(receipt.totals.total) || cents(amount) !== cents(receipt.totals.balance)) {
     reason = 'La recepción requiere un saldo original íntegro.';

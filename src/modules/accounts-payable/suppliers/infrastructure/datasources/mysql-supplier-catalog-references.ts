@@ -1,3 +1,5 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { SupplierCatalogReferences, SupplierCatalogSettings } from '../../domain/datasources/supplier-catalog-data-source.js';
@@ -25,9 +27,9 @@ export async function readSupplierClassifications(id: number): Promise<string[] 
 
 // Adaptada a los nueve grupos que EPRV#9C/240 consulta por separado.
 export async function readSupplierClassifiers(): Promise<SupplierClassificationOption[]> {
-  const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & SupplierClassificationOption>>(
+  const [rows] = await queryEffectiveCatalog<Array<RowDataPacket & SupplierClassificationOption>>(
     `SELECT AGSEQ AS id, AGTNUM AS code, AGDESCR AS description, AGNUM AS number, AGT AS type
-     FROM FAG WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0,2)
+     FROM {{FAG}} WHERE AGT IN ('1','2','3','4','5','6','7','8','9') AND AGTIPO IN (0,2)
      ORDER BY AGTNUM,AGSEQ`,
   );
   return rows.map(({ id, code, description, number, type }) => ({ id, code: code.trimEnd(), description, number, type }));
@@ -62,10 +64,10 @@ export class MysqlSupplierCatalogReferences implements SupplierCatalogReferences
   constructor(private readonly legacy = new LegacyMysqlSuppliersDataSource()) {}
 
   async settings(): Promise<SupplierCatalogSettings | null> {
-    const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & SupplierCatalogSettings>>(
+    const [rows] = await queryEffectiveCompany<Array<RowDataPacket & SupplierCatalogSettings>>(
       `SELECT CIACTAPRV AS defaultAccount, SUBSTRING(CIAPLUGS,4,1)='X' AS accountingEnabled,
          SUBSTRING(CIAPLUGS,4,1)='X' AND SUBSTRING(CIACOMPORTA,84,1)<>'1' AS accountingAccountRequired
-       FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' LIMIT 1`,
+       FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' LIMIT 1`,
     );
     const row = rows[0];
     return row ? {

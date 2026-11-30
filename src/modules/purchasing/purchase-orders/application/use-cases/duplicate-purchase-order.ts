@@ -21,17 +21,17 @@ export class DuplicatePurchaseOrder {
   ) {}
 
   private async context(id: number, markedOnly: boolean) {
-    const [source, effective, defaults] = await Promise.all([
+    const [source, effective] = await Promise.all([
       loadPurchaseOrderWriteContext(id, this.legacy, this.storage, this.storage),
       this.orders.findById(id),
-      this.legacy.creationDefaults(),
     ]);
     if (!effective) throw new NotFoundError('Orden de compra');
     const current = effective.toPrimitives();
     const { rules, stored, version, documentKind } = source;
+    const defaults = await this.legacy.creationDefaults(rules.companyId, current.movementType);
     const selected = source.lines.filter(({ productCode, classCode }) => productCode && (!markedOnly || classCode === 'X'));
     let reason = '';
-    if (!defaults) reason = 'El movimiento O no está disponible para compras.';
+    if (!defaults) reason = 'El tipo de movimiento de compra no está disponible para esta multicía.';
     else if (rules.companyId !== rules.activeCompanyId) reason = 'El documento pertenece a otra compañía.';
     else if (documentKind === 'unknown') reason = 'El documento no es un pedido ni una cotización.';
     else if (!selected.length) reason = markedOnly ? 'No hay partidas marcadas con X.' : 'El documento no tiene partidas.';
@@ -87,6 +87,7 @@ export class DuplicatePurchaseOrder {
     const { id, number, ...header } = current;
     const duplicateHeader = {
       ...header, lines: [], supplier: supplier.supplier, supplierParameter: supplier.supplier.code,
+      ...(defaults.series ? { movementType: defaults.series.code } : {}),
       classifications, status: '', initial: false, documentKind: 'order' as const, supplierOrderNumber,
       dates: { ...header.dates, orderedAt, from }, received: { quantity: 0, pieces: 0 },
     };
@@ -97,6 +98,7 @@ export class DuplicatePurchaseOrder {
       totals: current.totals, amountInWords: stored?.amountInWords ?? null,
     }, {
       header: duplicateHeader,
+      ...(defaults.series ? { series: defaults.series } : {}),
       document: { lines, ...totals, comments: {
         fields: { ...comments.fields, from, supplierOrderNumber, confirmedAt: null },
         currencyName: stored?.comments?.currencyName ?? rules.currencyName, manualConfirmation: null,

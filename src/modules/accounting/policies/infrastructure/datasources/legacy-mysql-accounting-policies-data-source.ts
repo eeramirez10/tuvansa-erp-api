@@ -1,3 +1,4 @@
+import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { AccountingPoliciesDataSource } from '../../domain/datasources/accounting-policies-data-source.js';
@@ -234,9 +235,9 @@ export class LegacyMysqlAccountingPoliciesDataSource implements AccountingPolici
 
   async getClassificationCatalog(policy: AccountingPolicy): Promise<AccountingPolicyClassificationsResult> {
     const primitive = policy.toPrimitives();
-    const [rows] = await legacyMysqlPool.execute<(RowDataPacket & AccountingPolicyClassificationsResult['items'][number])[]>(
+    const [rows] = await queryEffectiveCatalog<(RowDataPacket & AccountingPolicyClassificationsResult['items'][number])[]>(
       `SELECT FAG.AGNUM AS code, FAG.AGDESCR AS description, FAG.AGTNUM AS compositeCode
-       FROM FAG
+       FROM {{FAG}}
        WHERE FAG.AGT = '4' AND FAG.AGTIPO = 3
        ORDER BY FAG.AGNUM, FAG.AGSEQ`,
     );

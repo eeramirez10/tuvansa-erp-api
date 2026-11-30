@@ -86,7 +86,7 @@ async function original(client: PostgresClient, companyId: number, receiptId: nu
   const { rows: [row] } = await client.query<Omit<ReceiptCancellationSource, 'alreadyRecorded' | 'paymentActive' | 'lastReversalDate'>>(
     `SELECT id::float8,order_id::float8 AS "orderId",order_number AS "orderNumber",result->'reception' AS receipt,
        order_line_effects AS "orderLineEffects",movement,accounting,payable,(result->>'orderRetired')::boolean AS "orderRetired"
-     FROM tuvansa.purchase_receptions WHERE id=$1 AND company_id=$2 AND number LIKE 'RW%' ${lock ? 'FOR UPDATE' : ''}`, [receiptId, companyId],
+     FROM tuvansa.purchase_receptions WHERE id=$1 AND company_id=$2 ${lock ? 'FOR UPDATE' : ''}`, [receiptId, companyId],
   );
   if (!row) return null;
   const { active, lastReversalDate } = await getDocumentPaymentStatus(client, companyId, [receiptId]);

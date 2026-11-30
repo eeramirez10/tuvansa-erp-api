@@ -10,6 +10,10 @@
 ### Nuevo: almacenes, tipo, próximo folio orientativo y agentes
 GET {{baseUrl}}/sales/orders/capture/options
 
+### Alta en Monterrey. La respuesta incluye el tipo PB y el almacén 02.
+GET {{baseUrl}}/sales/orders/capture/options?companyId=2
+Cookie: {{sessionCookie}}
+
 ### Cliente por código, conserva ceros a la izquierda
 GET {{baseUrl}}/sales/orders/capture/customers/000001
 

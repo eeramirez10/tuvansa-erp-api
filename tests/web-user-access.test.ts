@@ -3,8 +3,9 @@ import cors from 'cors';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { behaviorPermission } from '../src/modules/general-data/behaviors/domain/behavior.js';
 import type { LegacyUserDirectory, NativeUser } from '../src/modules/general-data/users/domain/user-directory.js';
-import { duplicatePolicyLiabilityPermission } from '../src/modules/general-data/users/domain/user-directory.js';
+import { duplicatePolicyLiabilityPermission, userActionPermissions, type UserAction } from '../src/modules/general-data/users/domain/user-directory.js';
 import { PostgresWebAccess } from '../src/modules/general-data/users/infrastructure/postgres-web-access.js';
 import { hashPassword, tokenDigest } from '../src/modules/general-data/users/infrastructure/web-credentials.js';
 import { createUserDirectoryRouter, createWebSessionRouter } from '../src/modules/general-data/users/presentation/web-access-router.js';
@@ -39,12 +40,17 @@ const approver: NativeUser = {
 };
 const duplicate = { ...approver, legacyId: 25, identification: 'ADMIN', active: false };
 let supervisorRequired = false;
+let deniedUserAction: UserAction | undefined;
 const native: LegacyUserDirectory = {
   users: async () => [admin, approver, duplicate],
   user: async id => [admin, approver, duplicate].find(user => user.legacyId === id),
   permissions: async (group, keys) => [
     { key: 'INICIO13', label: 'Datos Generales', allowed: false, requiresSupervisor: false, module: 'Inicio' },
     { key: 'MCATALOGOS8', label: 'Usuarios', allowed: group === 0, requiresSupervisor: false, module: 'Catálogos' },
+    { key: behaviorPermission, label: 'Comportamientos', allowed: group === 0, requiresSupervisor: false, module: 'Datos Generales' },
+    ...Object.entries(userActionPermissions).map(([action, key]) => ({
+      key, label: action, allowed: group === 0 && action !== deniedUserAction, requiresSupervisor: false, module: 'Catálogos',
+    })),
     { key: 'MPED5', label: 'Autorizar', allowed: group === 18, requiresSupervisor: supervisorRequired, module: 'Pedidos' },
     { key: duplicatePolicyLiabilityPermission, label: 'Duplicar pasivo', allowed: false, requiresSupervisor: false, module: 'Contabilidad' },
     { key: 'SUP', label: 'Operación con firma', allowed: true, requiresSupervisor: true, module: 'Ventas' },
@@ -98,7 +104,11 @@ describe('Usuarios y permisos con PostgreSQL aislado', () => {
     expect(result.headers['cache-control']).toBe('no-store');
     await change('post', route, adminCookie).set('Origin', 'https://otro.example').send({}).expect(403);
     const session = await request(app).get('/api/session').set('Cookie', adminCookie).expect(200);
-    expect(session.body.data.capabilities).toEqual({ generalData: true, users: true, authorizeOrders: false });
+    expect(session.body.data.capabilities).toMatchObject({
+      generalData: true, companyDetails: false, behaviors: true, movementTypes: false, users: true, authorizeOrders: false,
+      movementActions: { next: false, previous: false, search: false, create: false, edit: false },
+      userActions: { create: true, edit: true, remove: true, activation: true, fingerprints: true },
+    });
     const raw = await db.query<{ digest: string }>('SELECT digest FROM tuvansa.web_sessions');
     expect(raw.rows).toContainEqual({ digest: tokenDigest(cookieToken(adminCookie)) });
     expect(raw.rows).not.toContainEqual({ digest: cookieToken(adminCookie) });
@@ -115,6 +125,10 @@ describe('Usuarios y permisos con PostgreSQL aislado', () => {
     const byGroup = (query: object) => request(app).get(route).query({ group: 18, limit: 1, ...query }).set('Cookie', adminCookie);
     const first = await byGroup({}).expect(200);
     expect(first.body.data).toMatchObject({ total: 2, items: [{ id: 'g-25' }] });
+    const edge = await byGroup({ edge: 'last' }).expect(200);
+    expect(edge.body.data).toMatchObject({ total: 2, position: 1, items: [{ id: 'g-21' }] });
+    const selected = await request(app).get(`${route}/g-21`).query({ position: true, group: 18 }).set('Cookie', adminCookie).expect(200);
+    expect(selected.body.data.position).toEqual({ total: 2, index: 1 });
     const next = await byGroup({ anchor: 'g-25', direction: 'next' }).expect(200);
     expect(next.body.data).toMatchObject({ total: 2, position: 1, items: [{ id: 'g-21' }] });
     const previous = await byGroup({ anchor: 'g-21', direction: 'previous' }).expect(200);
@@ -205,7 +219,15 @@ describe('Usuarios y permisos con PostgreSQL aislado', () => {
     await activate(3);
     await expect(access.orderActor(cookieToken(accountCookie))).rejects.toMatchObject({ code: 'WEB_SESSION_REQUIRED' });
     const afterReset = await login(profile.identification);
-    await change('patch', path, adminCookie).send({ ...profile, active: false, revision: 5 }).expect(200);
+    deniedUserAction = 'remove';
+    try {
+      await change('patch', path, adminCookie).send({ ...profile, active: false, revision: 5 }).expect(403);
+      await change('patch', path, adminCookie).send({ active: false, revision: 5 }).expect(403);
+    } finally { deniedUserAction = undefined; }
+    deniedUserAction = 'edit';
+    try {
+      await change('patch', path, adminCookie).send({ active: false, revision: 5 }).expect(200);
+    } finally { deniedUserAction = undefined; }
     await expect(access.orderActor(cookieToken(afterReset))).rejects.toMatchObject({ code: 'WEB_SESSION_REQUIRED' });
     await change('patch', path, adminCookie).send({ ...profile, revision: 5 }).expect(409);
   });

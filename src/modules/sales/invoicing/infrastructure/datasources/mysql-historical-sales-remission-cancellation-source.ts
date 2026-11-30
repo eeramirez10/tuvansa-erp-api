@@ -1,3 +1,4 @@
+import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
@@ -175,7 +176,7 @@ export class MysqlHistoricalSalesRemissionCancellationSource implements Historic
   private readonly layers = new MysqlInventoryAdjustmentReferences();
 
   async read(id: number): Promise<SalesRemissionCancellationSource | null> {
-    const [[header]] = await legacyMysqlPool.execute<RemissionRow[]>(
+    const [[header]] = await queryEffectiveMovementTypes<RemissionRow[]>(
       `SELECT D.DNUM AS number,D.DITIPMV AS type,D.DFECHA AS issuedAt,D.CLISEQ AS customerId,
          D.DREFER AS orderNumber,D.DALMACEN AS warehouse,D.DMONEDA AS currencyId,D.DTIPOC AS exchangeRate,
          D.DCANTF AS total,D.DCANT AS balance,D.DESFACT AS billed,D.DESINV AS inventoried,D.DESCXC AS receivable,
@@ -191,11 +192,12 @@ export class MysqlHistoricalSalesRemissionCancellationSource implements Historic
          EXISTS(SELECT 1 FROM FYG Y WHERE Y.YGKEY=CONCAT('AdPpRdM_',D.DNUM)) AS hasRecadv,
          EXISTS(SELECT 1 FROM FBANMOV B LEFT JOIN FPOLIZA P ON P.POSEQ=B.POSEQ
            WHERE B.BADNUM=D.DNUM AND (P.POCIA=1 OR P.POSEQ IS NULL)) AS hasLinkedAccounting,
-         EXISTS(SELECT 1 FROM FTIPMV T WHERE T.TICLA=D.DITIPMV AND T.TIMULTICIA=D.DMULTICIA AND T.TIMODULO=4
+         EXISTS(SELECT 1 FROM {{FTIPMV}} T WHERE T.TICLA=D.DITIPMV AND T.TIMULTICIA=D.DMULTICIA AND T.TIMODULO=4
            AND T.TIFISCAL=0 AND T.TIAFINV=-1 AND T.TIAFCXC=1 AND T.TIAFVTS=1 AND T.TIAFBCS=0) AS ordinaryMovement,
          SUBSTRING(c.CIACOMPORTA,37,1) AS multiWarehouse, (${mexicoGlobalPepsCondition}) AS automaticPeps
        FROM FDOC D JOIN FCIA c ON c.CIASEQ=D.DMULTICIA AND c.CIAALIAS='TUVANSA'
        WHERE D.DSEQ=? AND D.DMULTICIA=1 AND D.DEST=0 AND D.DITIPMV IN ('FA','FE')`, [id],
+      { company: 1, modules: [4], codes: ['FA', 'FE'] },
     );
     if (!header) return null;
 

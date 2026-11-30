@@ -1,5 +1,5 @@
+import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { BankAccountLookup } from '../../../../treasury/banking/domain/entities/bank-account.js';
 import { BankAccountsWithCatalogDataSource } from '../../../../treasury/banking/infrastructure/datasources/bank-accounts-with-catalog-data-source.js';
 import { clientCatalogRecord } from './postgres-client-catalog.js';
@@ -19,10 +19,10 @@ export class MysqlCustomerCollectionReferences implements CustomerCollectionRefe
     const client = catalog === undefined ? await clientCatalogRecord(clientId) : catalog;
     if (client?.deleted) return null;
     const [[settings], banks] = await Promise.all([
-      legacyMysqlPool.execute<SettingRow[]>(
+      queryEffectiveCompanyMovement<SettingRow[]>(
         `SELECT TRIM(c.CIAPOLIZAING) AS policyType, c.CIAFI AS fiscalStart, c.CIAFF AS fiscalEnd,
                 TRIM(a.BCOD) AS clientAccount, TRIM(a.BNOMBRE) AS clientAccountName
-         FROM FCIA c
+         FROM {{FCIA!}} c
          LEFT JOIN FCLI cl ON cl.CLISEQ = ?
          JOIN FBENC a ON a.BCOD = COALESCE(NULLIF(TRIM(COALESCE(?,cl.CLICTA)),''), TRIM(c.CIACTACXC))
            AND a.BMOVS = 1 AND a.BSUBCTAS = 0 AND a.BCIA IN (0,c.CIASEQ) AND a.BMULTICIA IN (0,c.CIASEQ)
@@ -32,11 +32,12 @@ export class MysqlCustomerCollectionReferences implements CustomerCollectionRefe
            AND COALESCE(cl.CLIINTERCIA,0)=0 AND COALESCE(cl.CLIMONEDA,1) IN (0,1)
            AND TRIM(COALESCE(?,cl.CLIAPLICAR,'')) IN ('',TRIM(COALESCE(?,cl.CLICOD,'')))
            AND EXISTS (
-             SELECT 1 FROM FTIPMV t WHERE t.TICLA = 'PA' AND t.TIMODULO = 9 AND t.TIMULTICIA IN (0,c.CIASEQ)
+             SELECT 1 FROM {{FTIPMV}} t WHERE t.TICLA = 'PA' AND t.TIMODULO = 9 AND t.TIMULTICIA IN (0,c.CIASEQ)
                AND t.TIAFCXC = -1 AND t.TIAFBCS = 1 AND t.TIAFINV = 0
            )
          ORDER BY a.BSEQ LIMIT 2`, [clientId, client?.changes.accountingAccount ?? null, companyId,
           client && !client.legacy ? 1 : 0, client?.changes.applyToClientCode ?? null, client?.document.code ?? null],
+        { company: companyId, modules: [9], codes: ['PA'] },
       ),
       this.accounts.postingAccounts(companyId, 'deposits', bankAccountId, lookup),
     ]);

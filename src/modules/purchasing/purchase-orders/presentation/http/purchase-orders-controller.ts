@@ -1,7 +1,8 @@
-import type { RequestHandler } from 'express';
+import type { RequestHandler, Response } from 'express';
 import type { MysqlPurchaseOrderPrintReferences } from '../../infrastructure/datasources/mysql-purchase-order-print-references.js';
 import { z } from 'zod';
-import { documentBranchQuery, requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
+import { documentBranchQuery } from '../../../../companies/presentation/http/document-branch-access.js';
+import { requirePurchaseCapture } from '../../../shared/purchase-capture-access.js';
 import { movementCodePattern } from '../../../../general-data/movement-types/domain/document-series.js';
 import type { GetPurchaseOrderByNumber } from '../../application/use-cases/get-purchase-order-by-number.js';
 import type { GetPurchaseOrderPanel } from '../../application/use-cases/get-purchase-order-panel.js';
@@ -311,21 +312,23 @@ export class PurchaseOrdersController {
   getCreation: RequestHandler = async (request, response, next) => {
     try {
       const query = creationQuery.parse(request.query);
-      response.json({ data: await this.createOrder.get(requireDocumentBranch(query.companyId, response), query.movementType) });
+      await requirePurchaseCapture(query.companyId, 'order', response);
+      response.json({ data: await this.createOrder.get(query.companyId, query.movementType) });
     } catch (error) { next(error); }
   };
 
   searchCreationSuppliers: RequestHandler = async (request, response, next) => {
     try {
       const { q, companyId, movementType } = creationQuery.extend(productQuery.shape).parse(request.query);
-      response.json({ data: await this.createOrder.suppliers(q, requireDocumentBranch(companyId, response), movementType) });
+      await requirePurchaseCapture(companyId, 'order', response);
+      response.json({ data: await this.createOrder.suppliers(q, companyId, movementType) });
     } catch (error) { next(error); }
   };
 
   searchCreationProducts: RequestHandler = async (request, response, next) => {
     try {
       const { q, supplierCode: code, companyId } = documentBranchQuery.extend({ ...productQuery.shape, supplierCode }).parse(request.query);
-      requireDocumentBranch(companyId, response);
+      await requirePurchaseCapture(companyId, 'order', response);
       response.json({ data: await this.createOrder.products(code, q) });
     } catch (error) { next(error); }
   };
@@ -334,8 +337,9 @@ export class PurchaseOrdersController {
     try {
       const { companyId } = documentBranchQuery.parse(request.query);
       const { movementType, ...input } = createSchema.parse(request.body);
+      const actor = await requirePurchaseCapture(companyId, 'order', response);
       response.status(201).json({ data: await this.createOrder.save(
-        { ...input, ...(movementType ? { movementType } : {}) }, requireDocumentBranch(companyId, response),
+        { ...input, ...(movementType ? { movementType } : {}) }, companyId, actor?.id,
       ) });
     }
     catch (error) { next(error); }
@@ -405,10 +409,16 @@ export class PurchaseOrdersController {
     } catch (error) { next(error); }
   };
 
+  private async requireCaptureForOrder(id: number, response: Response) {
+    const order = await this.getPurchaseOrder.execute(id);
+    return requirePurchaseCapture(order.companyId ?? 1, 'order', response);
+  }
+
   getDuplicate: RequestHandler = async (request, response, next) => {
     try {
       const { purchaseOrderId } = idParamsSchema.parse(request.params);
       const { markedOnly } = duplicateQuery.parse(request.query);
+      await this.requireCaptureForOrder(purchaseOrderId, response);
       response.set('Cache-Control', 'no-store').json({ data: await this.duplicateOrder.get(purchaseOrderId, markedOnly) });
     } catch (error) { next(error); }
   };
@@ -416,7 +426,8 @@ export class PurchaseOrdersController {
   duplicate: RequestHandler = async (request, response, next) => {
     try {
       const { purchaseOrderId } = idParamsSchema.parse(request.params);
-      response.status(201).json({ data: await this.duplicateOrder.execute(purchaseOrderId, duplicateSchema.parse(request.body)) });
+      const actor = await this.requireCaptureForOrder(purchaseOrderId, response);
+      response.status(201).json({ data: await this.duplicateOrder.execute(purchaseOrderId, duplicateSchema.parse(request.body), actor?.id) });
     } catch (error) { next(error); }
   };
 
@@ -437,6 +448,7 @@ export class PurchaseOrdersController {
   getSplit: RequestHandler = async (request, response, next) => {
     try {
       const { purchaseOrderId } = idParamsSchema.parse(request.params);
+      await this.requireCaptureForOrder(purchaseOrderId, response);
       response.set('Cache-Control', 'no-store').json({ data: await this.splitOrder.get(purchaseOrderId) });
     } catch (error) { next(error); }
   };
@@ -444,7 +456,8 @@ export class PurchaseOrdersController {
   split: RequestHandler = async (request, response, next) => {
     try {
       const { purchaseOrderId } = idParamsSchema.parse(request.params);
-      response.status(201).json({ data: await this.splitOrder.execute(purchaseOrderId, splitSchema.parse(request.body)) });
+      const actor = await this.requireCaptureForOrder(purchaseOrderId, response);
+      response.status(201).json({ data: await this.splitOrder.execute(purchaseOrderId, splitSchema.parse(request.body), actor?.id) });
     } catch (error) { next(error); }
   };
 

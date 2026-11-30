@@ -8,7 +8,8 @@ import { catalogCapabilities, catalogPermissionKeys } from '../../catalogs/domai
 import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import {
   accessGroups, duplicatePolicyLiabilityPermission, effectiveUserSettings, generalDataPermission, invoiceTransferPermission, salesOrderPermission, userCatalogPermission, webIdentificationPattern,
-  mexicoSalesCapturePermission, type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
+  mexicoPurchaseCapturePermissions, mexicoSalesCapturePermission, type MexicoPurchaseCapture,
+  type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
   userActionPermissions, type UserAction, type UserProfile, type UserSettings, type WebIdentity,
 } from '../domain/user-directory.js';
 import { hashPassword, newToken, tokenDigest, verifyPassword } from './web-credentials.js';
@@ -107,11 +108,15 @@ export class PostgresWebAccess {
   }
 
   private async permissions(client: PostgresClient, group: number, keys?: string[]) {
-    const native = (await this.native.permissions(group, keys)).filter(permission => permission.key !== mexicoSalesCapturePermission);
-    if (!keys || keys.includes(mexicoSalesCapturePermission)) native.push({
-      key: mexicoSalesCapturePermission, label: 'Capturar cotizaciones y pedidos web de México',
-      module: 'Pedidos', allowed: false, requiresSupervisor: false,
-    });
+    const webPermissions = [
+      { key: mexicoSalesCapturePermission, label: 'Capturar cotizaciones y pedidos web de México', module: 'Pedidos' },
+      { key: mexicoPurchaseCapturePermissions.order, label: 'Capturar órdenes de compra web de México', module: 'O.C.' },
+      { key: mexicoPurchaseCapturePermissions.reception, label: 'Registrar recepciones web de México', module: 'Recepciones' },
+    ];
+    const native = (await this.native.permissions(group, keys)).filter(permission => !webPermissions.some(web => web.key === permission.key));
+    for (const permission of webPermissions) {
+      if (!keys || keys.includes(permission.key)) native.push({ ...permission, allowed: false, requiresSupervisor: false });
+    }
     const { rows } = await client.query<{ key: string; allowed: boolean }>(
       'SELECT permission_key AS key, allowed FROM tuvansa.web_permission_overrides WHERE group_id=$1', [group]);
     const overrides = new Map(rows.map(row => [row.key, row.allowed]));
@@ -125,6 +130,7 @@ export class PostgresWebAccess {
     const permissions = await this.permissions(client, user.group, [
       ...requiredCatalog, ...Object.values(userActionPermissions), salesOrderPermission, companyPermission, movementCatalogPermission, ...Object.values(movementPermissions),
       ...Object.values(companyActionPermissions), ...catalogPermissionKeys, behaviorPermission, mexicoSalesCapturePermission,
+      ...Object.values(mexicoPurchaseCapturePermissions),
     ]);
     const allowed = (key: string) => permissions.some(permission => permission.key === key && permission.allowed);
     const generalData = allowed(generalDataPermission);
@@ -150,6 +156,8 @@ export class PostgresWebAccess {
         edit: movementTypes && allowed(movementPermissions.edit),
       },
       captureMexicoSales: allowed(mexicoSalesCapturePermission),
+      captureMexicoPurchaseOrders: allowed(mexicoPurchaseCapturePermissions.order),
+      captureMexicoPurchaseReceptions: allowed(mexicoPurchaseCapturePermissions.reception),
       authorizeOrders: allowed(salesOrderPermission) };
   }
 
@@ -182,6 +190,14 @@ export class PostgresWebAccess {
     const [permission] = await this.connection(client => this.permissions(client, user.group, [mexicoSalesCapturePermission]));
     if (!permission?.allowed) {
       throw new ApplicationError('Tu grupo no tiene permiso para capturar Ventas web de México.', 'ORDER_CAPTURE_FORBIDDEN', 403);
+    }
+  }
+
+  async requireMexicoPurchaseCapture(user: WebIdentity, kind: MexicoPurchaseCapture) {
+    const [permission] = await this.connection(client => this.permissions(client, user.group, [mexicoPurchaseCapturePermissions[kind]]));
+    if (!permission?.allowed) {
+      const action = kind === 'order' ? 'capturar órdenes de compra' : 'registrar recepciones';
+      throw new ApplicationError(`Tu grupo no tiene permiso para ${action} web de México.`, 'PURCHASE_CAPTURE_FORBIDDEN', 403);
     }
   }
 

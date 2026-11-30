@@ -5,9 +5,26 @@ import { createBehaviorsRouter } from '../src/modules/general-data/behaviors/pre
 import { newToken } from '../src/modules/general-data/users/infrastructure/web-credentials.js';
 import { cookieName } from '../src/modules/general-data/users/presentation/web-session-http.js';
 import { errorHandler } from '../src/shared/infrastructure/http/error-handler.js';
+import { postgresWriteBoundary } from '../src/shared/infrastructure/http/postgres-write-boundary.js';
 
 const token = newToken();
 const base = '/api/general-data/behaviors';
+
+it('permite guardar el comportamiento 109 por la ruta pública habilitada para PostgreSQL', async () => {
+  const actor = { id: 'behavior-admin', identification: 'qa', name: 'Prueba', group: 0, legacyId: null, administrator: true };
+  const store = {
+    load: async () => ({ revision: 0, override: null }),
+    save: vi.fn(async () => ({ revision: 1, override: false })),
+  };
+  const app = express().use(express.json()).use('/api', postgresWriteBoundary)
+    .use(base, createBehaviorsRouter({
+      authenticate: async candidate => candidate === token ? actor : null,
+      session: async () => ({ capabilities: { generalData: true, behaviors: true } }),
+    }, async () => '0'.repeat(108) + '1', undefined, store)).use(errorHandler);
+  await request(app).patch(base + '/109').set('Host', 'localhost:5173').set('Origin', 'http://localhost:5173')
+    .set('Cookie', `${cookieName}=${token}`).send({ revision: 0, override: false }).expect(200);
+  expect(store.save).toHaveBeenCalledWith(actor.id, 0, false);
+});
 
 function fixture(flags: string | null | undefined, capabilities = { generalData: true, behaviors: true }) {
   const readFlags = vi.fn(async () => flags);

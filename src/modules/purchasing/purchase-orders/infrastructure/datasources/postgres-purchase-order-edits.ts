@@ -168,6 +168,9 @@ const migrations = [{
       FOREIGN KEY (order_id,order_number) REFERENCES tuvansa.purchase_order_edits(order_id,order_number) ON DELETE CASCADE
     );
   `,
+}, {
+  id: 'purchase_order_capture_web_actor',
+  sql: 'ALTER TABLE tuvansa.purchase_orders ADD COLUMN web_user_id text;',
 }];
 
 type Stored = {
@@ -298,18 +301,19 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
     return this.localRecord('number', number.toUpperCase());
   }
 
-  private async byRequest(client: PostgresClient, requestKey: string, fingerprint: string): Promise<PurchaseOrderIdentity | null> {
-    const { rows } = await client.query<Pick<LocalRow, 'id' | 'number' | 'fingerprint'>>(
-      'SELECT id, number, fingerprint FROM tuvansa.purchase_orders WHERE request_key=$1', [requestKey],
+  private async byRequest(client: PostgresClient, requestKey: string, fingerprint: string, webUserId?: string): Promise<PurchaseOrderIdentity | null> {
+    const { rows } = await client.query<Pick<LocalRow, 'id' | 'number' | 'fingerprint'> & { webUserId: string | null }>(
+      `SELECT id, number, fingerprint, to_jsonb(orders)->>'web_user_id' AS "webUserId"
+       FROM tuvansa.purchase_orders orders WHERE request_key=$1`, [requestKey],
     );
     const found = rows[0];
     if (!found) return null;
-    if (found.fingerprint !== fingerprint) throw requestConflict();
+    if (found.fingerprint !== fingerprint || (found.webUserId && found.webUserId !== webUserId)) throw requestConflict();
     return { id: Number(found.id), number: found.number };
   }
 
-  findLocalRequest(requestKey: string, fingerprint: string) {
-    return this.readLocal<PurchaseOrderIdentity | null>(null, (client) => this.byRequest(client, requestKey, fingerprint));
+  findLocalRequest(requestKey: string, fingerprint: string, webUserId?: string) {
+    return this.readLocal<PurchaseOrderIdentity | null>(null, (client) => this.byRequest(client, requestKey, fingerprint, webUserId));
   }
 
   async searchLocal(criteria: PurchaseOrderSearchCriteria, excluded: PurchaseOrderIdentity[], matching: PurchaseOrderIdentity[], removed: PurchaseOrderIdentity[]): Promise<PurchaseOrderSearchResult> {
@@ -372,7 +376,7 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
   async create(requestKey: string, fingerprint: string, order: NewPurchaseOrder): Promise<PurchaseOrderIdentity> {
     return this.transaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [requestKey]);
-      const prior = await this.byRequest(client, requestKey, fingerprint);
+      const prior = await this.byRequest(client, requestKey, fingerprint, order.webUserId);
       if (prior) return prior;
       return this.insertLocal(client, requestKey, fingerprint, order);
     });
@@ -391,9 +395,9 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
        VALUES($1,$2,1,$3,$4::jsonb)`, [id, number, fingerprint, JSON.stringify({ ...order.document, lines })],
     );
     await client.query(
-      `INSERT INTO tuvansa.purchase_orders(id, number, request_key, fingerprint, header, metadata)
-       VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)`,
-      [id, number, requestKey, fingerprint, JSON.stringify(order.header), JSON.stringify(order.metadata)],
+      `INSERT INTO tuvansa.purchase_orders(id, number, request_key, fingerprint, header, metadata, web_user_id)
+       VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7)`,
+      [id, number, requestKey, fingerprint, JSON.stringify(order.header), JSON.stringify(order.metadata), order.webUserId ?? null],
     );
     await this.saveStock(client, id, number, order.stock);
     return { id, number };
@@ -402,7 +406,7 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
   async saveDuplicate(requestKey: string, fingerprint: string, source: PurchaseOrderEditSnapshot, duplicate: NewPurchaseOrder): Promise<PurchaseOrderIdentity> {
     return this.transaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [requestKey]);
-      const prior = await this.byRequest(client, requestKey, fingerprint);
+      const prior = await this.byRequest(client, requestKey, fingerprint, duplicate.webUserId);
       if (prior) return prior;
       await lockPurchaseOrderWrite(client, source.id);
       await assertActivePurchaseOrder(client, source);
@@ -427,7 +431,7 @@ export class PostgresPurchaseOrderEdits implements PurchaseOrderEditStorage, Pur
   ): Promise<PurchaseOrderIdentity> {
     return this.transaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [requestKey]);
-      const prior = await this.byRequest(client, requestKey, fingerprint);
+      const prior = await this.byRequest(client, requestKey, fingerprint, split.webUserId);
       if (prior) return prior;
       await lockPurchaseOrderWrite(client, source.id);
       await assertActivePurchaseOrder(client, source);

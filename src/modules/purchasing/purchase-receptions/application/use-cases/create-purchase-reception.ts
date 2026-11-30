@@ -101,9 +101,10 @@ export class CreatePurchaseReception {
     };
     if (!receivedAtSchema.safeParse(request.receivedAt).success) throw invalid('Captura una fecha de recepción válida.');
 
-    const { companyId, userId } = actor;
-    const fingerprint = createHash('sha256').update(JSON.stringify({ companyId, userId, orderId, request })).digest('hex');
-    const saved = await this.storage.findRequest(actor.companyId, request.requestKey, fingerprint);
+    const { companyId, userId, webUserId } = actor;
+    // Existing web requests used user 0. Ownership is checked against the separate web actor.
+    const fingerprint = createHash('sha256').update(JSON.stringify({ companyId, userId: webUserId ? 0 : userId, orderId, request })).digest('hex');
+    const saved = await this.storage.findRequest(companyId, request.requestKey, fingerprint, webUserId);
     if (saved) return saved;
 
     let context: PurchaseReceptionWriteContext;
@@ -115,7 +116,7 @@ export class CreatePurchaseReception {
     } catch (error) {
       if (error instanceof NotFoundError || error instanceof ConflictError) {
         // A concurrent save may have completed and retired the order.
-        const completed = await this.storage.findRequest(companyId, request.requestKey, fingerprint);
+        const completed = await this.storage.findRequest(companyId, request.requestKey, fingerprint, webUserId);
         if (completed) return completed;
       }
       throw error;

@@ -53,10 +53,10 @@ export class SplitPurchaseOrder {
     };
   }
 
-  async execute(id: number, input: PurchaseOrderSplitInput) {
+  async execute(id: number, input: PurchaseOrderSplitInput, webUserId?: string) {
     if (!this.storage.writable()) throw new ApplicationError('Split requiere PostgreSQL.', 'PURCHASE_ORDER_POSTGRES_UNAVAILABLE', 503);
     const fingerprint = createHash('sha256').update(JSON.stringify({ id, ...input, lineIds: input.lineIds.toSorted((a, b) => a - b) })).digest('hex');
-    const prior = await this.storage.findLocalRequest(input.requestKey, fingerprint);
+    const prior = await this.storage.findLocalRequest(input.requestKey, fingerprint, webUserId);
     if (prior) return this.readSaved(prior.id);
 
     const { base, stored, version, lines, rules, reason, documentKind, local, withPieces } = await this.context(id);
@@ -102,6 +102,7 @@ export class SplitPurchaseOrder {
       ...totalizePurchaseOrder(current, parentLines, lineIsTaxable),
     }, parentStock, {
       header: childHeader,
+      ...(webUserId ? { webUserId } : {}),
       document: { lines: childLines, ...totalizePurchaseOrder(childBase, childLines, lineIsTaxable) },
       metadata: {
         rules: { ...rules, currencyId: 1, currencyName, supplierCode: current.supplier.code },

@@ -56,11 +56,15 @@ const migrations = [{
     );
     CREATE INDEX purchase_reception_inventory_product ON tuvansa.purchase_reception_inventory(product_id,warehouse);
   `,
+}, {
+  id: 'purchase_reception_capture_web_actor',
+  sql: 'ALTER TABLE tuvansa.purchase_receptions ADD COLUMN web_user_id text;',
 }];
 
 interface Saved {
   fingerprint: string;
   result: PurchaseReceptionSaveResult;
+  webUserId: string | null;
 }
 
 export const ensurePurchaseReceptionSchema = (client: PostgresClient) => migratePostgres(client, migrations);
@@ -102,17 +106,20 @@ export class PostgresPurchaseReceptionWrites implements PurchaseReceptionWriteDa
 
   writable() { return this.orders.writable(); }
 
-  private async byRequest(client: PostgresClient, companyId: number, key: string, fingerprint: string) {
+  private async byRequest(client: PostgresClient, companyId: number, key: string, fingerprint: string, webUserId?: string) {
     const { rows: [row] } = await client.query<Saved>(
-      'SELECT fingerprint,result FROM tuvansa.purchase_receptions WHERE company_id=$1 AND request_key=$2', [companyId, key],
+      `SELECT fingerprint, result, to_jsonb(receipts)->>'web_user_id' AS "webUserId"
+       FROM tuvansa.purchase_receptions receipts WHERE company_id=$1 AND request_key=$2`, [companyId, key],
     );
     if (!row) return null;
-    if (row.fingerprint !== fingerprint) throw new ConflictError('La solicitud ya se usó con otros datos.', 'PURCHASE_RECEPTION_REQUEST_CONFLICT');
+    if (row.fingerprint !== fingerprint || (row.webUserId && row.webUserId !== webUserId)) {
+      throw new ConflictError('La solicitud ya se usó con otros datos.', 'PURCHASE_RECEPTION_REQUEST_CONFLICT');
+    }
     return row.result;
   }
 
-  findRequest(companyId: number, key: string, fingerprint: string) {
-    return readLocalPurchaseReceptions(null as PurchaseReceptionSaveResult | null, (client) => this.byRequest(client, companyId, key, fingerprint));
+  findRequest(companyId: number, key: string, fingerprint: string, webUserId?: string) {
+    return readLocalPurchaseReceptions(null as PurchaseReceptionSaveResult | null, (client) => this.byRequest(client, companyId, key, fingerprint, webUserId));
   }
 
   private async migrate(migration: (client: PostgresClient) => Promise<void>) {
@@ -192,7 +199,7 @@ export class PostgresPurchaseReceptionWrites implements PurchaseReceptionWriteDa
     };
     const replay = async (client: PostgresClient) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('purchase-reception:' || $1 || ':' || $2, 0))", [String(actor.companyId), input.requestKey]);
-      return this.byRequest(client, actor.companyId, input.requestKey, fingerprint);
+      return this.byRequest(client, actor.companyId, input.requestKey, fingerprint, actor.webUserId);
     };
     return this.orders.postReceipt(snapshot, effect.stock, classifications, effect.assignmentMarker, context.supplierRevision ?? 0, replay, async (client) => {
       await assertActiveSupplierCatalog(client, posting.document.supplier.id);
@@ -222,11 +229,11 @@ export class PostgresPurchaseReceptionWrites implements PurchaseReceptionWriteDa
       const accounting = posting.accounting && { ...posting.accounting, number: `${posting.accounting.type}W${sequence}` };
       await client.query(
         `INSERT INTO tuvansa.purchase_receptions
-         (id,number,company_id,user_id,request_key,fingerprint,order_id,order_number,order_revision,result,movement,order_line_effects,payable,accounting)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14::jsonb)`,
+         (id,number,company_id,user_id,request_key,fingerprint,order_id,order_number,order_revision,result,movement,order_line_effects,payable,accounting,web_user_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14::jsonb,$15)`,
         [id, number, actor.companyId, actor.userId, input.requestKey, fingerprint, orderId, orderNumber, context.revision + 1,
           JSON.stringify(result), JSON.stringify(movement), JSON.stringify(effect.lines),
-          posting.payable ? JSON.stringify(posting.payable) : null, accounting ? JSON.stringify(accounting) : null],
+          posting.payable ? JSON.stringify(posting.payable) : null, accounting ? JSON.stringify(accounting) : null, actor.webUserId ?? null],
       );
       await client.query(
         `INSERT INTO tuvansa.purchase_reception_inventory (receipt_id,product_id,warehouse,quantity)

@@ -165,7 +165,7 @@ describe('Guardado de la recepción', () => {
     findRequest.mockResolvedValueOnce(saved);
     context.mockResolvedValue(null);
     await expect(useCase.save({ userId: 0, companyId: 1 }, order.id, { ...input, retireCompletedOrder: false })).resolves.toEqual(saved);
-    expect(findRequest).toHaveBeenLastCalledWith(1, input.requestKey, command.fingerprint);
+    expect(findRequest).toHaveBeenLastCalledWith(1, input.requestKey, command.fingerprint, undefined);
     expect(context).toHaveBeenCalledTimes(3);
     expect(commit).toHaveBeenCalledTimes(1);
   });

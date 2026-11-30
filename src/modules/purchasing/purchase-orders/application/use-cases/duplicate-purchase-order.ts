@@ -50,10 +50,10 @@ export class DuplicatePurchaseOrder {
       lineCount: selected.length, fields };
   }
 
-  async execute(sourceId: number, input: PurchaseOrderDuplicateInput) {
+  async execute(sourceId: number, input: PurchaseOrderDuplicateInput, webUserId?: string) {
     if (!this.storage.writable()) throw new ApplicationError('Duplicar requiere PostgreSQL.', 'PURCHASE_ORDER_POSTGRES_UNAVAILABLE', 503);
     const fingerprint = createHash('sha256').update(JSON.stringify({ sourceId, ...input })).digest('hex');
-    const prior = await this.storage.findLocalRequest(input.requestKey, fingerprint);
+    const prior = await this.storage.findLocalRequest(input.requestKey, fingerprint, webUserId);
     if (prior) return this.readSaved(prior.id);
 
     const { current, stored, version, reason, selected, defaults, rules, lines: sourceLines } = await this.context(sourceId, input.markedOnly);
@@ -98,6 +98,7 @@ export class DuplicatePurchaseOrder {
       totals: current.totals, amountInWords: stored?.amountInWords ?? null,
     }, {
       header: duplicateHeader,
+      ...(webUserId ? { webUserId } : {}),
       ...(defaults.series ? { series: defaults.series } : {}),
       document: { lines, ...totals, comments: {
         fields: { ...comments.fields, from, supplierOrderNumber, confirmedAt: null },

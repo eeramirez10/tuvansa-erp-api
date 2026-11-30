@@ -28,6 +28,8 @@ El buscador reproduce **Documento, Fecha, Pedido, Ped. Proveedor, Talon, Folio, 
 
 **Nueva recepción** solicita el folio de la orden, el almacén, la fecha y la referencia del proveedor. Desde la ficha de Órdenes de compra abre con el folio seleccionado. En México, **MRECEP/39** propone la cantidad confirmada dividida por el factor de la unidad. Se pueden quitar partidas de la captura o cambiar la cantidad. **Cancelar** descarta el borrador.
 
+En México, preparar y guardar requieren **Registrar recepciones web de México** (`WEB_REC_MX_CAPTURE`), concedido en **Usuarios → Permisos por grupo**. El alta registra `web_user_id` en `tuvansa.purchase_receptions` y usa el usuario de OMNIS cuando está vinculado a esa cuenta. El reintento de una recepción auditada comprueba tanto el UUID y el cuerpo como el usuario web.
+
 Al terminar de surtir una orden de México, **Nueva recepción** aplica el 69 de OMNIS y el 109 efectivo de Datos Generales. Cuando ambos están inactivos, el diálogo **Pedido completo** permite **Conservar orden** o **Dar de baja**. El `POST` solicita la baja con `retireCompletedOrder: true`. La API revalida la configuración y el surtido completo. La baja retira la orden de la operación web y libera sus asignaciones en la misma transacción de PostgreSQL. La recepción conserva el folio de la orden y su trazabilidad. [Configuración del comportamiento 109](../general-data/behaviors.md#configuración-web-del-comportamiento-109)
 
 | Operación | Ruta |

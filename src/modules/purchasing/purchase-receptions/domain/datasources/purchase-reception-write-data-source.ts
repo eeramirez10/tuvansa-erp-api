@@ -59,6 +59,7 @@ export interface PurchaseReceptionPosting {
 export interface PurchaseReceptionActor {
   companyId: number;
   userId: number;
+  webUserId?: string;
 }
 
 export interface PurchaseReceptionWriteReferences {
@@ -88,7 +89,7 @@ export interface PurchaseReceptionSaveResult {
 export interface PurchaseReceptionWriteDataSource {
   writable(): boolean;
   // A matching key with a different fingerprint is a conflict.
-  findRequest(companyId: number, requestKey: string, fingerprint: string): Promise<PurchaseReceptionSaveResult | null>;
+  findRequest(companyId: number, requestKey: string, fingerprint: string, webUserId?: string): Promise<PurchaseReceptionSaveResult | null>;
   // Recheck the idempotency key and source revision under the purchase-order lock. Persist the
   // receipt, order and stock changes, payable, and accounting entries in the same transaction.
   commit(command: PurchaseReceptionWriteCommand): Promise<PurchaseReceptionSaveResult>;

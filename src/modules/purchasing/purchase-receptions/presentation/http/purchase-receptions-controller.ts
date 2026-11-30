@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
-import { requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
+import { requirePurchaseCapture } from '../../../shared/purchase-capture-access.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
 import type { CreatePurchaseReception } from '../../application/use-cases/create-purchase-reception.js';
 import type { GetPurchaseReceptionByNumber } from '../../application/use-cases/get-purchase-reception-by-number.js';
@@ -69,7 +69,8 @@ export class PurchaseReceptionsController {
     try {
       const number = orderNumberSchema.parse(request.query.orderNumber);
       const order = await this.order(number);
-      response.json({ data: await this.createReception.get(requireDocumentBranch(order.companyId, response), order.id) });
+      await requirePurchaseCapture(order.companyId, 'reception', response);
+      response.json({ data: await this.createReception.get(order.companyId, order.id) });
     } catch (error) { next(error); }
   };
 
@@ -77,7 +78,10 @@ export class PurchaseReceptionsController {
     try {
       const { orderNumber, pedimento, retireCompletedOrder, ...fields } = receiveSchema.parse(request.body);
       const order = await this.order(orderNumber);
-      const result = await this.createReception.save({ companyId: requireDocumentBranch(order.companyId, response), userId: 0 }, order.id, {
+      const actor = await requirePurchaseCapture(order.companyId, 'reception', response);
+      const result = await this.createReception.save({
+        companyId: order.companyId, userId: actor?.legacyId ?? 0, ...(actor ? { webUserId: actor.id } : {}),
+      }, order.id, {
         ...fields,
         ...(pedimento === undefined ? {} : { pedimento }),
         ...(retireCompletedOrder === undefined ? {} : { retireCompletedOrder }),

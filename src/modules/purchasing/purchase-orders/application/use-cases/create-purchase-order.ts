@@ -60,10 +60,10 @@ export class CreatePurchaseOrder {
     return (await this.legacy.searchProducts(query, rules.supplierUnits)).map((product) => productEditOptions(product, rules, true));
   }
 
-  async save(input: PurchaseOrderCreateInput, companyId = 1) {
+  async save(input: PurchaseOrderCreateInput, companyId = 1, webUserId?: string) {
     if (!this.storage.writable()) throw new ApplicationError('El alta de órdenes requiere PostgreSQL.', 'PURCHASE_ORDER_POSTGRES_UNAVAILABLE', 503);
     const fingerprint = createHash('sha256').update(JSON.stringify(companyId === 1 ? input : [companyId, input])).digest('hex');
-    const existing = await this.storage.findLocalRequest(input.requestKey, fingerprint);
+    const existing = await this.storage.findLocalRequest(input.requestKey, fingerprint, webUserId);
     if (existing) return this.readSaved(existing.id);
 
     const [defaults, supplier, warehouses] = await Promise.all([
@@ -113,6 +113,7 @@ export class CreatePurchaseOrder {
     const { stock, ...document } = calculation;
     const saved = await this.storage.create(input.requestKey, fingerprint, {
       header, document, stock,
+      ...(webUserId ? { webUserId } : {}),
       ...(defaults.series ? { series: defaults.series } : {}),
       metadata: {
         rules, terms: supplier.terms, taxType: supplier.taxType, onAccount: input.onAccount, exchangeRate: defaults.exchangeRates[rules.currencyId] ?? 0,
@@ -123,7 +124,7 @@ export class CreatePurchaseOrder {
   }
 
   private async readSaved(id: number) {
-    const saved = await this.orders.findById(id);
+    const saved = await this.orders.findById(id) ?? (await this.storage.findLocal(id))?.order;
     if (!saved) throw new NotFoundError('Orden de compra');
     return saved.toPrimitives();
   }

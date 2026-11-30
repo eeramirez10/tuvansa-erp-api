@@ -73,6 +73,7 @@ export type LocalPurchaseOrder = {
 
 export type NewPurchaseOrder = {
   series?: DocumentSeries;
+  webUserId?: string;
   header: Omit<PurchaseOrderProps, 'id' | 'number'>;
   metadata: PurchaseOrderLocalMetadata;
   document: Pick<PurchaseOrderEditSnapshot, 'amountInWords' | 'lines' | 'totals' | 'comments'>;
@@ -90,7 +91,7 @@ export interface PurchaseOrderCreateStorage {
   writable(): boolean;
   findLocal(id: number): Promise<LocalPurchaseOrder | null>;
   findLocalByNumber(number: string): Promise<LocalPurchaseOrder | null>;
-  findLocalRequest(requestKey: string, fingerprint: string): Promise<PurchaseOrderIdentity | null>;
+  findLocalRequest(requestKey: string, fingerprint: string, webUserId?: string): Promise<PurchaseOrderIdentity | null>;
   searchLocal(criteria: PurchaseOrderSearchCriteria, excluded: PurchaseOrderIdentity[], matching: PurchaseOrderIdentity[], removed: PurchaseOrderIdentity[]): Promise<PurchaseOrderSearchResult>;
   findLocalAdjacent(number: string, direction: PurchaseOrderNavigationDirection, removed: PurchaseOrderIdentity[]): Promise<PurchaseOrder | null>;
   create(requestKey: string, fingerprint: string, order: NewPurchaseOrder): Promise<PurchaseOrderIdentity>;

@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { behaviorPermission } from '../src/modules/general-data/behaviors/domain/behavior.js';
 import type { LegacyUserDirectory, NativeUser } from '../src/modules/general-data/users/domain/user-directory.js';
-import { duplicatePolicyLiabilityPermission, userActionPermissions, type UserAction } from '../src/modules/general-data/users/domain/user-directory.js';
+import { duplicatePolicyLiabilityPermission, mexicoPurchaseCapturePermissions, userActionPermissions, type UserAction } from '../src/modules/general-data/users/domain/user-directory.js';
 import { legacyUserDirectory } from '../src/modules/general-data/users/infrastructure/legacy-user-directory.js';
 import { PostgresWebAccess } from '../src/modules/general-data/users/infrastructure/postgres-web-access.js';
 import { hashPassword, tokenDigest } from '../src/modules/general-data/users/infrastructure/web-credentials.js';
@@ -95,6 +95,39 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => { await db.close(); });
+
+it('habilita las altas de Compras por separado y aplica la revocación a la sesión abierta', async () => {
+  const group = 38;
+  await db.query(`INSERT INTO tuvansa.web_users(id,identification,name,group_id,password_hash) VALUES ($1,$2,$3,$4,$5)`,
+    ['qa-compras', 'qa-compras', 'Compras QA', group, await hashPassword(password)]);
+  const cookie = await login('qa-compras');
+  const identity = await access.authenticate(cookieToken(cookie));
+  expect(identity).toBeTruthy();
+  const refresh = () => request(app).get('/api/session').set('Cookie', cookie).expect(200);
+  expect((await refresh()).body.data.capabilities).toMatchObject({
+    captureMexicoPurchaseOrders: false, captureMexicoPurchaseReceptions: false,
+  });
+  const path = `${groups}/${group}`;
+  const lookup = await request(app).get(path).set('Cookie', adminCookie).expect(200);
+  expect(lookup.body.data.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: mexicoPurchaseCapturePermissions.order, allowed: false }),
+    expect.objectContaining({ key: mexicoPurchaseCapturePermissions.reception, allowed: false }),
+  ]));
+  const grant = (revision: number, key: string, allowed: boolean) => change('patch', path, adminCookie)
+    .send({ revision, changes: [{ key, allowed }] }).expect(200);
+  const orders = await grant(lookup.body.data.revision, mexicoPurchaseCapturePermissions.order, true);
+  expect((await refresh()).body.data.capabilities).toMatchObject({
+    captureMexicoPurchaseOrders: true, captureMexicoPurchaseReceptions: false,
+  });
+  await expect(access.requireMexicoPurchaseCapture(identity!, 'reception')).rejects.toMatchObject({ code: 'PURCHASE_CAPTURE_FORBIDDEN' });
+  const revoked = await grant(orders.body.data.revision, mexicoPurchaseCapturePermissions.order, false);
+  await grant(revoked.body.data.revision, mexicoPurchaseCapturePermissions.reception, true);
+  expect((await refresh()).body.data.capabilities).toMatchObject({
+    captureMexicoPurchaseOrders: false, captureMexicoPurchaseReceptions: true,
+  });
+  await expect(access.requireMexicoPurchaseCapture(identity!, 'order')).rejects.toMatchObject({ code: 'PURCHASE_CAPTURE_FORBIDDEN' });
+  await expect(access.requireMexicoPurchaseCapture(identity!, 'reception')).resolves.toBeUndefined();
+});
 
 it('identifica MPED5 como permiso de Pedidos cuando German deja el módulo vacío', async () => {
   const execute = vi.spyOn(legacyMysqlPool, 'execute').mockResolvedValueOnce([[

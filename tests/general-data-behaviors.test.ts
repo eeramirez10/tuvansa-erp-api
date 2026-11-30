@@ -44,9 +44,8 @@ describe('Comportamientos en consulta', () => {
       expect.objectContaining({ position: 121, enabled: null }),
     ]));
     const positions = items.map((item: { position: number }) => item.position);
-    expect(positions).toEqual([...new Set(positions)].sort((a, b) => a - b));
-    expect(pendingModules).toHaveLength(11);
-    expect(pendingModules).toContain('CON');
+    expect(positions).toEqual(Array.from({ length: 121 }, (_, index) => index + 1));
+    expect(pendingModules).toEqual([]);
   });
 
   it('valida filtros e incluye una opción compartida en sus dos módulos', async () => {
@@ -59,6 +58,75 @@ describe('Comportamientos en consulta', () => {
       const { items } = body.data;
       expect(items).toContainEqual(expect.objectContaining({ position: 5, enabled: null }));
       expect(items.every((item: { modules: string[] }) => item.modules.includes(module))).toBe(true);
+    }
+  });
+
+  it('devuelve las opciones incorporadas con sus estados y filtros verificados', async () => {
+    const addedOptions = [
+      { position: 7, modules: [], flag: '?', enabled: null },
+      { position: 12, modules: ['FACT'], flag: '1', enabled: true },
+      { position: 13, modules: [], flag: '0', enabled: false },
+      { position: 14, modules: [], flag: '1', enabled: true },
+      { position: 15, modules: [], flag: '0', enabled: false },
+      { position: 16, modules: [], flag: '1', enabled: true },
+      { position: 17, modules: [], flag: '0', enabled: false },
+      { position: 19, modules: ['FACT'], flag: '0', enabled: false },
+      { position: 23, modules: [], flag: '0', enabled: false },
+      { position: 24, modules: ['REC'], flag: '0', enabled: false },
+      { position: 25, modules: [], flag: '?', enabled: null },
+      { position: 26, modules: [], flag: '1', enabled: true },
+      { position: 27, modules: ['PED'], flag: '1', enabled: true },
+      { position: 29, modules: ['FACT'], flag: '?', enabled: null },
+      { position: 30, modules: [], flag: '1', enabled: true },
+      { position: 37, modules: ['CIA'], flag: '0', enabled: false },
+      { position: 40, modules: ['PDC'], flag: '1', enabled: true },
+      { position: 44, modules: ['PDC'], flag: '0', enabled: false },
+      { position: 45, modules: ['INV', 'CON'], flag: '1', enabled: true },
+      { position: 50, modules: [], flag: '0', enabled: false },
+      { position: 52, modules: ['FACT'], flag: '1', enabled: true },
+      { position: 53, modules: ['FACT'], flag: '0', enabled: false },
+      { position: 59, modules: ['REC'], flag: '1', enabled: true },
+      { position: 60, modules: ['PDC'], flag: '?', enabled: null },
+      { position: 61, modules: ['FACT'], flag: '1', enabled: true },
+      { position: 62, modules: ['PED'], flag: '0', enabled: false },
+      { position: 64, modules: ['CIA'], flag: '1', enabled: true },
+      { position: 65, modules: ['REC'], flag: '0', enabled: false },
+      { position: 66, modules: [], flag: '0', enabled: false },
+      { position: 70, modules: ['POS'], flag: '0', enabled: false },
+      { position: 71, modules: ['OCOM'], flag: '1', enabled: true },
+      { position: 72, modules: ['PED'], flag: '?', enabled: null },
+      { position: 74, modules: ['INV'], flag: '0', enabled: false },
+      { position: 75, modules: ['CIA', 'CON'], flag: '1', enabled: true },
+      { position: 76, modules: ['CIA'], flag: '0', enabled: false },
+      { position: 77, modules: ['POS'], flag: '1', enabled: true },
+      { position: 78, modules: ['CON', 'REC'], flag: '1', enabled: true },
+      { position: 79, modules: ['INV'], flag: '?', enabled: null },
+      { position: 80, modules: ['POS'], flag: '?', enabled: null },
+      { position: 81, modules: [], flag: '1', enabled: true },
+      { position: 82, modules: [], flag: '0', enabled: false },
+      { position: 84, modules: ['CON'], flag: '0', enabled: false },
+      { position: 85, modules: ['PDC'], flag: '1', enabled: true },
+      { position: 88, modules: ['POS'], flag: '0', enabled: false },
+      { position: 89, modules: ['POS'], flag: '1', enabled: true },
+      { position: 90, modules: ['PDC'], flag: '0', enabled: false },
+      { position: 104, modules: ['POS'], flag: '1', enabled: true },
+      { position: 112, modules: ['POS'], flag: '0', enabled: false },
+      { position: 116, modules: [], flag: '0', enabled: false },
+      { position: 117, modules: [], flag: '1', enabled: true },
+      { position: 119, modules: [], flag: '0', enabled: false },
+      { position: 120, modules: [], flag: '1', enabled: true },
+    ];
+    const flags = Array<string>(121).fill('?');
+    for (const { position, flag } of addedOptions) flags[position - 1] = flag;
+    const { get } = fixture(flags.join(''));
+    const positions = new Set(addedOptions.map(({ position }) => position));
+
+    for (const module of [undefined, 'CLI', 'INV', 'PED', 'FACT', 'POS', 'PRV', 'OCOM', 'REC', 'PDC', 'CON', 'CIA']) {
+      const { body } = await get(module ? '?module=' + module : '').expect(200);
+      const expected = addedOptions
+        .filter(({ modules }) => module === undefined || modules.includes(module))
+        .map(({ position, modules, enabled }) => expect.objectContaining({ position, modules, enabled }));
+      expect(body.data.items.filter(({ position }: { position: number }) => positions.has(position))).toEqual(expected);
     }
   });
 

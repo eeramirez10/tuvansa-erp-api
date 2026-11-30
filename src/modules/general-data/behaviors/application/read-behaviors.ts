@@ -1,6 +1,6 @@
 import { ApplicationError } from '../../../../shared/domain/errors/application-error.js';
-import { behaviorModules, type BehaviorModule, type ReadBehaviorFlags } from '../domain/behavior.js';
-import { behaviorOptions } from '../domain/behavior-options.js';
+import type { BehaviorModule, ReadBehaviorFlags } from '../domain/behavior.js';
+import { behaviorModulesWithPendingOptions, behaviorOptions } from '../domain/behavior-options.js';
 
 export async function readBehaviors(readFlags: ReadBehaviorFlags, module?: BehaviorModule) {
   const flags = await readFlags();
@@ -13,6 +13,5 @@ export async function readBehaviors(readFlags: ReadBehaviorFlags, module?: Behav
       return { position, label, modules, enabled: flag === '1' ? true : flag === '0' ? false : null };
     });
 
-  // No module has a complete verified inventory yet.
-  return { items, pendingModules: behaviorModules };
+  return { items, pendingModules: behaviorModulesWithPendingOptions };
 }

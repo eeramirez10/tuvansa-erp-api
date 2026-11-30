@@ -24,7 +24,7 @@ Las entradas se observaron en el runtime. La columna de código identifica el pr
 | --- | --- | --- |
 | Datos de la empresa | `MCIA/1` exige `MCIA1`, carga `FCIA` con `INICIO/22` y abre `ECIA#1`. | La ruta `/datos-generales` abre una tarjeta de navegación. Los módulos leen parte de la configuración. |
 | Catalogos | `MCIA/2` instala `MCATALOGOS`. Despliega 18 opciones. | El submenú web enlaza Usuarios. |
-| Comportamientos | `MCIA/4` instala `MCOMPORTA`. Despliega 12 opciones. | Algunos flujos leen `FCIA.CIACOMPORTA`. El editor queda pendiente. |
+| Comportamientos | `MCIA/4` instala `MCOMPORTA`. Despliega 12 opciones. | [Consulta web de las opciones verificadas](behaviors.md). |
 | Impresoras de etiquetas | `MCIA/5` exige `MCIA6` y llama a `ECPAEDIETI/100`. | Pendiente. |
 | Precierre | `MCIA/6` exige `MCIA8`. Tras confirmar, llama a `MSQL/326` para borrar en `FAXINV` filas con `AIMES=0`, `DESCXC=0` y `DESFACT=0`. | Pendiente. |
 | Cierre de período | `MCIA/7` exige `MCIA7` y deriva a `MCIA/140` en modo SQL o a `MCIA/121` en la variante ordinaria. El ramo `MCIA/129` es condicional a una instalación específica. | Los flujos consumen el periodo abierto. |

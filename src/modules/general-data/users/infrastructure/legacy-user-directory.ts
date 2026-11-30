@@ -1,5 +1,6 @@
 import { companyPermissionLabels } from '../../company/domain/company-settings.js';
 import { catalogPermissionKeys } from '../../catalogs/domain/catalog.js';
+import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { accessGroups, duplicatePolicyLiabilityPermission, invoiceTransferPermission, type LegacyUserDirectory, type NativePermission, type NativeUser, type NativeUserDetails } from '../domain/user-directory.js';
@@ -88,6 +89,12 @@ export const legacyUserDirectory: LegacyUserDirectory = {
       if ((!keys || keys.includes(key)) && !permissions.has(key)) {
         permissions.set(key, { key, label: key, module: 'Datos Generales', allowed: false, requiresSupervisor: false });
       }
+    }
+    if ((!keys || keys.includes(behaviorPermission)) && !permissions.has(behaviorPermission)) {
+      permissions.set(behaviorPermission, {
+        key: behaviorPermission, label: 'Comportamientos', module: 'Datos Generales',
+        allowed: false, requiresSupervisor: false,
+      });
     }
     return [...permissions.values()];
   },

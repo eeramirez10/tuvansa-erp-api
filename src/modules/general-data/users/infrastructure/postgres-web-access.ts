@@ -5,6 +5,7 @@ import { migratePostgres, webAccessMigrations } from '../../../../shared/infrast
 import { companyPermission, movementCatalogPermission, movementPermissions } from '../../movement-types/domain/movement-type.js';
 import { companyActions, companyActionPermissions } from '../../company/domain/company-settings.js';
 import { catalogCapabilities, catalogPermissionKeys } from '../../catalogs/domain/catalog.js';
+import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import {
   accessGroups, duplicatePolicyLiabilityPermission, effectiveUserSettings, generalDataPermission, invoiceTransferPermission, salesOrderPermission, userCatalogPermission, webIdentificationPattern,
   type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
@@ -119,7 +120,7 @@ export class PostgresWebAccess {
   private async capabilities(client: PostgresClient, user: WebIdentity) {
     const permissions = await this.permissions(client, user.group, [
       ...requiredCatalog, ...Object.values(userActionPermissions), salesOrderPermission, companyPermission, movementCatalogPermission, ...Object.values(movementPermissions),
-      ...Object.values(companyActionPermissions), ...catalogPermissionKeys,
+      ...Object.values(companyActionPermissions), ...catalogPermissionKeys, behaviorPermission,
     ]);
     const allowed = (key: string) => permissions.some(permission => permission.key === key && permission.allowed);
     const generalData = allowed(generalDataPermission);
@@ -135,6 +136,7 @@ export class PostgresWebAccess {
       },
       companyDetails: generalData && allowed(companyPermission), movementTypes,
       companyActions: companyActions(generalData, allowed),
+      behaviors: generalData && allowed(behaviorPermission),
       catalogs: catalogCapabilities(generalData, allowed),
       movementActions: {
         next: movementTypes && allowed(movementPermissions.next),

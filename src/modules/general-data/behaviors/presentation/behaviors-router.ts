@@ -24,7 +24,7 @@ export function createBehaviorsRouter(
   salesDiscount?: WebBehaviorStore,
   purchaseOrderRetention?: WebBehaviorStore,
   receiveConfirmedPurchaseOrder?: WebBehaviorStore,
-) {
+): Router {
   const router = Router();
   router.use(noSessionCache);
   async function requireBehaviorAccess(token: string | undefined) {

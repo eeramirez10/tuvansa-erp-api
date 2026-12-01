@@ -33,7 +33,7 @@ function companyDetails(result: CompanySection, actions: CompanyActions) {
     captureFrom, captureUntil, fiscalFrom, fiscalUntil, invoiceType, creditNoteType };
 }
 
-export function createCompanySettingsRouter(access: CompanyAccess, company: CompanySettings) {
+export function createCompanySettingsRouter(access: CompanyAccess, company: CompanySettings): Router {
   const router = Router();
   const session = async (req: Request) => {
     const user = await access.authenticate(sessionToken(req));

@@ -6,6 +6,6 @@ import { mysqlGeneralData } from './infrastructure/datasources/mysql-general-dat
 import { postgresMovementTypes } from './infrastructure/datasources/postgres-movement-types.js';
 import { createMovementCatalogRouter } from './presentation/movement-catalog-router.js';
 
-export const createMovementTypesModule = () => Router()
+export const createMovementTypesModule = (): Router => Router()
   .use('/company', createCompanyModule())
   .use(createMovementCatalogRouter(webAccess, new MovementCatalog(mysqlGeneralData, postgresMovementTypes)));

@@ -152,6 +152,40 @@ por SHA256 y contenía `QTUVANSA007`. La ejecución se detuvo de nuevo en
 estaba abierta y la ejecución terminó sin salida. Evidencia en
 `captures/ui/closure-truck-ac-print-tr-native-state.png`.
 
+### Resolución del formato de TR0004
+
+`EINV#24/495` entrega el `DSEQ` del movimiento a `MFACT/21`. La rutina
+lee `FTIPMV.TIREPNAME` y ejecuta **Set report name** antes de elegir
+el dispositivo o llamar a `INICIO/63`. Ese último procedimiento usa
+la biblioteca externa `FE` cuando el reporte ya está calificado y está
+configurada esa integración. El fallo `E101201` observado ocurre antes
+de ese paso. En el navegador de formatos, la copia de `FORMATOS.LBR`
+muestra `QTUVANSA007` como formato de entrada de mercancía. Ese es el
+nombre configurado para el tipo TR de México. El mismo navegador muestra
+`QTUVANSA003` con una descripción de traspaso. La prueba conserva
+`QTUVANSA007` porque es el formato activo de `FTIPMV`.
+
+Como control, **Shift + Imprimir** en el folio `FE0060418` llegó a
+`MSQLREP/102` con `QCFDG88_33`. Se detuvo con `E108139` al seleccionar
+el archivo principal `[UMFILE]`, después de resolver el formato. Evidencia
+en `captures/ui/closure-tr-pdf-positive-result.png`.
+
+Chromium generó `captures/ui/closure-tr0004-web-preview-code-width.pdf`
+con los datos del endpoint local de solo lectura para `DSEQ=115003`.
+La extracción del PDF mostró los dos códigos `01301070` completos
+después de ajustar el ancho de **Código**. Se verificó que un código
+largo conserve el ajuste dentro de su celda. El encabezado mostró
+origen `13` y destino `01`.
+
+| Orden | Código | Almacén | Cantidad | Costo unitario MXN | Importe MXN |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 1 | `01301070` | `13` | −12.38 | 2,561.0244 | −31,705.48 |
+| 2 | `01301070` | `01` | 12.38 | 2,561.0244 | 31,705.48 |
+| 3 | `01301135` | `13` | −1,513.80 | 187.3844 | −283,662.50 |
+| 4 | `01301135` | `01` | 1,513.80 | 187.3844 | 283,662.50 |
+
+La cantidad y el importe netos quedaron en 0.00.
+
 ### Evidencia histórica de CT
 
 La consulta por color y talla queda fuera del alcance vigente de TUVANSA

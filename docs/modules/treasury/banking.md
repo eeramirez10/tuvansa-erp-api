@@ -415,7 +415,14 @@ consulta la partida enfocada, abre un reporte legible en carta y
 vuelve a consultar el cheque antes de abrir el diálogo de impresión.
 La referencia de Mexicali se usó para comprobar el formato de OMNIS.
 El respaldo local carecía de una partida vigente equivalente de
-México. El caso web se reproduce con datos de prueba.
+México. En `localhost:5173`, Chromium abrió **Conciliar** con datos
+sintéticos, dejó deshabilitado el botón para la partida de importe cero
+y abrió la vista previa de `QA-15630`. **Imprimir** volvió a consultar
+el cheque y produjo
+`captures/banking-native-qa/QSANMLIL-cheque-web-prueba.pdf`.
+Se cotejaron la fecha, el importe, la leyenda y la información del talón.
+La comprobación se hizo en PDF tamaño carta. La colocación de los campos
+en papel preimpreso queda pendiente de calibración.
 
 **Baja** dejó la póliza y sus dos partidas sin aplicar y con importe cero.
 La comparación posterior confirmó que ambas cuentas recuperaron sus saldos

@@ -30,20 +30,30 @@ export class ReadInventoryMovementPrint {
     }
 
     const settings = await this.references.settings(header);
-    const expectedFormat = type === 'SI' ? 'QTUVANSA002' : 'QTUVANSA007';
+    const outgoing = type === 'SI';
+    const expectedFormat = outgoing ? 'QTUVANSA002' : 'QTUVANSA007';
     if (!settings || settings.adHoc || settings.format !== expectedFormat) {
       throw unavailable('El formato de impresión configurado para este movimiento no está disponible.');
     }
 
     const lotIds = [...new Set(lines.map(({ lotId }) => lotId).filter((lotId) => lotId > 0))];
-    const customsByLot = lotIds.length ? await this.references.customsByLot(lotIds) : new Map<number, MovementPrintCustoms>();
+    const productIds = [...new Set(lines.map(({ productId }) => productId))];
+    const [customsByLot, products] = await Promise.all([
+      lotIds.length ? this.references.customsByLot(lotIds) : new Map<number, MovementPrintCustoms>(),
+      this.references.productsById(productIds),
+    ]);
     // Documentos imprime por DSEQ. En TR eso incluye ambos lados del traspaso.
     const printableLines = lines.map((line) => {
       const lot = customsByLot.get(line.lotId);
+      const product = products.get(line.productId);
+      const description = product?.description || line.description;
       return {
         id: line.id,
         productCode: line.productCode,
-        description: line.description,
+        ...(outgoing && product ? { printedCode: product.ean } : {}),
+        description: !outgoing && product && product.currency !== null
+          ? `${product.ean} - ${product.currency} - ${description}`
+          : description,
         ...(transfer ? { warehouse: line.warehouse } : {}),
         quantity: line.quantity,
         cost: line.cost,
@@ -54,6 +64,7 @@ export class ReadInventoryMovementPrint {
 
     return { data: {
       format: expectedFormat,
+      title: settings.title,
       type,
       document,
       date: header.date,

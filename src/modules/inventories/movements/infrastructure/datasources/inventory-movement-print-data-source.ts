@@ -1,10 +1,12 @@
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
+import { isNewCatalogProduct } from '../../../products/infrastructure/datasources/product-catalog-references.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { MovementHeader } from '../../domain/entities/inventory-movement.js';
 import type {
   InventoryMovementPrintReferences,
   MovementPrintCustoms,
+  MovementPrintProduct,
   MovementPrintSettings,
 } from '../../domain/repositories/inventory-movement-print-references.js';
 import { isLocalInventoryLayerId, readLocalInventoryAdjustments } from './inventory-adjustment-layers.js';
@@ -12,6 +14,7 @@ import { isLocalInventoryLayerId, readLocalInventoryAdjustments } from './invent
 interface SettingsRow extends RowDataPacket {
   format: string | null;
   adHoc: number;
+  title: string | null;
   companyName: string | null;
   city: string | null;
   state: string | null;
@@ -19,12 +22,18 @@ interface SettingsRow extends RowDataPacket {
 }
 
 interface CustomsRow extends MovementPrintCustoms { id: number | string }
+interface ProductRow extends RowDataPacket {
+  id: number;
+  ean: string | null;
+  currency: number | null;
+  description: string | null;
+}
 
 export class InventoryMovementPrintDataSource implements InventoryMovementPrintReferences {
   async settings({ type, company, warehouse }: MovementHeader): Promise<MovementPrintSettings | null> {
     // Derivada de MFACT/21: toma el formato efectivo del tipo de movimiento, dando prioridad a la compañía.
     const [rows] = await queryEffectiveMovementTypes<SettingsRow[]>(
-      `SELECT TRIM(t.TIREPNAME) AS format, t.TIADHOC AS adHoc, c.CIANAME AS companyName,
+      `SELECT TRIM(t.TIREPNAME) AS format, t.TIADHOC AS adHoc, t.TIDESCR AS title, c.CIANAME AS companyName,
          c.CIACD AS city, c.CIAEDO AS state,
          (SELECT a.CATDESCR FROM FALMCAT a WHERE a.CATALM=? AND a.CATTIPO=''
           AND a.CATMULTICIA IN (0,c.CIASEQ) ORDER BY a.CATMULTICIA DESC,a.CATSEQ LIMIT 1) AS warehouseName
@@ -37,10 +46,28 @@ export class InventoryMovementPrintDataSource implements InventoryMovementPrintR
     return {
       format: row.format ?? '',
       adHoc: Boolean(row.adHoc),
+      title: row.title?.trim() ?? '',
       companyName: row.companyName?.trim() ?? '',
       place: [row.city?.trim(), row.state?.trim()].filter(Boolean).join(', '),
       warehouseName: row.warehouseName?.trim() ?? '',
     };
+  }
+
+  async productsById(ids: number[]): Promise<Map<number, MovementPrintProduct>> {
+    const historical = ids.filter((id) => id > 0 && !isNewCatalogProduct(id));
+    if (historical.length === 0) return new Map();
+    // Derivada de QTUVANSA007 y QTUVANSA002: IEAN e IMONEDA de FINV e I2DESCR de FINV2.
+    const [rows] = await legacyMysqlPool.execute<ProductRow[]>(
+      `SELECT p.ISEQ AS id, p.IEAN AS ean, p.IMONEDA AS currency,
+         (SELECT d.I2DESCR FROM FINV2 d WHERE d.I2KEY=p.ISEQ ORDER BY d.I2SEQ LIMIT 1) AS description
+       FROM FINV p WHERE p.ISEQ IN (${historical.map(() => '?').join(',')})`,
+      historical,
+    );
+    return new Map(rows.map(({ id, ean, currency, description }) => [Number(id), {
+      ean: ean?.trim() ?? '',
+      currency,
+      description: description?.trim() ?? '',
+    }]));
   }
 
   async customsByLot(ids: number[]): Promise<Map<number, MovementPrintCustoms>> {

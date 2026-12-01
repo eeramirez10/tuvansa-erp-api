@@ -452,15 +452,35 @@ vacíos del chofer y el ayudante. La prueba con PostgreSQL aislado cubrió
 la confirmación con beneficiarios de prueba, los signos de ambos
 auxiliares, la reversión ante un fallo y el reintento.
 
-El cotejo de la confirmación nativa sigue pendiente. OMNIS salió con el
-evento Windows 1000, excepción `0xc0000005`, al guardar el proveedor
-de prueba. La verificación posterior confirmó que el alta no se guardó
-y `FA25677` conserva su cargo original sin liquidar. Los PDF de
+El 1 de diciembre se ejecutó **Genera liquidación** en German de pruebas
+con dos piezas B de `01202300` a 14.26 MXN, la sucursal `10001`
+entregada y un bono nominal de 50 MXN. Se asignaron los códigos de prueba
+`Q1` y `Q2` en **Clasificar**. El procedimiento nativo creó ambos
+proveedores durante la confirmación. El cotejo derivado de MySQL
+confirmó estos resultados.
+
+| Registro | Resultado observado |
+| --- | --- |
+| `FA25677` | `DINICIAL=1`. El cargo original fue 677.29 MXN y el saldo final quedó en 643.73 MXN |
+| `FA25677A` y `FA25677C` | Tipo `F`, almacén `01`, sin partidas y con total cero |
+| `FA25677B` | Tipo `F`, almacén `01A`, cantidad facturada −2 y entrada física de 2. El subtotal de −28.52 MXN se redondeó a −29 MXN, el IVA fue −4.56 MXN y el total −33.56 MXN |
+| Auxiliar de CxC | `CB` con referencia `B` por −33.56 MXN |
+| Auxiliar de CxP | `CC` por −50 MXN para `Q1` y −20 MXN para `Q2`, en dos documentos con el folio `FA25677` |
+| Existencias de `01202300` | El almacén `01` siguió en 18, `01A` quedó en 2 y el total cambió de 18 a 20 |
+
+Evidencia de pantalla en `captures/ui/closure-truck-reconcile-b2-calc-stable.png`
+y `captures/ui/closure-truck-reconcile-posting-finish.png`. Al cargar de
+nuevo `FA25677`, OMNIS mostró **El documento ya ha sido liquidado**.
+El cotejo conservó seis registros en `FDOC` y cuatro en `FAX`.
+Se retiraron el agente 00 y el tramo temporal. El folio, los proveedores
+y las partidas de prueba quedaron disponibles para el cotejo.
+Auditoría en `captures/truck-qa-FA25677-native-post-audit.txt`. Los PDF de
 `MBASE26-41`, `MBASE83`, `MSQL261`, `INICIO51` y `MBASE52` están
 bajo `captures/ui/omnis7-developer-check/` con fecha 20261201.
-El subtotal usa la conversión a entero en cada paso de la acumulación;
-el modo exacto de redondear una fracción en ese campo de OMNIS 7 está
-pendiente de cotejar con una devolución nativa.
+La regresión en PostgreSQL aislado usa la misma devolución B, registra
+los tres folios y verifica los importes, la entrada de inventario y el
+recibo del reintento. En el caso web, los dos proveedores se precargan
+como registros conocidos.
 
 ### Traspaso de remisión en México
 

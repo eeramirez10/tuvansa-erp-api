@@ -230,6 +230,13 @@ del mismo folio confirmó las cuatro partidas, los almacenes, los
 costos unitarios y el saldo de cantidad. Evidencia en
 `captures/ui/closure-tr-pdf-clone-tr-loaded.png`.
 
+El commit `5d6e99f` llevó el ajuste a la rama que sirve el frontend local
+en `localhost:5173`. Chromium recorrió **Documentos → Imprimir** desde
+esa instancia con un servidor de QA de solo lectura para las consultas.
+Guardó `captures/ui/closure-tr0004-frontend-5173.pdf`. La extracción
+del texto confirmó los códigos completos, los almacenes, los signos y
+el saldo neto de 0.00.
+
 ### Evidencia histórica de CT
 
 La consulta por color y talla queda fuera del alcance vigente de TUVANSA

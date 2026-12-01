@@ -26,6 +26,16 @@ Para un ensayo de recuperación, generar un `pg_dump --format=custom` de la copi
 - Se verificaron las series P, O y RA en la copia restaurada con `pilot:cut-check`. Las listas y fichas de `P019407` y `OA05036` respondieron desde PostgreSQL. Se repitió la lectura de `FA25677` y `FA25678` desde la API con el histórico importado. Las cantidades, almacenes, cargos, abonos y comisiones coinciden con la evidencia de German. Las pruebas de API cubren el alta del proveedor y el bloqueo de una segunda liquidación.
 - En la restauración se abrió `RA09214` con Comentarios, Cambia Prv y Piezas, con el lápiz de la barra deshabilitado. Se registró una conciliación bancaria histórica y se reintentó con la misma clave. La consulta de impresión de un cheque dado de baja devolvió el bloqueo esperado. El PDF de prueba se validó con datos sintéticos.
 
+## Ensayo de Ventas y Cobranza
+
+Se restauró una base de ensayo independiente en PostgreSQL 17.12 y se avanzó el ejercicio a 2026 mediante la configuración de la copia. La serie `P` partió del último folio histórico verificado, `P019407`. Se usaron tres sesiones web con permisos de captura, autorización y facturación, con `ERP_HISTORY_SOURCE=postgres`.
+
+- Desde Pedidos se capturó `P019411` por tres unidades. La sesión de venta recibió 403 al intentar autorizarlo. La sesión con `MPED5` lo autorizó y asignó las tres unidades.
+- En Facturación se registró `FAW00000004` por dos unidades y $1,160. Quedó una unidad pendiente de surtir. **Tiket > Factura** emitió `FEW00000004` con estado **Pendiente de timbrar**.
+- En Clientes → Saldo se abrió **Cobrar** desde el folio FEW y se registraron $100 en `PAW00000002`. El saldo quedó en $1,060. **Ver póliza** abrió `1CW00000002` con $100 de cargo, $100 de abono y diferencia cero.
+- Se repitió la solicitud del navegador para cada alta con el mismo UUID. PostgreSQL conservó un pedido, una remisión, una conversión, un cobro y una salida de dos unidades, vinculados a los folios originales. Los folios del ensayo viven en `tuvansa`.
+- En otro pedido se enviaron dos solicitudes concurrentes por cada alta con el mismo UUID. Ambas devolvieron el mismo resultado. La reversión de `PAW00000003` se verificó por API. Restituyó el saldo de $696 y generó la póliza compensatoria `1CV00000001` con diferencia cero.
+
 ## Bloqueos para autorizar el pase
 
 | Requisito | Estado |
@@ -33,7 +43,7 @@ Para un ensayo de recuperación, generar un `pg_dump --format=custom` de la copi
 | Act. de Datos fiscales | Hace falta una versión/sesión QA que muestre la acción y permita medir el efecto en la ficha y `FYG.REGIMENES_DE_CAPITAL`. |
 | CFDI | Hace falta identificar el PAC contratado, obtener el contrato oficial y acceder a su ambiente de pruebas. La simulación existente sólo sirve para QA. El ensayo de timbrado debe incluir espera, rechazo, timeout, consulta de estado antes de reenviar, reintento sin duplicados y cancelación con acuse. |
 | Cheque en hoja preimpresa | La hoja PDF carta de prueba se cotejó con la posición del PDF nativo. Falta imprimir a tamaño real en la impresora y el papel de operación para confirmar el registro. |
-| Adaptadores y ensayos de circuito | El modo PostgreSQL cubre acceso, Datos Generales, referencias de series, captura y lectura de Inventarios, fichas de Pedidos, Facturación y Órdenes de compra, ficha y acciones de consulta de Recepciones y Conciliar. Quedan referencias de captura y contabilización de Ventas y Compras, cancelación de Recepciones, CxC, CxP, Contabilidad y reportes. Se debe completar el circuito con la versión candidata y el histórico conciliado. |
+| Adaptadores y ensayos de circuito | El modo PostgreSQL cubre acceso, Datos Generales, referencias de series, captura y lectura de Inventarios, el circuito comercial de Ventas hasta Cobranza y su póliza, fichas de Órdenes de compra y Recepciones, y Conciliar. Quedan el circuito de Compras hasta Pago, cancelación de Recepciones y las demás consultas de CxC, CxP, Contabilidad y reportes previstas para el corte. Se debe repetir el ensayo con la versión candidata y el histórico operativo conciliado. |
 | Ventana y respaldo operativo | Pendientes de la autorización de Operación y de identificar el destino y el respaldo definitivos. |
 
 ## Ventana operativa

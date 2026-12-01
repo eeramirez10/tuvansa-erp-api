@@ -1,7 +1,7 @@
 import { prepareEffectiveCatalogQuery } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { clientCatalogRecord } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
 import { mexicoGlobalPepsCondition } from '../../../../inventories/movements/infrastructure/datasources/mysql-inventory-adjustment-references.js';
 import {
@@ -55,31 +55,36 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
     const warehouse = normalizeOrderWarehouse(order.warehouse);
     const ids = [...new Set(order.lines.filter(({ assigned }) => assigned > 0).map(({ productId }) => productId))];
     const client = await clientCatalogRecord(order.customer.id);
+    const postgres = usePostgresHistory();
+    const fiscalStart = "NULLIF(c.CIAFI,'1900-12-31')";
+    const fiscalEnd = "LEAST(NULLIF(c.CIAFF,'1900-12-31'),COALESCE(NULLIF(c.CIAFFU,'1900-12-31'),c.CIAFF))";
     const query = await prepareEffectiveCatalogQuery(
-      `SELECT CAST(NULLIF(c.CIAFI,'1900-12-31') AS DATE) AS fiscalStart,
-         CAST(LEAST(NULLIF(c.CIAFF,'1900-12-31'),COALESCE(NULLIF(c.CIAFFU,'1900-12-31'),c.CIAFF)) AS DATE) AS fiscalEnd,
-         TRIM(c.CIATMFACT) AS invoiceType,TRIM(c.CIATMNC) AS creditNoteType,TRIM(cl.CLICOD) AS customerCode,
-         COALESCE(cl.CLIMONEDA,1) AS customerCurrency,
-         NULLIF(cl.CLIBAJA,'1900-12-31') IS NOT NULL AS blocked, COALESCE(cl.CLISOLOPOS,0)=2 AS posRestricted,
-         TRIM(cl.CLIAPLICAR) AS alternateCustomer, COALESCE(cl.CLIINTERCIA,0) AS intercompany,
-         COALESCE(cl.CLIRETIVA,0) AS withheldVat, COALESCE(cl.CLIPLAZO0,0) AS customerTermsDays,
-         COALESCE(cl.CLICREDIT,0) AS creditLimit, COALESCE(cl.CLISACT + cl.CLITSACT,0) AS creditBalance,
+      `SELECT ${postgres ? fiscalStart : `CAST(${fiscalStart} AS DATE)`} AS "fiscalStart",
+         ${postgres ? `CASE WHEN NULLIF(c.CIAFF,'1900-12-31') IS NOT NULL THEN ${fiscalEnd} END` : `CAST(${fiscalEnd} AS DATE)`} AS "fiscalEnd",
+         TRIM(c.CIATMFACT) AS "invoiceType",TRIM(c.CIATMNC) AS "creditNoteType",TRIM(cl.CLICOD) AS "customerCode",
+         COALESCE(cl.CLIMONEDA,1) AS "customerCurrency",
+         NULLIF(cl.CLIBAJA,'1900-12-31') IS NOT NULL AS blocked, COALESCE(cl.CLISOLOPOS,0)=2 AS "posRestricted",
+         TRIM(cl.CLIAPLICAR) AS "alternateCustomer", COALESCE(cl.CLIINTERCIA,0) AS intercompany,
+         COALESCE(cl.CLIRETIVA,0) AS "withheldVat", COALESCE(cl.CLIPLAZO0,0) AS "customerTermsDays",
+         COALESCE(cl.CLICREDIT,0) AS "creditLimit", COALESCE(cl.CLISACT + cl.CLITSACT,0) AS "creditBalance",
          CASE COALESCE(cl.CLITIPOIVA,0) WHEN 0 THEN m.TIIVA0 WHEN 1 THEN m.TIIVA1 WHEN 2 THEN m.TIIVA2 END AS vat,
-         (${mexicoGlobalPepsCondition}) AS automaticPeps
+         (${mexicoGlobalPepsCondition}) AS "automaticPeps"
        FROM {{FCIA!}} c
-       JOIN {{FTIPMV}} m ON m.TICLA=c.CIATMFACT AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
+       JOIN {{FTIPMV}} m ON TRIM(m.TICLA)=TRIM(c.CIATMFACT) AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
        LEFT JOIN FCLI cl ON cl.CLISEQ=?
        WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND TRIM(c.CIATMFACT)<>''
-         AND m.TIFISCAL=0 AND m.TIAFINV=-1 AND m.TIAFCXC=1 AND m.TIAFVTS=1 AND m.TICONVERTIR='FE'
+         AND m.TIFISCAL=0 AND m.TIAFINV=-1 AND m.TIAFCXC=1 AND m.TIAFVTS=1 AND TRIM(m.TICONVERTIR)='FE'
          AND SUBSTRING(c.CIACOMPORTA,2,1)='1' AND SUBSTRING(c.CIACOMPORTA,10,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,12,1)='1' AND SUBSTRING(c.CIACOMPORTA,37,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,45,1)='1' AND SUBSTRING(c.CIACOMPORTA,108,1)='1'
-         AND EXISTS (SELECT 1 FROM {{FALMCAT}} WHERE CATALM=? AND CATTIPO='' AND CATMULTICIA IN (0,c.CIASEQ))
+         AND EXISTS (SELECT 1 FROM {{FALMCAT}} WHERE TRIM(CATALM)=? AND TRIM(CATTIPO)='' AND CATMULTICIA IN (0,c.CIASEQ))
        LIMIT 2`,
-      [order.customer.id, companyId, warehouse],
+      [order.customer.id, companyId, warehouse], postgres,
     );
-    const [rows] = await queryEffectiveCompanyMovement<ReferencesRow[]>(query.sql, query.values, { company: companyId, modules: [4] });
-    const base = rows[0];
+    const [rows] = await queryEffectiveCompanyMovement<ReferencesRow[]>(query.sql, query.values, { company: companyId, modules: [4] }, true);
+    const base = rows[0] && historyNumbers(rows[0], [
+      'customerCurrency', 'intercompany', 'withheldVat', 'customerTermsDays', 'creditLimit', 'creditBalance', 'vat',
+    ]);
     if (rows.length !== 1 || !base || (!base.customerCode && (!client || client.legacy))) {
       return { reason: noReferences, fiscalStart: '', fiscalEnd: '', customerTermsDays: 0, creditLimit: 0, creditBalance: 0, vat: 0, products: new Map() };
     }
@@ -106,10 +111,11 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
 
     const products = new Map<number, InvoiceFromOrderProduct>();
     if (!reason && ids.length > 0) {
-      const [items] = await legacyMysqlPool.execute<ProductRow[]>(
-        `SELECT i.ISEQ AS id, TRIM(i.ICOD) AS code, TRIM(i.IUM) AS unit, TRIM(i.IEMPAQUE) AS package, TRIM(i.IFAM6) AS family,
-          (i.ILISTA4 + i.IADVALOREM) AS cost, COALESCE(a.ALMCANT,0) AS legacyOnHand,
-          COALESCE(a.ALMASIGNADO,0) AS legacyAssigned, i.ILISTA4 AS average, i.ILISTA5 AS last, i.IADVALOREM AS adValorem,
+      const items = await readHistory<ProductRow>(
+        `SELECT i.ISEQ AS id, TRIM(i.ICOD) AS code, TRIM(i.IUM) AS unit,
+          TRIM(${postgres ? 'CAST(i.IEMPAQUE AS text)' : 'i.IEMPAQUE'}) AS "package", TRIM(i.IFAM6) AS family,
+          (i.ILISTA4 + i.IADVALOREM) AS cost, COALESCE(a.ALMCANT,0) AS "legacyOnHand",
+          COALESCE(a.ALMASIGNADO,0) AS "legacyAssigned", i.ILISTA4 AS average, i.ILISTA5 AS last, i.IADVALOREM AS "adValorem",
           (
             i.ITIPO IN (0,1) AND i.INOCAPAS=1 AND i.IBAJA='1900-12-31' AND i.IPORCIVA=0
             AND i.IPORCIEPES=0 AND i.IFIJOIEPS=0 AND i.IRETIVA=0 AND i.IPORCRETIVA=0
@@ -118,11 +124,12 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
           (i.ITIPO IN (0,1) AND i.INOCAPAS<>1 AND i.IBAJA='1900-12-31' AND i.IINACTIVO=0
             AND i.IPORCIVA=0 AND i.IPORCIEPES=0 AND i.IFIJOIEPS=0 AND i.IRETIVA=0 AND i.IPORCRETIVA=0
             AND i.ICT=0 AND i.ICONTROLPZAS=0 AND i.IPORCARANC=0) AS peps
-         FROM FINV i LEFT JOIN FALM a ON a.ALMKEY=CONCAT(RPAD(TRIM(i.ICOD),13,' '),?)
+         FROM FINV i LEFT JOIN FALM a ON a.ALMKEY=CONCAT(RPAD(TRIM(i.ICOD),13,' '),${postgres ? 'CAST(? AS text)' : '?'})
          WHERE i.ISEQ IN (${ids.map(() => '?').join(',')})`,
         [warehouse, warehouse, ...ids],
       );
-      for (const item of items) {
+      for (const row of items) {
+        const item = historyNumbers(row, ['id', 'cost', 'legacyOnHand', 'legacyAssigned', 'average', 'last', 'adValorem']);
         const { peps, average, last, adValorem, supported, ...product } = item;
         const pepsCostBasis = rules.automaticPeps && peps ? { average, last, adValorem } : undefined;
         products.set(item.id, { ...product, supported: Boolean(supported || pepsCostBasis), ...(pepsCostBasis && { pepsCostBasis }) });

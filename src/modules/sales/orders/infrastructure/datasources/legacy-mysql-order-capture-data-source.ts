@@ -1,3 +1,4 @@
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { captureDate } from '../../../../general-data/company/domain/capture-period.js';
 import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
@@ -22,6 +23,18 @@ import { LegacyMysqlOrdersDataSource } from './legacy-mysql-orders-data-source.j
 
 type Db = Pick<PoolConnection, 'execute'>;
 type Row<T> = RowDataPacket & T;
+const captureHistoryDate = (column: string, formatted = false) => {
+  const date = `NULLIF(${column},'1900-12-31')`;
+  if (usePostgresHistory()) return date;
+  return formatted ? `CONVERT(DATE_FORMAT(${date},'%Y-%m-%d') USING utf8)` : `CAST(${date} AS DATE)`;
+};
+const captureCode = (column: string) => usePostgresHistory() ? `TRIM(${column})` : column;
+const captureTextParameter = () => usePostgresHistory() ? 'CAST(? AS text)' : '?';
+
+async function readCaptureRows<T extends RowDataPacket>(db: Db, sql: string, values: (string | number)[]) {
+  if (usePostgresHistory() && db === legacyMysqlPool) return [await readHistory<T>(sql, values)] as const;
+  return db.execute<T[]>(sql, values);
+}
 type Movement = { id: number; code: string; description: string; counter: number; width: number; tax0: number; tax1: number; tax2: number };
 const movementFields = 'TISEQ AS id,TICLA AS code,TIDESCR AS description,TINUM AS counter,TICEROS AS width,TIIVA0 AS tax0,TIIVA1 AS tax1,TIIVA2 AS tax2';
 const fail = (message: string) => new ConflictError(message, 'ORDER_CAPTURE_CONFLICT');
@@ -42,7 +55,7 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
         `SELECT ${movementFields} FROM FTIPMV WHERE TICLA=? ORDER BY TISEQ LIMIT 1 FOR UPDATE`, [code])
       : await queryEffectiveMovementTypes<Row<Movement>[]>(
         `SELECT ${movementFields} FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA IN (0,?) AND TIMODULO=3
-         ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [code, companyId], { company: companyId, modules: [3], codes: [code.toUpperCase()] });
+         ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`, [code, companyId], { company: companyId, modules: [3], codes: [code.toUpperCase()] }, true);
     if (!rows[0]) throw new NotFoundError('Tipo de movimiento');
     return rows[0];
   }
@@ -55,9 +68,9 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
       // Formatting as text also handles DATE fields projected by the PostgreSQL overlay on MySQL 5.1.
       const [[company]] = await queryEffectiveCompany<Row<{ warehouse: string; captureFrom: string | null; captureUntil: string | null }>[]>(
         `SELECT TRIM(CIAALM) AS warehouse,
-           CONVERT(DATE_FORMAT(NULLIF(CIAFI,'1900-12-31'),'%Y-%m-%d') USING utf8) AS captureFrom,
-           CONVERT(DATE_FORMAT(NULLIF(CIAFFU,'1900-12-31'),'%Y-%m-%d') USING utf8) AS captureUntil
-         FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`);
+           ${captureHistoryDate('CIAFI', true)} AS "captureFrom",
+           ${captureHistoryDate('CIAFFU', true)} AS "captureUntil"
+         FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`, [], true);
       return company;
     };
     const earlyCompany = useEffectiveWarehouse ? await companyOptions() : undefined;
@@ -66,16 +79,16 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
       : [...new Set(warehouseCodes.map(normalizeOrderWarehouse))];
     const [rows] = codes.length ? await queryEffectiveCatalog<Row<CaptureOptions['warehouses'][number]>[]>(
       `SELECT TRIM(CATALM) AS code,CATDESCR AS description FROM {{FALMCAT}}
-       WHERE CATTIPO='' AND CATMULTICIA=? AND CATCIA IN (0,?)
-         AND CATALM IN (${codes.map(() => '?').join(',')})
-       ORDER BY CATALM,CATSEQ`, [companyId, companyId, ...codes],
+       WHERE ${captureCode('CATTIPO')}='' AND CATMULTICIA=? AND CATCIA IN (0,?)
+         AND ${captureCode('CATALM')} IN (${codes.map(() => '?').join(',')})
+       ORDER BY CATALM,CATSEQ`, [companyId, companyId, ...codes], legacyMysqlPool, true,
     ) : [[]];
     const warehouses = new Map<string, CaptureOptions['warehouses'][number]>();
     for (const row of rows) {
       if (!warehouses.has(row.code)) warehouses.set(row.code, { code: row.code, description: row.description });
     }
     const [agents] = await queryEffectiveCatalog<Row<{code: string; displayCode: string; name: string}>[]>(
-      "SELECT AGTNUM AS code,AGNUM AS displayCode,AGDESCR AS name FROM {{FAG}} WHERE AGT='1' AND AGTIPO IN (0,1) ORDER BY AGTNUM");
+      `SELECT TRIM(AGTNUM) AS code,TRIM(AGNUM) AS "displayCode",AGDESCR AS name FROM {{FAG}} WHERE AGT='1' AND AGTIPO IN (0,1) ORDER BY AGTNUM`, [], legacyMysqlPool, true);
     const company = useEffectiveWarehouse ? earlyCompany : await companyOptions();
     const preferredWarehouse = company?.warehouse ? normalizeOrderWarehouse(company.warehouse) : '';
     const capturePeriod = { start: company?.captureFrom ?? null, end: company?.captureUntil ?? null };
@@ -93,16 +106,17 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
   private async readCustomer(db: Db, code: string, unblocked = false): Promise<CaptureCustomer> {
     // Adaptada: 05-CUSTOMER; proyección explícita y agente consolidado (JOIN derivado).
     const [rows] = await queryEffectiveCatalog<Row<Omit<CaptureCustomer, 'branches'>>[]>(
-      `SELECT CLISEQ AS id,CLICOD AS code,CLINOM AS name,CLIPAR1 AS agentCode,
-       COALESCE(AGDESCR,'') AS agentName,CLIPLAZO0 AS termsDays,CLIPAR3 AS store,CLIPAR2 AS classification
-       FROM FCLI LEFT JOIN {{FAG!}} ON FAG.AGTNUM=FCLI.CLIPAR1
-       WHERE CLICOD=? ${unblocked ? '' : "AND CLIBAJA='1900-12-31'"} AND CLISOLOPOS<>2 LIMIT 1`, [code], db);
+      `SELECT CLISEQ AS id,TRIM(CLICOD) AS code,CLINOM AS name,TRIM(CLIPAR1) AS "agentCode",
+       COALESCE(AGDESCR,'') AS "agentName",CLIPLAZO0 AS "termsDays",CLIPAR3 AS store,CLIPAR2 AS classification
+       FROM FCLI LEFT JOIN {{FAG!}} ON TRIM(FAG.AGTNUM)=TRIM(FCLI.CLIPAR1)
+       WHERE UPPER(TRIM(CLICOD))=UPPER(?) ${unblocked ? '' : "AND CLIBAJA='1900-12-31'"} AND CLISOLOPOS<>2 LIMIT 1`, [code], db, db === legacyMysqlPool);
     if (!rows[0]) throw new NotFoundError('Cliente');
-    requireCustomer(rows[0].id);
-    const [branches] = await db.execute<Row<{code: number; name: string}>[]>(
+    const { id, termsDays } = historyNumbers(rows[0], ['id', 'termsDays']);
+    requireCustomer(id);
+    const [branches] = await readCaptureRows<Row<{code: number; name: string}>>(db,
       `SELECT SUCCOD AS code,SUCNOM AS name FROM FSUCURSALES
-       WHERE CLISEQ=? AND SUCBAJA='1900-12-31' ORDER BY CLISEQ,SUCSEQ`, [rows[0].id]);
-    return { ...rows[0], termsDays: Number(rows[0].termsDays), branches };
+       WHERE CLISEQ=? AND SUCBAJA='1900-12-31' ORDER BY CLISEQ,SUCSEQ`, [id]);
+    return { ...rows[0], id, termsDays: Number(termsDays), branches: branches.map(branch => historyNumbers(branch, ['code'])) };
   }
   async customer(code: string): Promise<CaptureCustomer> {
     const record = await findClientCatalogByCode(code);
@@ -121,16 +135,17 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     const name = criteria.name ?? '';
     const taxId = criteria.taxId ?? '';
     const scope = customerSql('CLISEQ');
-    const [rows] = await legacyMysqlPool.execute<Row<CaptureCustomerMatch>[]>(
-      `SELECT CLISEQ AS id,CLICOD AS code,CLINOM AS name,CLISUCURSAL AS branch,
-       CLIRFC AS taxId,CLIEAN AS ean,CLITEL AS phone,CLITEL3 AS mobile,CLICELULAR AS email
+    const history = await readHistory<Row<CaptureCustomerMatch>>(
+      `SELECT CLISEQ AS id,TRIM(CLICOD) AS code,CLINOM AS name,CLISUCURSAL AS branch,
+       CLIRFC AS "taxId",CLIEAN AS ean,CLITEL AS phone,CLITEL3 AS mobile,CLICELULAR AS email
        FROM FCLI
        WHERE CLICURP<>'T' AND CLIBAJA='1900-12-31' AND CLISOLOPOS<>2
-       AND (?='' OR (CLICOD>=? AND CLICOD<=CONCAT(?,'zzzzzzzzzzzz')))
-       AND (?='' OR CLINOM LIKE CONCAT('%',?,'%'))
-       AND (?='' OR CLIRFC LIKE CONCAT(?,'%'))${scope.condition}
+       AND (?='' OR (UPPER(CLICOD)>=UPPER(?) AND UPPER(CLICOD)<=CONCAT(UPPER(?),'ZZZZZZZZZZZZ')))
+       AND (?='' OR UPPER(CLINOM) LIKE CONCAT('%',UPPER(?),'%'))
+       AND (?='' OR UPPER(CLIRFC) LIKE CONCAT(UPPER(?),'%'))${scope.condition}
        ORDER BY CLICOD,FCLI.CLISEQ LIMIT ?`,
       [code, code, code, name, name, taxId, taxId, ...scope.values, limit]);
+    const rows = history.map(row => historyNumbers(row, ['id']));
     const local = (await allClientCatalogRecords()).filter(record => customerAllowed(record.document.id));
     if (!local.length) return rows;
     const records = new Map(local.map((record) => [record.document.id, record]));
@@ -168,7 +183,7 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     code = normalizeOrderWarehouse(code);
     if (code !== supportedWarehouse) throw fail('La captura de pedidos está habilitada sólo para el almacén 01 México');
     const [rows] = await queryEffectiveCatalog<Row<{ code: string }>[]>(
-      "SELECT CATALM AS code FROM {{FALMCAT}} WHERE CATALM=? AND CATTIPO='' AND CATMULTICIA IN (0,1) LIMIT 1", [code], db);
+      "SELECT CATALM AS code FROM {{FALMCAT}} WHERE CATALM=? AND TRIM(CATTIPO)='' AND CATMULTICIA IN (0,1) LIMIT 1", [code], db, db === legacyMysqlPool);
     if (!rows[0]) throw new NotFoundError('Almacén');
     return code;
   }
@@ -178,10 +193,10 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     const [options, titles] = await Promise.all([
       queryEffectiveCatalog<Row<{ position: string; code: string; description: string }>[]>(
         `SELECT FAMT AS position,FAMNUM AS code,FAMDESCR AS description FROM {{FFAM}}
-         WHERE FAMT BETWEEN '1' AND '9' ORDER BY FAMT,FAMNUM`,
+         WHERE FAMT BETWEEN '1' AND '9' ORDER BY FAMT,FAMNUM`, [], legacyMysqlPool, true,
       ),
-      legacyMysqlPool.execute<Row<Record<string, string>>[]>(
-        `SELECT ${positions.map((position) => `CIAFAMPAR${position}`).join(',')} FROM FCIA WHERE CIASEQ=1`,
+      readHistory<Row<Record<string, string>>>(
+        `SELECT ${positions.map((position) => `CIAFAMPAR${position} AS "CIAFAMPAR${position}"`).join(',')} FROM FCIA WHERE CIASEQ=1`,
       ),
     ]);
     let start = 0;
@@ -190,7 +205,7 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
       const group = options[0].filter((row) => Number(row.position) === position);
       const width = group[1]?.code.trim().length ?? 0;
       if (start < 13 && width > 0) {
-        families.push({ position, label: titles[0][0]?.[`CIAFAMPAR${position}`]?.trim() || `Familia ${position}`,
+        families.push({ position, label: titles[0]?.[`CIAFAMPAR${position}`]?.trim() || `Familia ${position}`,
           start, width, options: group.map(({ code, description }) => ({ code: code.trim(), description: description.trim() })) });
       }
       start += width;
@@ -208,23 +223,24 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     const { exactCode, codePrefix } = criteria;
     const familyMask = criteria.familyPattern?.toUpperCase();
     const familyPattern = criteria.familyPattern?.replace(/[\\%_]/g, '\\$&').replace(/\*/g, '_');
-    const [rows] = await legacyMysqlPool.execute<Row<CaptureProductMatch>[]>(
-      `SELECT FINV.ISEQ AS id,FINV.ICOD AS code,FINV.IDESCR AS description,
-       (FALM.ALMCANT-FALM.ALMASIGNADO) AS available,FINV.ILISTA1 AS price,FINV.IMONEDA1 AS currencyId,
-       FALM.ALMNUM AS warehouse,FINV.IFAM AS family,FINV.IFAM1 AS secondaryFamily,
-       CAST(NULLIF(FINV.IPROXRECEP,'1900-12-31') AS DATE) AS nextReceipt,FINV.ICODPRV AS supplierCode
+    const history = await readHistory<Row<CaptureProductMatch>>(
+      `SELECT FINV.ISEQ AS id,TRIM(FINV.ICOD) AS code,FINV.IDESCR AS description,
+       (FALM.ALMCANT-FALM.ALMASIGNADO) AS available,FINV.ILISTA1 AS price,FINV.IMONEDA1 AS "currencyId",
+       FALM.ALMNUM AS warehouse,FINV.IFAM AS family,FINV.IFAM1 AS "secondaryFamily",
+       ${captureHistoryDate('FINV.IPROXRECEP')} AS "nextReceipt",FINV.ICODPRV AS "supplierCode"
        FROM FINV INNER JOIN FALM ON FALM.ISEQ=FINV.ISEQ
-       WHERE FALM.ALMNUM=? AND FINV.IBAJA='1900-12-31'
+       WHERE ${captureCode('FALM.ALMNUM')}=? AND FINV.IBAJA='1900-12-31'
        AND (?='' OR UPPER(FINV.ICOD) LIKE CONCAT(UPPER(?),'%') OR UPPER(FINV.IEAN) LIKE CONCAT(UPPER(?),'%'))
        AND (?='' OR UPPER(FINV.IDESCR) LIKE CONCAT('%',UPPER(?),'%'))
-       AND (?='' OR FINV.ICODPRV LIKE CONCAT(?,'%'))
+       AND (?='' OR FINV.ICODPRV LIKE CONCAT(${captureTextParameter()},'%'))
        ${familyPattern ? "AND RPAD(COALESCE(FINV.IFAM,''),13,' ') LIKE ? AND (FINV.ICOLOR='' OR FINV.ITIPO<>1)" : ''}
-       ${exactCode ? 'AND FINV.ICOD=?' : ''}
+       ${exactCode ? `AND ${captureCode('FINV.ICOD')}=?` : ''}
        ${codePrefix ? 'AND LEFT(FINV.ICOD,CHAR_LENGTH(?))=?' : ''}
        ORDER BY FINV.ICOD,FINV.ISEQ LIMIT ?`,
       [warehouse, code, code, code, description, description, supplierCode, supplierCode,
         ...(familyPattern ? [familyPattern] : []), ...(exactCode ? [exactCode] : []),
         ...(codePrefix ? [codePrefix, codePrefix] : []), limit]);
+    const rows = history.map(row => historyNumbers(row, ['id', 'currencyId']));
     const [current, changed] = await Promise.all([
       catalogProductsById(rows.map(({ id }) => id)),
       supplierCode || familyPattern || exactCode || codePrefix ? [] : searchChangedCatalogProducts(code, description, limit),
@@ -258,10 +274,10 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
       const currency = document.prices.sale[0].currencyId;
       if (currency !== 1 && currency !== 2) continue;
       if (!isNewCatalogProduct(document.id)) {
-        const [rows] = await legacyMysqlPool.execute<Row<Pick<CaptureProductMatch, 'available' | 'secondaryFamily' | 'nextReceipt' | 'supplierCode'>>[]>(
-          `SELECT (a.ALMCANT-a.ALMASIGNADO) AS available, i.IFAM1 AS secondaryFamily,
-             CAST(NULLIF(i.IPROXRECEP,'1900-12-31') AS DATE) AS nextReceipt,i.ICODPRV AS supplierCode
-           FROM FINV i JOIN FALM a ON a.ISEQ=i.ISEQ AND a.ALMNUM=? WHERE i.ISEQ=? LIMIT 1`, [warehouse, document.id],
+        const rows = await readHistory<Row<Pick<CaptureProductMatch, 'available' | 'secondaryFamily' | 'nextReceipt' | 'supplierCode'>>>(
+          `SELECT (a.ALMCANT-a.ALMASIGNADO) AS available, i.IFAM1 AS "secondaryFamily",
+             ${captureHistoryDate('i.IPROXRECEP')} AS "nextReceipt",i.ICODPRV AS "supplierCode"
+           FROM FINV i JOIN FALM a ON a.ISEQ=i.ISEQ AND TRIM(a.ALMNUM)=? WHERE i.ISEQ=? LIMIT 1`, [warehouse, document.id],
         );
         if (!rows[0]) continue;
         matches.set(document.id, { ...rows[0], id: document.id, code: document.code, description: document.description,
@@ -286,23 +302,23 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     const selected = await catalogProductByIdentifier(identifier, true);
     if (selected?.deleted || selected?.document.isActive === false) throw new NotFoundError('Producto');
     // Adaptada de 07-PRODUCT: OMNIS intenta IEAN antes de ICOD y luego consulta FALM para el almacén activo.
-    const [eanMatches] = selected ? [[]] : await db.execute<Row<{code: string}>[]>(
-      `SELECT FINV.ICOD AS code FROM FINV
+    const [eanMatches] = selected ? [[]] : await readCaptureRows<Row<{code: string}>>(db,
+      `SELECT TRIM(FINV.ICOD) AS code FROM FINV
        INNER JOIN FALM ON FALM.ISEQ=FINV.ISEQ
-       WHERE UPPER(FINV.IEAN)=UPPER(?) AND FALM.ALMNUM=?
+       WHERE UPPER(FINV.IEAN)=UPPER(?) AND ${captureCode('FALM.ALMNUM')}=?
        ORDER BY FINV.ISEQ LIMIT 1`, [identifier, warehouse]);
     const code = eanMatches[0]?.code ?? identifier;
     // Proyección explícita de la consulta posterior por ICOD. SKU y serie siguen pendientes.
     const isNew = selected ? isNewCatalogProduct(selected.document.id) : false;
     if (isNew) await this.warehouse(db, warehouse);
     const [rows] = isNew ? [[]] : await queryEffectiveCatalog<Row<Omit<CaptureProduct, 'taxPercentage' | 'stock' | 'assigned' | 'available' | 'cost' | 'costCurrencyId'> & { taxCode: number; family: string; pesoCost: number; dollarCost: number }>[]>(
-      `SELECT FINV.ISEQ AS id,ICOD AS code,IDESCR AS description,COALESCE(NULLIF(UCOD,''),IUM) AS unit,
-       ILISTA1 AS price,IMONEDA1 AS currencyId,ILISTA5 AS pesoCost,ILISTA6 AS dollarCost,
-       IPORCIVA AS taxCode,IPORCIEPES AS excisePercentage,
+      `SELECT FINV.ISEQ AS id,TRIM(ICOD) AS code,IDESCR AS description,COALESCE(NULLIF(UCOD,''),IUM) AS unit,
+       ILISTA1 AS price,IMONEDA1 AS "currencyId",ILISTA5 AS "pesoCost",ILISTA6 AS "dollarCost",
+       IPORCIVA AS "taxCode",IPORCIEPES AS "excisePercentage",
        IPESO AS weight,IVOLUMEN AS volume,IFAM AS family
        FROM FINV LEFT JOIN {{FUNIDAD!}} ON FINV.USEQ=FUNIDAD.USEQ
-       WHERE ${selected ? 'FINV.ISEQ=?' : 'UPPER(ICOD)=UPPER(?)'} ORDER BY FINV.ISEQ LIMIT 1`, [selected?.document.id ?? code], db);
-    const original = rows[0];
+       WHERE ${selected ? 'FINV.ISEQ=?' : 'UPPER(TRIM(ICOD))=UPPER(?)'} ORDER BY FINV.ISEQ LIMIT 1`, [selected?.document.id ?? code], db, db === legacyMysqlPool);
+    const original = rows[0] && historyNumbers(rows[0], ['id']);
     const reference = selected ?? (original ? (await catalogProductsById([original.id])).get(original.id) : undefined);
     if (reference?.deleted || reference?.document.isActive === false
       || (original && !selected && reference && reference.document.code !== original.code)) throw new NotFoundError('Producto');
@@ -324,11 +340,11 @@ export class LegacyMysqlOrderCaptureDataSource implements OrderCaptureDataSource
     const oldCode = original?.code ?? p.code;
     const discountKeys = [`${customerCode}+${p.code}`,`${customerCode}+${p.family}`,`*+${p.code}`,`${customerCode}+*`];
     if (oldCode !== p.code) discountKeys.push(`${customerCode}+${oldCode}`, `*+${oldCode}`);
-    const [discounts] = await db.execute<Row<{id: number}>[]>(
+    const [discounts] = await readCaptureRows<Row<{id: number}>>(db,
       `SELECT DESSEQ AS id FROM FDESCTOS WHERE DESKEY IN (${discountKeys.map(() => '?').join(',')}) ORDER BY DESSEQ LIMIT 1`,
       discountKeys);
     if (discounts.length) throw fail('Este cliente/producto tiene reglas de descuento comercial que aún requieren validar en PROSCAI');
-    const [stock] = isNew ? [[{ stock: 0, assigned: 0 }]] : await db.execute<Row<{ stock: number; assigned: number }>[]>(
+    const [stock] = isNew ? [[{ stock: 0, assigned: 0 }]] : await readCaptureRows<Row<{ stock: number; assigned: number }>>(db,
       'SELECT ALMCANT AS stock,ALMASIGNADO AS assigned FROM FALM WHERE ALMKEY=? LIMIT 1', [oldCode.padEnd(13, ' ') + warehouse]);
     if (!stock[0]) throw new NotFoundError('Producto en el almacén activo');
     const currencyId = Number(p.currencyId) as 1 | 2;

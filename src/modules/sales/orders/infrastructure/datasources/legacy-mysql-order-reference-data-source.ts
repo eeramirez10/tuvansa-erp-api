@@ -1,7 +1,7 @@
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2';
 import { env } from '../../../../../config/env.js';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { orderNumberPattern, type OrderNumberSeries } from '../../domain/entities/order-number-series.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
@@ -38,10 +38,10 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
       code: string; description: string; counter: number; width: number; taxPercentage: number;
     })[]>(
-      `SELECT TICLA AS code,TIDESCR AS description,TINUM AS counter,TICEROS AS width,TIIVA0 AS taxPercentage
+      `SELECT TICLA AS code,TIDESCR AS description,TINUM AS counter,TICEROS AS width,TIIVA0 AS "taxPercentage"
        FROM {{FTIPMV}} mt WHERE TIMULTICIA IN (0,?) AND TIMODULO=3 AND TICLA=?
        ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`,
-      [companyId, orderType], { company: companyId, modules: [3], codes: [orderType] },
+      [companyId, orderType], { company: companyId, modules: [3], codes: [orderType] }, true,
     );
     if (!orderType || !movement) throw new ConflictError(
       `El tipo de pedido ${orderType || '(sin clave)'} no está configurado en el catálogo para esta multicía.`, 'ORDER_MOVEMENT_MISSING');
@@ -60,12 +60,13 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       throw new ConflictError('El tipo de movimiento web requiere un IVA válido.', 'ORDER_MOVEMENT_TAX_INVALID');
     }
     const series = { code, description: movement.description, taxPercentage, digits };
+    const regexOperator = usePostgresHistory() ? '~' : 'REGEXP';
     if (pilotCode) {
       // Derivada: la serie del piloto se crea en el catálogo web y debe ser exclusiva.
-      const [[collision]] = await legacyMysqlPool.execute<RowDataPacket[]>(
+      const [collision] = await readHistory<RowDataPacket>(
         `SELECT 1 FROM FTIPMV WHERE UPPER(TRIM(TICLA))=?
          UNION ALL SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND UPPER(TRIM(CATMCIATMP))=?
-         UNION ALL SELECT 1 FROM FPENC WHERE PENUM LIKE ? AND PENUM REGEXP ? LIMIT 1`,
+         UNION ALL SELECT 1 FROM FPENC WHERE PENUM LIKE ? AND PENUM ${regexOperator} ? LIMIT 1`,
         [code, code, `${code}%`, `^${code}[0-9]+$`],
       );
       if (collision) throw this.seriesInUse();
@@ -77,8 +78,8 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     }
 
     // Derivada. PENUM es un identificador compartido, incluso para folios históricos de otra compañía.
-    const [[historical]] = await legacyMysqlPool.execute<(RowDataPacket & { number: string })[]>(
-      'SELECT PENUM AS number FROM FPENC WHERE PENUM LIKE ? AND PENUM REGEXP ? ORDER BY PENUM DESC LIMIT 1',
+    const [historical] = await readHistory<{ number: string }>(
+      `SELECT PENUM AS number FROM FPENC WHERE PENUM LIKE ? AND PENUM ${regexOperator} ? ORDER BY PENUM DESC LIMIT 1`,
       [`${code}%`, orderNumberPattern(code, digits)],
     );
     const lastNumber = Math.max(counter, historical ? Number(historical.number.slice(code.length)) : 0);
@@ -102,25 +103,28 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     if (client && !client.legacy) return client.blocked === false || client.document.isActive;
 
     // Derivada: mismos criterios de elegibilidad que en la captura de pedidos.
-    type CustomerRow = RowDataPacket & { active: number; restrictedToPos: number };
-    const [[customer]] = await legacyMysqlPool.execute<CustomerRow[]>(
-      "SELECT CLIBAJA='1900-12-31' AS active, CLISOLOPOS=2 AS restrictedToPos FROM FCLI WHERE CLISEQ=?",
+    const [customer] = await readHistory<{ active: number | boolean; restrictedToPos: number | boolean }>(
+      `SELECT CLIBAJA='1900-12-31' AS active, CLISOLOPOS=2 AS "restrictedToPos" FROM FCLI WHERE CLISEQ=?`,
       [id],
     );
     return !!customer && !customer.restrictedToPos && (client?.blocked === false || Boolean(customer.active));
   }
   async authorizationCosts(productIds: number[]): Promise<ReadonlyMap<number, OrderAuthorizationCost>> {
     if (!productIds.length) return new Map();
-    type CostRow = RowDataPacket & { id: number; currency: number; pesoCost: number | null; dollarCost: number | null };
+    type CostRow = { id: number; currency: number; pesoCost: number | string | null; dollarCost: number | string | null };
     // Derivada: consulta en lote de las mismas listas de costo que usa Captura.
-    const [[rows], catalog] = await Promise.all([
-      legacyMysqlPool.query<CostRow[]>(
-        'SELECT ISEQ AS id, IMONEDA1 AS currency, ILISTA5 AS pesoCost, ILISTA6 AS dollarCost FROM FINV WHERE ISEQ IN (?)',
-        [productIds],
+    const [rows, catalog] = await Promise.all([
+      readHistory<CostRow>(
+        `SELECT ISEQ AS id, IMONEDA1 AS currency, ILISTA5 AS "pesoCost", ILISTA6 AS "dollarCost"
+         FROM FINV WHERE ISEQ IN (${productIds.map(() => '?').join(',')})`,
+        productIds,
       ),
       catalogProductsById(productIds),
     ]);
-    const legacy = new Map(rows.map((row) => [row.id, row]));
+    const legacy = new Map(rows.map(source => {
+      const row = historyNumbers(source, ['id', 'currency']);
+      return [row.id, row];
+    }));
     const costs = new Map<number, OrderAuthorizationCost>();
     for (const id of productIds) {
       const reference = catalog.get(id);
@@ -129,16 +133,17 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       const prices = reference && (reference.revision > 0 || !base) ? reference.document.prices : undefined;
       const currency = prices?.sale[0]?.currencyId ?? base?.currency;
       if (currency !== 1 && currency !== 2) continue;
-      const cost = currency === 1 ? (prices ? prices.costs.last : base?.pesoCost)
+      const value = currency === 1 ? (prices ? prices.costs.last : base?.pesoCost)
         : (prices ? prices.costs.previous : base?.dollarCost);
-      if (cost != null && Number.isFinite(cost) && cost >= 0) costs.set(id, { cost, costCurrencyId: currency });
+      const cost = Number(value);
+      if (value != null && Number.isFinite(cost) && cost >= 0) costs.set(id, { cost, costCurrencyId: currency });
     }
     return costs;
   }
   async customerById(id: number) {
     const record = await clientCatalogRecord(id);
     if (record) return this.customer(record.document.code);
-    const [rows] = await legacyMysqlPool.execute<(RowDataPacket & {code:string})[]>('SELECT CLICOD AS code FROM FCLI WHERE CLISEQ=? LIMIT 1',[id]);
+    const rows = await readHistory<{ code: string }>('SELECT TRIM(CLICOD) AS code FROM FCLI WHERE CLISEQ=? LIMIT 1', [id]);
     if (!rows[0]) throw new NotFoundError('Cliente');
     return this.customer(rows[0].code);
   }
@@ -146,12 +151,12 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     const product = (await catalogProductsById([id])).get(id);
     if (product?.deleted || product?.document.isActive === false) throw new NotFoundError('Producto');
     if (product) return product.document.code;
-    const [rows] = await legacyMysqlPool.execute<(RowDataPacket & {code:string})[]>('SELECT ICOD AS code FROM FINV WHERE ISEQ=? LIMIT 1',[id]);
+    const rows = await readHistory<{ code: string }>('SELECT TRIM(ICOD) AS code FROM FINV WHERE ISEQ=? LIMIT 1', [id]);
     if (!rows[0]) throw new NotFoundError('Producto');
     return rows[0].code;
   }
   async hasInvoices(number: string) {
-    const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>('SELECT DSEQ FROM FDOC WHERE DREFER=? AND DEST=0 LIMIT 1',[number]);
+    const rows = await readHistory('SELECT DSEQ FROM FDOC WHERE DREFER=? AND DEST=0 LIMIT 1', [number]);
     return rows.length > 0;
   }
 }

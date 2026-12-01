@@ -272,8 +272,8 @@ describe('Alta de pedidos capturada', () => {
       .mockResolvedValueOnce([[{stock:5,assigned:1}]]);
     await expect(new LegacyMysqlOrderCaptureDataSource().product('01300958','01','P','000001'))
       .resolves.toMatchObject({currencyId:2,cost:40,costCurrencyId:2});
-    expect(pool.execute.mock.calls[2]?.[0]).toContain('ILISTA5 AS pesoCost');
-    expect(pool.execute.mock.calls[2]?.[0]).toContain('ILISTA6 AS dollarCost');
+    expect(pool.execute.mock.calls[2]?.[0]).toContain('ILISTA5 AS "pesoCost"');
+    expect(pool.execute.mock.calls[2]?.[0]).toContain('ILISTA6 AS "dollarCost"');
   });
   it('resuelve IEAN sin distinguir mayúsculas y continúa con el ICOD canónico', async () => {
     const eanProduct = { ...product, id:13268, code:'01300938' };

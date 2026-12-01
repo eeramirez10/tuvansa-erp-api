@@ -42,7 +42,7 @@ vi.mock('../src/shared/infrastructure/database/legacy-mysql-pool.js', () => ({
     if (sql.includes('AS onHand') && sql.includes('FROM FINV I LEFT JOIN FALM')) {
       return [[{ productId: 7, unit: 'PZ', onHand: 20, assigned: 0 }], []];
     }
-    if (sql.includes('fe.TICLA=fa.TICONVERTIR') && sql.startsWith('SELECT')) {
+    if (sql.includes('TRIM(fe.TICLA)=TRIM(fa.TICONVERTIR)') && sql.startsWith('SELECT')) {
       const convertTo = sql.includes('edits.TICONVERTIR') ? values?.[4] : 'FE';
       return [runtime.enabled && convertTo === 'FE' ? [runtime.fiscal ?? { fiscalStart: null, fiscalEnd: null }] : [], []];
     }

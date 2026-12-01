@@ -1,5 +1,6 @@
 import { PGlite } from '@electric-sql/pglite';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { env } from '../src/config/env.js';
 import { ClientMovement } from '../src/modules/accounts-receivable/clients/domain/entities/client-movement.js';
 import {
   ClientBalanceWithSalesRemissionsDataSource, ClientMovementsWithSalesRemissionsDataSource, salesRemissionCustomerTotals,
@@ -7,10 +8,12 @@ import {
 import { salesRemissionsOutstanding } from '../src/modules/accounts-receivable/clients/infrastructure/datasources/customer-collections-reads.js';
 import { LegacyMysqlClientBalanceDataSource } from '../src/modules/accounts-receivable/clients/infrastructure/datasources/legacy-mysql-client-balance-data-source.js';
 import { LegacyMysqlClientMovementsDataSource } from '../src/modules/accounts-receivable/clients/infrastructure/datasources/legacy-mysql-client-movements-data-source.js';
-import type { PostgresClient } from '../src/shared/infrastructure/database/postgres-pool.js';
+import type { PostgresClient, PostgresConnectionFactory } from '../src/shared/infrastructure/database/postgres-pool.js';
 
 const fixture = vi.hoisted(() => ({
   mysql: vi.fn(),
+  history: vi.fn<PostgresConnectionFactory>(),
+  postgresHistory: false,
   readRemissions: vi.fn(),
   client: { id: 17, code: 'C017', name: 'Cliente de prueba', currentBalance: 175 },
   canceled: { invoiceId: 26, customerId: 17, number: 'FA0001', orderNumber: 'P001', amount: 100, userId: 3,
@@ -19,6 +22,13 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/shared/infrastructure/database/legacy-mysql-pool.js', () => ({ legacyMysqlPool: { execute: fixture.mysql } }));
+vi.mock('../src/config/env.js', async (importOriginal) => {
+  const { env: actualEnv } = await importOriginal<{ env: typeof env }>();
+  return { env: { ...actualEnv, get ERP_HISTORY_SOURCE() { return fixture.postgresHistory ? 'postgres' : 'mysql'; } } };
+});
+vi.mock('../src/shared/infrastructure/database/postgres-pool.js', async (importOriginal) => ({
+  ...await importOriginal<object>(), connectPostgres: fixture.history,
+}));
 vi.mock('../src/modules/accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js', () => ({
   clientCatalogRecord: async () => null,
 }));
@@ -26,7 +36,52 @@ vi.mock('../src/modules/sales/invoicing/infrastructure/datasources/postgres-sale
   readSalesRemissions: fixture.readRemissions,
 }));
 
-afterEach(() => vi.resetAllMocks());
+afterEach(() => {
+  fixture.postgresHistory = false;
+  vi.resetAllMocks();
+});
+
+it('reads and adjusts native Mexican charges in PostgreSQL without using MySQL', async () => {
+  const db = new PGlite();
+  try {
+    fixture.postgresHistory = true;
+    fixture.history.mockResolvedValue({
+      query<T extends object>(sql: string, values?: unknown[]) { return db.query<T>(sql, values); },
+      release() {},
+    });
+    await db.exec(`
+      CREATE SCHEMA omnis_history;
+      CREATE TABLE omnis_history.fcli (cliseq numeric, clicod text, clinom text, clisact numeric);
+      INSERT INTO omnis_history.fcli VALUES (17, 'C017 ', 'Cliente de prueba', 175.50);
+      CREATE TABLE omnis_history.fdoc (
+        dseq numeric, cliseq numeric, dmulticia numeric, dest numeric, descxc numeric, dnum text,
+        dfecha text, dvence text, dcant numeric, dcantf numeric, dmoneda numeric, dtipoc numeric, drefer text,
+        dfechaprogr text, dsucursal numeric, dtalon text, dfechatalon text, dreferellos text,
+        dotrostxt text, dstatus text, dpar0 text
+      );
+      INSERT INTO omnis_history.fdoc
+        (dseq, cliseq, dmulticia, dest, descxc, dnum, dfecha, dvence, dcant, dcantf, dmoneda, dtipoc, dsucursal, dfechatalon)
+      VALUES
+        (26, 17, 1, 0, 1, 'FA0001', '2025-01-01', '2025-02-01', 100, 100, 1, 1, 0, '1900-12-31 00:00:00'),
+        (27, 17, 1, 0, 1, 'FA0002', '2025-01-01', '0000-00-00', 75.50, 75.50, 1, 1, 0, '2025-03-05 16:20:10'),
+        (28, 17, 2, 0, 1, 'FA0003', '2025-01-01', '2025-02-01', 200, 200, 1, 1, 0, '1900-12-31 00:00:00');
+    `);
+    const source = new LegacyMysqlClientBalanceDataSource();
+    const result = await source.searchByClient(
+      { clientId: 17, query: 'FA0002', dueStatus: 'all', offset: 0, limit: 10 }, [26], new Map([[27, -5.50]]),
+    );
+    expect(result).toMatchObject({
+      client: { id: 17, code: 'C017', currentBalance: 175.50 },
+      summary: { totalBalance: 70, documentCount: 1 },
+      total: 1,
+    });
+    expect(result?.items.map(item => item.toPrimitives())).toMatchObject([{
+      id: 27, number: 'FA0002', dueDate: '0000-00-00', daysOverdue: 0, amountInBaseCurrency: 70,
+      currency: { id: 1, name: 'PESOS' }, branchId: null, deliveryReceiptDate: '2025-03-05',
+    }]);
+    expect(fixture.mysql).not.toHaveBeenCalled();
+  } finally { await db.close(); }
+}, 15_000);
 
 it('excludes the exact DSEQ from Saldo across the page, matched total and unfiltered summaries', async () => {
   fixture.readRemissions.mockImplementation(async (fallback: unknown) => Array.isArray(fallback) ? [fixture.canceled] : fallback);

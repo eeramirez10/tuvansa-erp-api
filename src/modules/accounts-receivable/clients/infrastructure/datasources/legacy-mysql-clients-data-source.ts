@@ -1,3 +1,4 @@
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { customerSql } from '../../../../../shared/infrastructure/http/customer-scope.js';
@@ -74,54 +75,62 @@ interface ExistsRow extends RowDataPacket {
   found: number;
 }
 
+const clientDate = (column: string) => usePostgresHistory()
+  ? "NULLIF(" + column + ", '1900-12-31')"
+  : "CAST(NULLIF(" + column + ", '1900-12-31') AS DATE)";
+
 const selectClientFields = `
   CLISEQ AS id,
-  CLICOD AS code,
+  TRIM(CLICOD) AS code,
   CLINOM AS name,
-  CAST(NULLIF(CLIBAJA, '1900-12-31') AS DATE) AS deactivatedAt,
+  ${clientDate('CLIBAJA')} AS "deactivatedAt",
   CLIDIR AS street,
-  CLINUMEXT AS exteriorNumber,
-  CLINUMINT AS interiorNumber,
+  CLINUMEXT AS "exteriorNumber",
+  CLINUMINT AS "interiorNumber",
   CLICOLONIA AS neighborhood,
   CLIDELEGACION AS borough,
   CLICD AS city,
   CLIEDO AS state,
-  CLICP AS postalCode,
-  CLIPAIS AS countryCode,
-  CLICONT AS contactName,
+  CLICP AS "postalCode",
+  CLIPAIS AS "countryCode",
+  CLICONT AS "contactName",
   CLITEL AS phones,
   CLIFAX AS fax,
   CLITEL3 AS email,
   CLITEL4 AS website,
-  CLIRFC AS taxId,
+  CLIRFC AS "taxId",
   CLICURP AS curp,
   CLISUCURSAL AS branch,
-  CLICTA AS accountingAccount,
-  CLIEVENTOS AS eventsMarker,
-  CLISTA AS priceList,
+  CLICTA AS "accountingAccount",
+  CLIEVENTOS AS "eventsMarker",
+  CLISTA AS "priceList",
   CLIDESC10 AS discount1,
   CLIDESC20 AS discount2,
   CLIDESC30 AS discount3,
-  CLIPLAZO0 AS paymentTermDays,
-  CLICREDIT AS creditLimit,
-  CAST(NULLIF(CLIVIGENCIACRED, '1900-12-31') AS DATE) AS creditExpiresAt,
-  CLIDIREV AS reviewDay,
-  CLIHORAREV AS reviewTime,
-  CLIDIPAGO AS paymentDay,
-  CLIHORAPAG AS paymentTime,
-  CLIAPLICAR AS applyToClientCode,
-  CLIPLAZOREV AS reviewStartsFromInvoice,
-  CLIPLAZOR AS actualPaymentTermDays,
-  CLISANT AS previousBalance,
-  CLISACT AS currentBalance,
-  CLIACUMULADO AS accumulatedSales,
-  CAST(NULLIF(CLIULTCOM, '1900-12-31') AS DATE) AS lastPurchaseAt,
-  CAST(NULLIF(CLIULTPAG, '1900-12-31') AS DATE) AS lastPaymentAt,
-  CAST(NULLIF(CLIULTPED, '1900-12-31') AS DATE) AS lastOrderAt,
-  CAST(NULLIF(CLIALTA, '1900-12-31') AS DATE) AS createdAt
+  CLIPLAZO0 AS "paymentTermDays",
+  CLICREDIT AS "creditLimit",
+  ${clientDate('CLIVIGENCIACRED')} AS "creditExpiresAt",
+  CLIDIREV AS "reviewDay",
+  CLIHORAREV AS "reviewTime",
+  CLIDIPAGO AS "paymentDay",
+  CLIHORAPAG AS "paymentTime",
+  CLIAPLICAR AS "applyToClientCode",
+  CLIPLAZOREV AS "reviewStartsFromInvoice",
+  CLIPLAZOR AS "actualPaymentTermDays",
+  CLISANT AS "previousBalance",
+  CLISACT AS "currentBalance",
+  CLIACUMULADO AS "accumulatedSales",
+  ${clientDate('CLIULTCOM')} AS "lastPurchaseAt",
+  ${clientDate('CLIULTPAG')} AS "lastPaymentAt",
+  ${clientDate('CLIULTPED')} AS "lastOrderAt",
+  ${clientDate('CLIALTA')} AS "createdAt"
 `;
 
-const toClient = (row: ClientRow): Client => {
+const toClient = (fields: ClientRow): Client => {
+  const row = historyNumbers(fields, [
+    'id', 'priceList', 'discount1', 'discount2', 'discount3', 'paymentTermDays', 'creditLimit',
+    'reviewStartsFromInvoice', 'actualPaymentTermDays', 'previousBalance', 'currentBalance', 'accumulatedSales',
+  ]);
   const props: ClientProps = {
     id: row.id,
     code: row.code,
@@ -264,13 +273,13 @@ const excludeIds = (ids: number[]) => ids.length ? ` AND FCLI.CLISEQ NOT IN (${i
 export class LegacyMysqlClientsDataSource implements ClientsDataSource {
   async findByIds(ids: number[]): Promise<Map<number, Client>> {
     if (!ids.length) return new Map();
-    const [rows] = await legacyMysqlPool.execute<ClientRow[]>(`SELECT ${selectClientFields} FROM fcli
+    const rows = await readHistory<ClientRow>(`SELECT ${selectClientFields} FROM fcli
        WHERE CLISEQ IN (${ids.map(() => '?').join(',')})`, ids);
     return new Map(rows.map((row) => [Number(row.id), toClient(row)]));
   }
 
   async findById(clientId: number): Promise<Client | null> {
-    const [rows] = await legacyMysqlPool.execute<ClientRow[]>(
+    const rows = await readHistory<ClientRow>(
       `SELECT ${selectClientFields} FROM fcli WHERE CLISEQ = ? LIMIT 1`,
       [clientId],
     );
@@ -283,7 +292,7 @@ export class LegacyMysqlClientsDataSource implements ClientsDataSource {
 
   async findFirstActiveExcluding(ids: number[]): Promise<Client | null> {
     const scope = customerSql('CLISEQ');
-    const [rows] = await legacyMysqlPool.execute<ClientRow[]>(
+    const rows = await readHistory<ClientRow>(
       `SELECT ${selectClientFields}
        FROM fcli
        WHERE CLIBAJA = '1900-12-31'${excludeIds(ids)}${scope.condition}
@@ -299,24 +308,24 @@ export class LegacyMysqlClientsDataSource implements ClientsDataSource {
   async searchExcluding(criteria: ClientSearchCriteria, ids: number[]): Promise<ClientSearchResult> {
     const searchCondition = criteria.query === undefined
       ? ''
-      : ' AND (CLICOD LIKE ? OR CLINOM LIKE ? OR CLIRFC LIKE ?)';
+      : ' AND (UPPER(CLICOD) LIKE UPPER(?) OR UPPER(CLINOM) LIKE UPPER(?) OR UPPER(CLIRFC) LIKE UPPER(?))';
     const scope = customerSql('CLISEQ');
     const where = `1 = 1${statusCondition(criteria.status)}${searchCondition}${excludeIds(ids)}${scope.condition}`;
     const searchValue = criteria.query === undefined ? [] : Array(3).fill(`%${criteria.query}%`);
     const parameters = [...searchValue, ...ids, ...scope.values];
 
-    const [rows] = await legacyMysqlPool.execute<ClientRow[]>(
-      `SELECT ${selectClientFields} FROM fcli WHERE ${where} ORDER BY CLICOD LIMIT ? OFFSET ?`,
+    const rows = await readHistory<ClientRow>(
+      `SELECT ${selectClientFields} FROM fcli WHERE ${where} ORDER BY CLICOD, CLISEQ LIMIT ? OFFSET ?`,
       [...parameters, criteria.limit, criteria.offset],
     );
-    const [countRows] = await legacyMysqlPool.execute<CountRow[]>(
+    const countRows = await readHistory<CountRow>(
       `SELECT COUNT(*) AS total FROM fcli WHERE ${where}`,
       parameters,
     );
 
     return {
       items: rows.map(toClient),
-      total: countRows[0]?.total ?? 0,
+      total: Number(countRows[0]?.total ?? 0),
     };
   }
 
@@ -324,7 +333,7 @@ export class LegacyMysqlClientsDataSource implements ClientsDataSource {
     clientId: number,
     direction: ClientNavigationDirection,
   ): Promise<Client | null> {
-    const [currentRows] = await legacyMysqlPool.execute<IdCodeRow[]>(
+    const currentRows = await readHistory<IdCodeRow>(
       'SELECT CLISEQ AS id, CLICOD AS code FROM fcli WHERE CLISEQ = ? LIMIT 1',
       [clientId],
     );
@@ -337,7 +346,7 @@ export class LegacyMysqlClientsDataSource implements ClientsDataSource {
     const scope = customerSql('CLISEQ');
     const operator = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
-    const [rows] = await legacyMysqlPool.execute<ClientRow[]>(
+    const rows = await readHistory<ClientRow>(
       `SELECT ${selectClientFields}
        FROM fcli
        WHERE CLICOD ${operator} ?${excludeIds(ids)}${scope.condition}

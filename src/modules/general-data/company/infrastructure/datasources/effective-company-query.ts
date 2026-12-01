@@ -76,9 +76,9 @@ export async function queryEffectiveCompany<T extends RowDataPacket[]>(source: s
 }
 
 export async function queryEffectiveCompanyMovement<T extends RowDataPacket[]>(
-  source: string, values: ExecuteValues[] = [], scope: MovementReadScope = {},
+  source: string, values: ExecuteValues[] = [], scope: MovementReadScope = {}, supportsPostgres = false,
 ) {
-  const query = await prepareEffectiveCompanyQuery(source, values);
-  return queryEffectiveMovementTypes<T>(query.sql, query.values, scope);
+  const query = await prepareEffectiveCompanyQuery(source, values, supportsPostgres && usePostgresHistory());
+  return queryEffectiveMovementTypes<T>(query.sql, query.values, scope, supportsPostgres);
 }
 

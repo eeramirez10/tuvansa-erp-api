@@ -1,6 +1,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { connectPostgres, postgresConfigured, type PostgresClient } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { isLocalSupplierPaymentId } from '../../../../accounts-payable/suppliers/infrastructure/datasources/postgres-supplier-payments.js';
 import { isLocalCustomerCollectionId } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-customer-collections.js';
@@ -277,13 +278,19 @@ async function policyWithMovements(record: LocalPolicyRecord): Promise<Accountin
   if (record.lines.length === 0) return localPolicy(record);
   const codes = [...new Set(record.lines.map(({ account }) => account))];
   // Derivada. Completa las cuentas de la póliza web con el catálogo de Contabilidad.
-  const [rows] = record.manual ? [[]] : await legacyMysqlPool.query<AccountRow[]>(
-    'SELECT BSEQ AS id, BCOD AS code, BNOMBRE AS name, BTIPO AS type FROM FBENC WHERE BCOD IN (?) ORDER BY BSEQ', [codes],
-  );
+  const rows = record.manual ? [] : usePostgresHistory()
+    ? await readHistory<AccountRow>(
+      `SELECT BSEQ AS id, BCOD AS code, BNOMBRE AS name, BTIPO AS type FROM FBENC
+       WHERE TRIM(BCOD) IN (${codes.map(() => '?').join(',')}) AND BCIA IN (0,?) AND BMULTICIA IN (0,?) ORDER BY BSEQ`,
+      [...codes, record.company, record.company],
+    )
+    : (await legacyMysqlPool.query<AccountRow[]>(
+      'SELECT BSEQ AS id, BCOD AS code, BNOMBRE AS name, BTIPO AS type FROM FBENC WHERE BCOD IN (?) ORDER BY BSEQ', [codes],
+    ))[0];
   const accounts = new Map<string, AccountRow>();
   for (const row of rows) {
     const code = row.code.trim();
-    if (!accounts.has(code)) accounts.set(code, row);
+    if (!accounts.has(code)) accounts.set(code, historyNumbers(row, ['id', 'type']));
   }
   return localPolicy(record, record.lines.map(({ id, account, accountId, accountName, accountType, department, debit, credit, reference, reconciled }, index) => {
     const details = accounts.get(account);

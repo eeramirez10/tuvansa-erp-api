@@ -45,6 +45,14 @@ En **Comportamientos → Recepciones** o **O.C.**, un administrador con `INICIO1
 
 La rutina `MRECEP/35` consulta primero el comportamiento 69. Recepciones conserva la orden si el 69 está activo o el 109 efectivo está activo. Solo ofrece la baja al completar el surtido con ambas reglas inactivas y solicita confirmación. Si falta un valor necesario para decidir, conserva la orden.
 
+## Comportamiento 68 en Recepciones web
+
+| Vista | Etiqueta visible | Marcador | Procedencia | Endpoint | Tablas | Estado |
+| --- | --- | --- | --- | --- | --- | --- |
+| Comportamientos → O.C. y Todos | Recibir ordenes de compra solo confirmadas | `MCOMPORTA/21`, opción 68 | Derivada | `GET /api/general-data/behaviors`, `PATCH /api/general-data/behaviors/68` | `FCIA.CIACOMPORTA`, `tuvansa.receive_confirmed_purchase_order_behavior_audit` | Ajuste web de México |
+
+La consulta devuelve `receiveConfirmedPurchaseOrder` en **O.C.** y **Todos**. El valor inicial tiene revisión 0 y hereda la posición 68 de OMNIS. Un administrador con acceso a Comportamientos puede activar, desactivar o restablecer la herencia. El PATCH recibe `revision` y `override` (verdadero, falso o nulo). Cada cambio registra la revisión, el valor, el usuario y la fecha en PostgreSQL.
+
 ## Evidencia de OMNIS
 
 El export de `MCOMPORTA/21` confirma el acceso `MCIA5`, los filtros y la

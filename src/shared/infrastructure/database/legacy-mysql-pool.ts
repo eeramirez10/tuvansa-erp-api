@@ -1,5 +1,7 @@
 import mysql from 'mysql2/promise';
-import { env } from '../../../config/env.js';
+import { legacyMysqlEnvSchema } from '../../../config/legacy-mysql-env.js';
+
+const env = legacyMysqlEnvSchema.parse(process.env);
 
 const requireValue = (value: string | undefined, variable: string): string => {
   if (value === undefined || value === '') {

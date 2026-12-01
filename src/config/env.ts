@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { legacyMysqlEnvSchema } from './legacy-mysql-env.js';
+import { mexicoPilotSeriesEnv } from './mexico-pilot-series-env.js';
 
 const productPilots = z.string().default('')
   .transform((value) => value.trim() === '' ? [] : value.split(',').map((id) => id.trim()))
@@ -9,9 +11,6 @@ const warehouseCodes = z.string().trim().transform((value) => value.split(',').m
   .pipe(z.array(z.string().regex(/^[A-Z0-9]{1,10}$/)));
 
 const httpsOrigin = z.url({ protocol: /^https$/ }).refine(value => new URL(value).origin === value);
-const omnisSeriesCode = z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default('');
-const omnisLastNumber = z.string().trim().regex(/^[0-9]{0,14}$/).default('')
-  .transform((value) => value === '' ? undefined : Number(value));
 
 const purchaseOrderApprovers = z.string().default('[]').transform((value, ctx): unknown => {
   try { return JSON.parse(value); }
@@ -58,29 +57,15 @@ const envSchema = z.object({
   WEB_SESSION_ORIGIN: z.string().trim().default('').refine((value) => !value || /^https?:\/\/[^/?#]+$/.test(value)),
   WEB_SESSION_CROSS_ORIGIN_PATH: z.string().trim().default('')
     .refine(value => !value || /^(?:\/[a-zA-Z0-9_-]+)+$/.test(value), 'Indica la ruta pública de la API sin barra final.'),
-  MEXICO_WEB_SALES_SERIES: z.string().trim().toUpperCase().regex(/^[A-Z]{0,2}$/).default(''),
-  MEXICO_WEB_SALES_OMNIS_SERIES: omnisSeriesCode,
-  MEXICO_WEB_SALES_OMNIS_LAST_NUMBER: omnisLastNumber,
-  MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES: omnisSeriesCode,
-  MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER: omnisLastNumber,
-  MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES: omnisSeriesCode,
-  MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER: omnisLastNumber,
+  ...mexicoPilotSeriesEnv.shape,
   SALES_ORDER_WAREHOUSES: warehouseCodes.refine((codes) => codes.every((code) => code.length <= 6),
     'Los códigos de almacén de pedidos no pueden exceder seis caracteres.').default(['01']),
   INVENTORY_MOVEMENTS_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
   INVENTORY_CLASSIFICATION_PILOT_PRODUCTS: productPilots,
   INVENTORY_OTHER_DATA_PILOT_PRODUCTS: productPilots,
   INVENTORY_PRODUCT_EDIT_PILOT_PRODUCTS: productPilots,
-  LEGACY_DB_HOST: z.string().min(1).optional(),
-  LEGACY_DB_PORT: z.coerce.number().int().positive().default(3306),
-  LEGACY_DB_USER: z.string().min(1).optional(),
-  LEGACY_DB_PASSWORD: z.string().optional(),
-  LEGACY_DB_NAME: z.string().min(1).optional(),
+  ...legacyMysqlEnvSchema.shape,
   LEGACY_PRODUCT_PHOTOS_DIR: z.string().trim().optional(),
-  LEGACY_DB_SSL: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
 }).refine(({ MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES }) =>
   !MEXICO_WEB_SALES_SERIES || !MEXICO_WEB_SALES_OMNIS_SERIES, {
   path: ['MEXICO_WEB_SALES_OMNIS_SERIES'], message: 'Configura una sola serie para el piloto de Ventas.',

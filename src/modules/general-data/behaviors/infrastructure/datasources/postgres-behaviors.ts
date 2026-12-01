@@ -13,6 +13,11 @@ const settings = {
     table: 'tuvansa.sales_discount_behavior_audit',
     lock: 'mexico-web-sales-discount',
   },
+  receiveConfirmedPurchaseOrder: {
+    migration: 'mexico_web_receive_confirmed_purchase_order_behavior',
+    table: 'tuvansa.receive_confirmed_purchase_order_behavior_audit',
+    lock: 'mexico-web-receive-confirmed-purchase-order',
+  },
   purchaseOrderRetention: {
     migration: 'mexico_web_purchase_order_retention_behavior',
     table: 'tuvansa.purchase_order_retention_behavior_audit',
@@ -67,10 +72,11 @@ class PostgresWebBehavior implements WebBehaviorStore {
     return this.using(client => this.read(client));
   }
 
-  async assertRevision(client: PostgresClient, revision: number) {
+  async assertRevision(client: PostgresClient, revision: number,
+    staleMessage = 'El comportamiento cambió. Vuelve a consultarlo antes de guardar.') {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [this.setting.lock]);
     if ((await this.read(client)).revision !== revision) {
-      throw new ConflictError('El comportamiento cambió. Vuelve a consultarlo antes de guardar.', 'BEHAVIOR_REVISION_CONFLICT');
+      throw new ConflictError(staleMessage, 'BEHAVIOR_REVISION_CONFLICT');
     }
   }
 
@@ -97,4 +103,5 @@ class PostgresWebBehavior implements WebBehaviorStore {
 }
 
 export const salesDiscountBehavior = new PostgresWebBehavior(settings.salesDiscount);
+export const receiveConfirmedPurchaseOrderBehavior = new PostgresWebBehavior(settings.receiveConfirmedPurchaseOrder);
 export const purchaseOrderRetentionBehavior = new PostgresWebBehavior(settings.purchaseOrderRetention);

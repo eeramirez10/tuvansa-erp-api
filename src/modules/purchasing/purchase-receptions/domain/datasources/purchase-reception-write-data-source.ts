@@ -4,6 +4,7 @@ import type { PurchaseOrderProps } from '../../../purchase-orders/domain/entitie
 import type { PurchaseReceptionLine, PurchaseReceptionProps } from '../entities/purchase-reception.js';
 import type { PurchasePedimento } from '../entities/purchase-pedimento.js';
 import type { DocumentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
+import type { WebBehaviorSetting } from '../../../../general-data/behaviors/domain/behavior.js';
 import type {
   PurchaseOrderReceiptEffect, PurchaseOrderReceiptLineInput, PurchaseOrderReceiptPolicy,
 } from '../entities/purchase-reception-order-effect.js';
@@ -28,6 +29,8 @@ export interface PurchaseReceptionWriteContext {
   sourceVersion?: string;
   supplierRevision?: number;
   retentionRevision?: number;
+  confirmationSetting?: WebBehaviorSetting;
+  nativeOrderConfirmation?: string;
   amountInWords?: string | null;
   policy: PurchaseOrderReceiptPolicy;
   warehouses: { code: string; name: string }[];

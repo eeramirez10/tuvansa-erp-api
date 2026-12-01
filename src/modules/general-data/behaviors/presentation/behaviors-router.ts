@@ -6,7 +6,7 @@ import { sessionRequired } from '../../users/infrastructure/postgres-web-access.
 import { noSessionCache, requireSessionOrigin, sessionToken } from '../../users/presentation/web-session-http.js';
 import { readBehaviors } from '../application/read-behaviors.js';
 import {
-  behaviorModules, lineDiscountBehaviorPosition, purchaseOrderRetentionBehaviorPosition,
+  behaviorModules, lineDiscountBehaviorPosition, purchaseOrderRetentionBehaviorPosition, receiveConfirmedPurchaseOrderBehaviorPosition,
   type ReadBehaviorFlags, type WebBehaviorStore,
 } from '../domain/behavior.js';
 
@@ -23,7 +23,8 @@ export function createBehaviorsRouter(
   readFlags: ReadBehaviorFlags,
   salesDiscount?: WebBehaviorStore,
   purchaseOrderRetention?: WebBehaviorStore,
-) {
+  receiveConfirmedPurchaseOrder?: WebBehaviorStore,
+): Router {
   const router = Router();
   router.use(noSessionCache);
   async function requireBehaviorAccess(token: string | undefined) {
@@ -45,11 +46,12 @@ export function createBehaviorsRouter(
       const native = catalog.items.find(item => item.position === position);
       if (store && native) return { ...await store.load(), nativeEnabled: native.enabled, canEdit: user.administrator };
     }
-    const [pilot, retention] = await Promise.all([
+    const [pilot, retention, confirmed] = await Promise.all([
       setting(lineDiscountBehaviorPosition, salesDiscount),
       setting(purchaseOrderRetentionBehaviorPosition, purchaseOrderRetention),
+      setting(receiveConfirmedPurchaseOrderBehaviorPosition, receiveConfirmedPurchaseOrder),
     ]);
-    res.json({ data: { ...catalog, pilot, purchaseOrderRetention: retention } });
+    res.json({ data: { ...catalog, pilot, purchaseOrderRetention: retention, receiveConfirmedPurchaseOrder: confirmed } });
   });
   function registerSetting(position: number, store: WebBehaviorStore) {
     router.patch(`/${position}`, async (req, res) => {
@@ -63,6 +65,7 @@ export function createBehaviorsRouter(
     });
   }
   if (salesDiscount) registerSetting(lineDiscountBehaviorPosition, salesDiscount);
+  if (receiveConfirmedPurchaseOrder) registerSetting(receiveConfirmedPurchaseOrderBehaviorPosition, receiveConfirmedPurchaseOrder);
   if (purchaseOrderRetention) registerSetting(purchaseOrderRetentionBehaviorPosition, purchaseOrderRetention);
   return router;
 }

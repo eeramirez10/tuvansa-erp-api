@@ -81,6 +81,28 @@ en el servidor; no cambia el puerto interno del contenedor.
 
 ## Operación
 
+### Corte de folios del piloto México
+
+1. Confirma con Operación la ventana y las series de **Ventas (Pedidos)**, **Órdenes de compra** y **Recepciones**. Operación debe cerrar la emisión de cada serie en OMNIS, confirmar que tenga un solo emisor y registrar la clave, el ancho y el mayor entre `FTIPMV.TINUM` y el sufijo del mayor folio histórico. Para Pedidos y Órdenes de compra se revisa `FPENC.PENUM`. Para Recepciones se revisa `FDOC.DNUM`.
+2. Configura `NEON_DATABASE_URL` y los pares `_OMNIS_SERIES` y `_OMNIS_LAST_NUMBER` de las tres series en `.env.production`. Deja vacía `MEXICO_WEB_SALES_SERIES`. Usa los valores confirmados por Operación para este corte.
+3. Ejecuta la comprobación con el mismo entorno que usará la API.
+
+   ```bash
+   DOTENV_CONFIG_PATH=.env.production pnpm pilot:cut-check
+   ```
+
+   También puedes ejecutarla desde la imagen nueva, una vez construida:
+
+   ```bash
+   docker compose --env-file .env.production -f compose.production.yml run --rm --no-deps api node dist/scripts/pilot-cut-check.js
+   ```
+
+   El comando lee MySQL y reporta la clave, el ancho total, `TINUM`, el mayor folio histórico y el consecutivo confirmado. El código de salida 1 señala un corte pendiente. Si el consecutivo cambió o la serie está compartida, Operación debe revisar la emisión en OMNIS y volver a confirmar el corte. Continúa cuando las tres series estén en `OK` y Operación haya confirmado el cierre de emisión.
+4. Actualiza la API con el procedimiento habitual y verifica su estado. Desde **Usuarios → Permisos por grupo**, habilita para los grupos piloto **Capturar cotizaciones y pedidos web de México** (`WEB_SALES_MX_CAPTURE`), **Capturar órdenes de compra web de México** (`WEB_OC_MX_CAPTURE`) y **Registrar recepciones web de México** (`WEB_REC_MX_CAPTURE`) según sus funciones. Comprueba el primer folio web de cada serie contra el último confirmado y revisa los documentos emitidos.
+5. Para detener el piloto, retira esos permisos a los grupos piloto y conserva los documentos y consecutivos web para conciliación. Antes de reanudar la emisión en OMNIS, Operación concilia los folios ya emitidos por ambos sistemas y confirma el consecutivo de reanudación.
+
+### Estado y logs
+
 Consultar estado y logs:
 
 ```bash

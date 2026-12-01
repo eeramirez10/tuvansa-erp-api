@@ -127,25 +127,25 @@ describe('Alta de pedidos capturada', () => {
     pool.execute
       .mockResolvedValueOnce([[{ id: 1, warehouse: '01', orderType: 'P' }]])
       .mockResolvedValueOnce([[{ code: 'P', counter: 20000, width: 8, taxPercentage: 19, description: 'PEDIDO MEX' }]])
-      .mockResolvedValueOnce([[{ counter: 19405, lastFolio: '19410', shared: 0 }]]);
+      .mockResolvedValueOnce([[{ code: 'P', width: 7, counter: 19405, historicalFolio: 'P0019410', shared: 0 }]]);
     const source = new LegacyMysqlOrderReferenceDataSource(['01'], '', { code: 'P', lastNumber: 19410 });
     await expect(source.orderNumberSeries(1)).resolves.toEqual({
       code: 'P', description: 'PEDIDO MEX', taxPercentage: 19, digits: 7, lastNumber: 20000, webOnly: true,
     });
-    expect(pool.execute).toHaveBeenNthCalledWith(3, expect.stringContaining('MAX(CAST(SUBSTRING(PENUM,?) AS UNSIGNED))'),
-      [2, 'P%', '^P[0-9]+$', 'P', 1, 1, 'P']);
+    expect(pool.execute).toHaveBeenNthCalledWith(3, expect.stringContaining('ORDER BY CAST(SUBSTRING(PENUM,?) AS UNSIGNED) DESC'),
+      ['P%', '^P[0-9]+$', 2, '^P[0-9]*$', 'P', 3, 'P']);
   });
 
   it.each([
-    [{ counter: 19408, lastFolio: '19411', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],
-    [{ counter: 19411, lastFolio: '19410', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],
-    [{ counter: 19408, lastFolio: '19410', shared: 1 }, 'ORDER_OMNIS_SERIES_SHARED'],
+    [{ counter: 19408, historicalFolio: 'P019411', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],
+    [{ counter: 19411, historicalFolio: 'P019410', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],
+    [{ counter: 19408, historicalFolio: 'P019410', shared: 1 }, 'ORDER_OMNIS_SERIES_SHARED'],
     [undefined, 'ORDER_OMNIS_SERIES_MOVED'],
   ])('bloquea la serie de OMNIS ante una lectura incompatible (%j)', async (native, code) => {
     pool.execute
       .mockResolvedValueOnce([[{ id: 1, warehouse: '01', orderType: 'P' }]])
       .mockResolvedValueOnce([[{ code: 'P', counter: 19408, width: 7, taxPercentage: 16, description: 'PEDIDO MEX' }]])
-      .mockResolvedValueOnce([native ? [native] : []]);
+      .mockResolvedValueOnce([native ? [{ code: 'P', width: 7, ...native }] : []]);
     const source = new LegacyMysqlOrderReferenceDataSource(['01'], '', { code: 'P', lastNumber: 19410 });
     await expect(source.orderNumberSeries(1)).rejects.toMatchObject({ code });
   });

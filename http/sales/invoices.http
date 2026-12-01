@@ -183,3 +183,14 @@ Content-Type: application/json
 
 ### Sumarios: Liquidación camión (solo lectura)
 GET {{baseUrl}}/sales/invoices/{{invoiceId}}/summaries/truck-settlement
+
+### Liquidación camión / Calcula para FA25677 (DSEQ 346532). Usar el permiso EFACT#13/76.
+POST {{baseUrl}}/sales/invoices/346532/summaries/truck-settlement/calculate
+Cookie: {{webSessionCookie}}
+Origin: {{webOrigin}}
+Content-Type: application/json
+
+{
+  "content": "A\r\n01202300,1\r\n",
+  "undeliveredBranchIds": []
+}

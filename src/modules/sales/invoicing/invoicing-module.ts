@@ -34,6 +34,7 @@ import { createInvoicesRouter } from './presentation/http/invoices-routes.js';
 import { createInvoiceTransferRouter } from './presentation/http/invoice-transfer-routes.js';
 import { createTruckReturnImportRouter } from './presentation/http/truck-return-import-routes.js';
 import { resolveTruckReturnProducts } from './infrastructure/datasources/mysql-truck-return-products.js';
+import { mysqlTruckSettlementReferences } from './infrastructure/datasources/mysql-truck-settlement-references.js';
 import { webAccess } from '../../general-data/users/users-module.js';
 import { PostgresInvoiceTransfers } from './infrastructure/datasources/postgres-invoice-transfers.js';
 
@@ -72,6 +73,8 @@ export const createInvoicingModule = (): Router => {
     next();
   });
   router.use(createInvoiceTransferRouter(new PostgresInvoiceTransfers(), token => webAccess.invoiceTransferActor(token)));
-  router.use(createTruckReturnImportRouter(getPanel, user => webAccess.requireTruckSettlement(user), resolveTruckReturnProducts));
+  router.use(createTruckReturnImportRouter(
+    getPanel, user => webAccess.requireTruckSettlement(user), resolveTruckReturnProducts, mysqlTruckSettlementReferences,
+  ));
   return router.use(createInvoicesRouter(controller));
 };

@@ -1,7 +1,7 @@
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import type { TruckReturn } from '../../domain/truck-settlement.js';
 
 type ProductCodes = (identifiers: string[]) => Promise<ReadonlyMap<string, string>>;
-type TruckReturn = { code: string; type: string; quantity: number; previousReturns: number };
 
 // German EFACT#23/405, /407 and /408 read the first field on each record,
 // retain the current type and quantity, then group by canonical code and type.

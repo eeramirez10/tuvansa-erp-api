@@ -7,6 +7,8 @@ import type {
   InvoicePanelResult,
   InvoicePanelSection,
 } from '../../domain/repositories/invoice-panels-repository.js';
+import { truckDeliveryBranches, type TruckSettlementLoad } from '../../domain/truck-settlement.js';
+import { readTruckSettlementLines } from './mysql-truck-settlement-references.js';
 
 interface IdentityRow extends RowDataPacket {
   id: number;
@@ -51,6 +53,7 @@ export class LegacyMysqlInvoicePanelsDataSource implements InvoicePanelsDataSour
     let resultItems: Array<Record<string, unknown>> = [];
     let summary: Record<string, unknown> | undefined;
     let reason: string | undefined;
+    let truckSettlement: TruckSettlementLoad | undefined;
 
     if (key === 'auxiliary') {
       const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>(
@@ -217,13 +220,23 @@ export class LegacyMysqlInvoicePanelsDataSource implements InvoicePanelsDataSour
       const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>(
         `SELECT DRUTA AS route, DFECHARUTA AS routeAt, DCLINOM AS customer,
                 DCANT AS total, DMONEDA AS currencyId, DTIPOC AS exchangeRate,
-                DSTATUS AS status, DMULTICIA AS companyId
+                DSTATUS AS status, DMULTICIA AS companyId, DINICIAL AS settled, DEST AS canceled
            FROM FDOC WHERE DSEQ = ? LIMIT 1`,
         [invoiceId],
       );
       resultItems = items(rows);
-      available = false;
-      reason = 'La confirmación requiere validar la sucursal de entrega y conciliar los importes de la factura, las devoluciones y la comisión en México.';
+      const header = rows[0];
+      available = Number(header?.companyId) === 1;
+      if (available) {
+        const lines = await readTruckSettlementLines(invoiceId);
+        const settled = Number(header?.settled) === 1;
+        const active = Number(header?.canceled) === 0;
+        truckSettlement = { lines, branches: truckDeliveryBranches(lines), settled, active };
+        if (settled) reason = 'El documento ya ha sido liquidado.';
+        else if (!active) reason = 'El documento está cancelado.';
+      } else {
+        reason = 'La liquidación requiere una factura histórica de México.';
+      }
     } else {
       source = 'static';
       available = false;
@@ -247,6 +260,7 @@ export class LegacyMysqlInvoicePanelsDataSource implements InvoicePanelsDataSour
       readOnly: true,
       ...(summary === undefined ? {} : { summary }),
       ...(reason === undefined ? {} : { reason }),
+      ...(truckSettlement === undefined ? {} : { truckSettlement }),
     };
   }
 }

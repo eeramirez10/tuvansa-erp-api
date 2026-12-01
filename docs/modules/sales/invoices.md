@@ -242,8 +242,9 @@ y queda fuera de la regeneración automática.
 | Sumarios | Tiket > Factura | `GET` y `POST /:invoiceId/summaries/ticket-to-invoice` | Vista previa y conversión de remisión web `FAW` a factura web `FEW` pendiente de timbrar |
 | Sumarios | Traspaso | `GET /:invoiceId/summaries/transfer/preview`, `POST /:invoiceId/summaries/transfer` | Entrada TA al almacén físico y abono en CxC para una FA histórica elegible |
 | Sumarios | Edita pzas | `GET /:invoiceId/summaries/edit-pieces`, `PATCH /:invoiceId/summaries/edit-pieces/:lineId` | Valor de piezas de la partida seleccionada (`FAXINV.AIPZAS`), con cambios web en PostgreSQL |
-| Sumarios | Liquidación camión | `/:invoiceId/summaries/truck-settlement` | Ruta, fecha, cliente e importe; no liquida |
+| Sumarios | Liquidación camión | `/:invoiceId/summaries/truck-settlement` | Encabezado, partidas, sucursales de entrega y estado de la liquidación |
 | Sumarios | Liquidación camión → Lee archivo | `POST /:invoiceId/summaries/truck-settlement/returns/preview` | Previsualiza el archivo de devoluciones de una factura histórica de México |
+| Sumarios | Liquidación camión → Calcula | `POST /:invoiceId/summaries/truck-settlement/calculate` | Calcula entregas, devoluciones A/B/C y bono para el folio histórico vigente de México |
 
 ### Edita pzas y sumarios en German de pruebas
 
@@ -358,16 +359,23 @@ ejercicio abierto. El cotejo derivado de `FDOC`, `FAXINV` y `FAX` confirmó
 | Prueba en Liquidación de camiones | Importe en la lista | Pedidos | % tabla | Comisión |
 | --- | ---: | ---: | ---: | ---: |
 | **Calcula** sin devolución | 584 MXN | 100% | 100% | 0.00 MXN |
-| **Lee archivo** con una pieza A y **Calcula** | 1,168 MXN | 100% | 100% | 0.00 MXN |
+| **Lee archivo** con una pieza A y **Calcula** | 1,168 MXN | 100% | 100% | 50.00 MXN |
 
 La fila A quedó en la sucursal `999999` y mostró un precio de 14.26 MXN
 con un importe de 584 MXN. El procedimiento `EFACT#23/102` asigna el
 precio de lista y agrega la fila sin recalcular `ZGE04`. Las dos pruebas
 usaron un tramo de volumen temporal de 900 MXN con un bono de 50 MXN.
-La pantalla mantuvo la comisión en cero en ambos casos. La selección de
-un tramo con bono efectivo queda sin verificar. Evidencia en
-`captures/ui/closure-truck-threshold-without-return.png` y
-`captures/ui/closure-truck-threshold-with-return.png`.
+El subtotal y la comisión se actualizaron en momentos distintos. Tras
+esperar a que termine el cálculo, se comprobó que el subtotal con el
+importe duplicado sí alcanza el tramo y genera el bono de 50 MXN.
+Evidencia en `captures/ui/closure-native-settlement-baseline-calc-stable.png`
+y `captures/ui/closure-native-settlement-return-calc-stable.png`.
+
+Con la sucursal `10001` marcada como no entregada y el mismo archivo, el
+cálculo agregó dos piezas A a la partida original y registró dos en
+`de devs`. La fila derivada quedó con A de −1. El subtotal mostrado siguió
+en 1,168 MXN y la entrega, el porcentaje de tabla y el bono quedaron en
+cero. Evidencia en `captures/ui/closure-native-settlement-undelivered-calc-stable.png`.
 
 La prueba terminó en **Calcula**. Esta remisión no tenía chofer ni
 ayudante y la configuración de México no incluía los tipos `CB` y `CC`.
@@ -392,13 +400,30 @@ el renglón que requiere corrección.
 | Vista | Acción | Evidencia REA | Tablas | Procedencia |
 | --- | --- | --- | --- | --- |
 | Liquidación camión | Lee archivo | `EFACT#23/405, /407, /408`, prueba A/B/C del 26 de noviembre | `FINV`, `FSKUS` | SELECT derivado |
-| Liquidación camión | Calcula | `EFACT#23/100–104`, comparación de `FA25677` con y sin devolución | `FDOC`, `FAXINV`, `FINV`, `FDESCTOS` | Observación de pantalla y cotejo derivado |
+| Liquidación camión | Calcula | `EFACT#23/28, /100–104`, comparación estable de `FA25677` con y sin devolución | `FDOC`, `FAXINV`, `FINV`, `FDESCTOS` | Observación de pantalla y SELECT derivado |
 
-La vista previa web consulta el catálogo en
-`POST /:invoiceId/summaries/truck-settlement/returns/preview`. Queda
-pendiente conciliar el importe de las devoluciones y el bono para
-implementar **Calcula**, así como verificar los efectos de **Genera
-liquidación** en inventario, cuentas por cobrar y cuentas por pagar.
+**Calcula** recibe el archivo y las posiciones de las sucursales marcadas
+como no entregadas. La API relee las partidas, el precio de lista y
+los tramos del agente 00 antes de calcular. Las cantidades no entregadas
+se registran en `de devs` y se restan del total importado A para las filas
+de la sucursal `999999`. La eficiencia usa la lista de entregas del folio.
+El cálculo conserva el importe que OMNIS arrastra a la fila de devolución
+y el bono que produce ese importe. El permiso sigue siendo `EFACT#13/76`.
+La validación HTTP con la copia local devolvió 584 y 1,168 MXN, 100% de
+entregas, precio de devolución 14.26 y comisión de 50 MXN con el tramo
+temporal. Las dos acciones web son de lectura.
+
+Queda pendiente la prueba de **Genera liquidación** para cotejar inventario,
+cuentas por cobrar y cuentas por pagar. En la copia revisada, `CB` es de
+la compañía 2 y `CC` de la compañía 3. En **Datos generales → Catálogos →
+Tipos de movimiento**, seleccionar Facturación y Multicía 1 en **Alta**
+produjo **El Indice esta duplicado** con ambos códigos. Los borradores de
+alta se cerraron sin guardar. Evidencia en
+`captures/ui/closure-native-settlement-type-cb-validation.png` y
+`captures/ui/closure-native-settlement-type-cc-validation.png`.
+La devolución B usa el almacén `DALMACEN + A`. Para este folio sería
+`01A`, ausente en la copia. El folio tampoco tiene proveedores válidos
+asignados a chofer y ayudante en `DPAR1` y `DPAR2`.
 
 ### Traspaso de remisión en México
 

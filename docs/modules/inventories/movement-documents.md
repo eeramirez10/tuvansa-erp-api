@@ -292,6 +292,39 @@ como `TSC1440 - 2 -`. La web usa **Traspaso de material** y las
 descripciones de la consulta. El diseño del reporte se consultó sin
 guardar cambios.
 
+#### Cotejo de entrada y salida en German
+
+En la misma sesión de México se guardaron `EI1981` con `QTUVANSA007`
+y `SI1148` con `QTUVANSA002` en `captures/tr-print-formatos-20261201`.
+La entrada imprime el código `01301157`, cantidad 12.38, costo 367.9684,
+importe y total 4,555.45. La salida imprime el EAN `TCC11/480TME2`,
+cantidad 1,620.00, costo 1,152.65, importe y total 1,867,293.00.
+También imprime el pedimento `244316004008225`, fecha 26/12/2024
+y aduana `430`. Los dos encabezados muestran el almacén `01`.
+
+En el diseñador, `QTUVANSA007` imprime el código `ICOD` y forma
+la descripción de las partidas con `IEAN`, `IMONEDA` e `I2DESCR`.
+`QTUVANSA002` enlaza su columna Código a `IEAN` y usa `I2DESCR`
+para la descripción. Evidencia en
+`captures/ui/closure-tr-pair-description-first-calculation.png`
+y `closure-tr-pair-si-native-design.png`.
+
+La API amplía la respuesta de impresión con el título efectivo
+`FTIPMV.TIDESCR` y `printedCode` cuando Salida tiene un producto
+histórico. Mantiene `productCode` como código de inventario. La lectura
+derivada consulta una vez `FINV` y la primera descripción `FINV2.I2DESCR`
+de cada producto histórico del folio. Las partidas sin esa descripción
+conservan su descripción registrada. El PDF web ajusta el texto al ancho
+de la columna y conserva las etiquetas de origen y destino para TR.
+
+Chromium recorrió **Documentos → Imprimir** en `localhost:5173` con
+los datos de QA de solo lectura. Los tres PDF web quedaron en
+`captures/ui/closure-{ei1981,si1148,tr0004}-frontend-5173-native-fields.pdf`.
+La extracción del texto confirmó los títulos, códigos, descripciones,
+pedimento, importes y totales de los folios. Cada reporte salió en una
+página. Los cambios están integrados localmente en API `6bcf4ae` y
+frontend `e4d0919`.
+
 ### Evidencia histórica de CT
 
 La consulta por color y talla queda fuera del alcance vigente de TUVANSA

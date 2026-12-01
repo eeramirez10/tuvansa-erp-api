@@ -382,6 +382,12 @@ Que el formato aparezca en la biblioteca abierta no confirma que
 el formato disponible en el contexto del reporte de Bancos o un PDF
 histórico de ese mismo formato.
 
+En la sesión que imprimió los folios de Inventarios se pudo abrir el
+diseñador de `QSANMLIL`. Se escribió el nombre en un buscador y se
+seleccionó **Modify** con clic derecho sobre el texto. Evidencia en
+`captures/ui/closure-tr-pair-bank-report-designer.png`. Falta cotejar
+una salida de **Conciliar** con una partida de cheque vigente.
+
 **Baja** dejó la póliza y sus dos partidas sin aplicar y con importe cero.
 La comparación posterior confirmó que ambas cuentas recuperaron sus saldos
 contables y conservaron sus saldos conciliados. German mantuvo el

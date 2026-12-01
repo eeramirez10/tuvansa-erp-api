@@ -32,6 +32,8 @@ import { InvoicesRepositoryImpl } from './infrastructure/repositories/invoices-r
 import { InvoicesController } from './presentation/http/invoices-controller.js';
 import { createInvoicesRouter } from './presentation/http/invoices-routes.js';
 import { createInvoiceTransferRouter } from './presentation/http/invoice-transfer-routes.js';
+import { createTruckReturnImportRouter } from './presentation/http/truck-return-import-routes.js';
+import { resolveTruckReturnProducts } from './infrastructure/datasources/mysql-truck-return-products.js';
 import { webAccess } from '../../general-data/users/users-module.js';
 import { PostgresInvoiceTransfers } from './infrastructure/datasources/postgres-invoice-transfers.js';
 
@@ -46,13 +48,14 @@ export const createInvoicingModule = (): Router => {
   );
   const panels = new InvoicePanelsWithSalesRemissionsDataSource(new LegacyMysqlInvoicePanelsDataSource(), stamping, pieces, conversion);
   const panelsRepository = new InvoicePanelsRepositoryImpl(panels);
+  const getPanel = new GetInvoicePanel(panelsRepository);
   const controller = new InvoicesController(
     new GetInvoice(repository),
     new GetInvoiceByNumber(repository),
     new GetFirstInvoice(repository),
     new SearchInvoices(repository),
     new NavigateInvoice(repository),
-    new GetInvoicePanel(panelsRepository),
+    getPanel,
     new CreateInvoiceFromOrder(new PostgresSalesRemissions(), new MysqlInvoiceFromOrderReferences()),
     stamping,
     new CancelSalesRemission(new PostgresSalesRemissionCancellations(undefined, undefined, undefined,
@@ -69,5 +72,6 @@ export const createInvoicingModule = (): Router => {
     next();
   });
   router.use(createInvoiceTransferRouter(new PostgresInvoiceTransfers(), token => webAccess.invoiceTransferActor(token)));
+  router.use(createTruckReturnImportRouter(getPanel, user => webAccess.requireTruckSettlement(user), resolveTruckReturnProducts));
   return router.use(createInvoicesRouter(controller));
 };

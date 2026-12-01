@@ -243,6 +243,7 @@ y queda fuera de la regeneración automática.
 | Sumarios | Traspaso | `GET /:invoiceId/summaries/transfer/preview`, `POST /:invoiceId/summaries/transfer` | Entrada TA al almacén físico y abono en CxC para una FA histórica elegible |
 | Sumarios | Edita pzas | `GET /:invoiceId/summaries/edit-pieces`, `PATCH /:invoiceId/summaries/edit-pieces/:lineId` | Valor de piezas de la partida seleccionada (`FAXINV.AIPZAS`), con cambios web en PostgreSQL |
 | Sumarios | Liquidación camión | `/:invoiceId/summaries/truck-settlement` | Ruta, fecha, cliente e importe; no liquida |
+| Sumarios | Liquidación camión → Lee archivo | `POST /:invoiceId/summaries/truck-settlement/returns/preview` | Previsualiza el archivo de devoluciones de una factura histórica de México |
 
 ### Edita pzas y sumarios en German de pruebas
 
@@ -349,6 +350,25 @@ Tampoco se encontró una sucursal de entrega distinta de cero y de
 `999999` en sus partidas.
 Para habilitar la confirmación hace falta un caso de México con una
 sucursal de entrega válida y una liquidación que cuadre con la tabla de comisión.
+
+En el ERP web, **Lee archivo** carga la tabla Devolución para una factura
+histórica de México. El grupo requiere `EFACT#13/76`. La vista previa
+lee un campo por renglón, conserva el tipo activo y agrupa cantidad por tipo
+y código de producto. Como en `EFACT#23/407–408`, la cantidad indicada se
+mantiene para los renglones siguientes que sólo contienen un código; una
+cantidad cero cuenta como una unidad. Se consulta el catálogo por código,
+EAN y SKU, en ese orden. El SKU se consulta con el prefijo `=` que guarda
+`FSKUS.SKUSKU`. Si el catálogo carece de coincidencia, la lista
+conserva el identificador del archivo. Una cantidad inválida identifica
+el renglón que requiere corrección.
+
+| Vista | Acción | Evidencia REA | Tablas | Procedencia |
+| --- | --- | --- | --- | --- |
+| Liquidación camión | Lee archivo | `EFACT#23/405, /407, /408`, prueba A/B/C del 26 de noviembre | `FINV`, `FSKUS` | SELECT derivado |
+
+La vista previa sólo consulta el catálogo. El cálculo, la generación de
+folios A/B/C y la actualización de `FDOC.DINICIAL` dependen del caso de
+liquidación que falta conciliar.
 
 ### Traspaso de remisión en México
 

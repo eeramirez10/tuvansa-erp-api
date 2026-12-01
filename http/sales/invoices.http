@@ -142,6 +142,14 @@ Content-Type: application/json
 ### Sumarios: partidas del panel de Traspaso
 GET {{baseUrl}}/sales/invoices/{{invoiceId}}/summaries/transfer
 
+### Liquidación camión / Lee archivo para la factura histórica de QA FA25675
+POST {{baseUrl}}/sales/invoices/{{invoiceId}}/summaries/truck-settlement/returns/preview
+Content-Type: application/json
+
+{
+  "content": "A\r\n01102768,1\r\nB\r\n01102530,1\r\nC\r\n01102924,1\r\n"
+}
+
 ### Cotejar una FA histórica elegible en México. Usar una sesión web con permiso EFACT#13/34.
 # @name invoiceTransferPreview
 GET {{baseUrl}}/sales/invoices/{{historicalRemissionId}}/summaries/transfer/preview?warehouse=11

@@ -25,7 +25,8 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
     (req.method === 'PATCH' && /^\/[1-9]\d*$/.test(catalogPath ?? ''));
   const behavior = req.method === 'PATCH' && /^\/general-data\/behaviors\/(5|68|109)$/.test(path);
   if (webSession || webUsers || movementTypes || company || catalog || behavior) { next(); return; }
-  const readOnlyCalculation = req.method==='POST' && path==='/sales/reports/collection-commissions/preview';
+  const readOnlyCalculation = req.method==='POST' && (path==='/sales/reports/collection-commissions/preview' ||
+    /^\/sales\/invoices\/[1-9]\d*\/summaries\/truck-settlement\/returns\/preview$/.test(path));
   const create = req.method==='POST' && (path==='/sales/orders' || path==='/sales/orders/capture');
   const orderAction = req.method==='POST' && /^\/sales\/orders\/[1-9]\d*\/actions\/(quote-conversion|authorization|assignment|duplicate)$/.test(path);
   const orderComments = req.method==='PATCH' && /^\/sales\/orders\/[1-9]\d*\/actions\/comments$/.test(path);

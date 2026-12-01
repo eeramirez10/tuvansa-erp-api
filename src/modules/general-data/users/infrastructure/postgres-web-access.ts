@@ -8,7 +8,7 @@ import { catalogCapabilities, catalogPermissionKeys } from '../../catalogs/domai
 import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import {
   accessGroups, duplicatePolicyLiabilityPermission, effectiveUserSettings, generalDataPermission, invoiceTransferPermission, salesOrderPermission, userCatalogPermission, webIdentificationPattern,
-  mexicoPurchaseCapturePermissions, mexicoSalesCapturePermission, type MexicoPurchaseCapture,
+  mexicoPurchaseCapturePermissions, mexicoSalesCapturePermission, truckSettlementPermission, type MexicoPurchaseCapture,
   type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
   userActionPermissions, type UserAction, type UserProfile, type UserSettings, type WebIdentity,
 } from '../domain/user-directory.js';
@@ -190,6 +190,14 @@ export class PostgresWebAccess {
     const [permission] = await this.connection(client => this.permissions(client, user.group, [mexicoSalesCapturePermission]));
     if (!permission?.allowed) {
       throw new ApplicationError('Tu grupo no tiene permiso para capturar Ventas web de México.', 'ORDER_CAPTURE_FORBIDDEN', 403);
+    }
+  }
+
+  async requireTruckSettlement(user: WebIdentity) {
+    const [permission] = await this.connection(client => this.permissions(client, user.group, [truckSettlementPermission]));
+    const { company } = user.access;
+    if (!permission?.allowed || permission.requiresSupervisor || (company && company !== 1)) {
+      throw new ApplicationError('Tu grupo no tiene permiso para la liquidación de camiones en México.', 'TRUCK_SETTLEMENT_FORBIDDEN', 403);
     }
   }
 

@@ -217,7 +217,7 @@ export class LegacyMysqlInvoicePanelsDataSource implements InvoicePanelsDataSour
       const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>(
         `SELECT DRUTA AS route, DFECHARUTA AS routeAt, DCLINOM AS customer,
                 DCANT AS total, DMONEDA AS currencyId, DTIPOC AS exchangeRate,
-                DSTATUS AS status
+                DSTATUS AS status, DMULTICIA AS companyId
            FROM FDOC WHERE DSEQ = ? LIMIT 1`,
         [invoiceId],
       );

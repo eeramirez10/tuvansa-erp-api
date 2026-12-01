@@ -68,7 +68,7 @@ export async function queryEffectiveCompany<T extends RowDataPacket[]>(source: s
   if (postgres) {
     const safeValues = query.values.map(value => {
       if (value === null || typeof value === 'number' || typeof value === 'string') return value;
-      throw new Error('Par?metro inv?lido en los datos efectivos de compa??a.');
+      throw new Error('Parámetro inválido en los datos efectivos de compañía.');
     });
     return [await readHistory(query.sql, safeValues) as T, []] as const;
   }

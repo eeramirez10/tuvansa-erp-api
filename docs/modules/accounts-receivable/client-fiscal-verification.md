@@ -75,6 +75,12 @@ ficha. El ajuste de permisos por sí solo no confirmó acceso al botón en
 la biblioteca German disponible. El efecto local de **Act.** sigue sin
 verificarse con una comparación antes y después.
 
+En German de pruebas, sesión 3524 del 1 de diciembre de 2026, se abrió de nuevo
+el Catálogo de clientes. La columna de Acciones seguía terminando en
+**Contactos** y carecía de **Verifica fiscal**. La captura quedó en
+`captures/ui/closure-mexico-postgres-qa-client-navigate.png`. Sigue pendiente
+habilitar una versión de QA que exponga **Act.** para medir su efecto.
+
 ## Investigación del proveedor (2026-09-14)
 
 La [documentación oficial de PROSCAI](https://ayuda.proscai.com/hc/es-419/articles/13163887156379-Modifica-y-verifica-los-datos-fiscales-de-clientes) describe la validación de datos del receptor ante el SAT, el flujo Ctrl + clic para actualizarlos y errores por RFC no listado, código postal incorrecto o régimen incompatible. También aclara que los asteriscos señalan los regímenes de capital más comunes; esto resuelve su significado general, aunque no el criterio para asignar cada cantidad. El artículo no publica endpoint, autenticación ni algoritmo de CLICFDI4CS. No equivale a un contrato de API.

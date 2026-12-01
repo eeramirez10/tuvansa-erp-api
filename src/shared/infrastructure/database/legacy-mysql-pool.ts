@@ -32,7 +32,7 @@ const openPool = () => mysql.createPool({
 });
 
 const disabled = async (): Promise<never> => {
-  throw new ApplicationError('La consulta requiere un adaptador del hist?rico en PostgreSQL.',
+  throw new ApplicationError('La consulta requiere un adaptador del histórico en PostgreSQL.',
     'HISTORY_ADAPTER_NOT_AVAILABLE', 503);
 };
 

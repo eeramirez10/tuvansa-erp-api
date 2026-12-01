@@ -135,7 +135,7 @@ export async function queryEffectiveCatalog<T extends RowDataPacket[]>(
   if (postgres) {
     const safeValues = query.values.map(value => {
       if (value === null || typeof value === 'number' || typeof value === 'string') return value;
-      throw new Error('Par?metro inv?lido en el cat?logo efectivo.');
+      throw new Error('Parámetro inválido en el catálogo efectivo.');
     });
     return [await readHistory(query.sql, safeValues) as T, []] as const;
   }

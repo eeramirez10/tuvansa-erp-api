@@ -101,16 +101,18 @@ aislado. Requiere el permiso del grupo y los tipos FA y TA habilitados.
 
 | Módulo | Controles pendientes | Evidencia o dato que falta |
 | --- | --- | --- |
-| Bancos | Conciliar → Imprimir Cheque | German generó un PDF de `QSANMLIL` del respaldo de QA de Mexicali. La vista web de México consulta el cheque enfocado, protege la lectura con `MBANCO39` y verifica los datos antes de imprimir. [Bancos](modules/treasury/banking.md#formato-qsanmlil-y-vista-web) |
+| Bancos | Conciliar → Imprimir Cheque | German generó un PDF de `QSANMLIL` del respaldo de QA de Mexicali. La vista web protege el cheque enfocado con `MBANCO39`, vuelve a consultar antes de imprimir y usa las posiciones nativas. Falta cotejar el registro sobre papel preimpreso. [Bancos](modules/treasury/banking.md#formato-qsanmlil-y-vista-web) |
 | Clientes | Datos fiscales → Act. | German de pruebas no mostró **Verifica fiscal**. La biblioteca alterna contiene las referencias y pide contraseña al abrirla. Hace falta una sesión en esa versión con acceso a **Act.** para comprobar el efecto sobre el catálogo local. [Verifica fiscal](modules/accounts-receivable/client-fiscal-verification.md) |
-| Compras | Editar recepción | **Eliminar** comparte la reversión de **Cancelar recepción**. La prueba con `RA09214` verificó la orden, el inventario, el saldo y la póliza. German no ofrece la edición general de Recepciones en `MCONTROL/7`. [Recepciones](modules/purchasing/purchase-receptions.md) |
+| Compras | Comentarios, Cambia Prv, Piezas y Cancelar/Eliminar | Las acciones están integradas. **Eliminar** usa la misma reversión que **Cancelar recepción**. La prueba con `RA09214` verificó la orden, el inventario, el saldo y la póliza. El lápiz queda deshabilitado conforme a `MCONTROL/7` de German. [Recepciones](modules/purchasing/purchase-receptions.md) |
 | Inventarios | Imprimir EI, SI y TR | En German de pruebas se guardaron los PDFs nativos de `EI1981`, `SI1148` y `TR0004`. La web usa el título configurado, el código y el prefijo de descripción de `QTUVANSA007`, y el EAN, la descripción extensa y el pedimento de `QTUVANSA002`. [Documentos de inventario](modules/inventories/movement-documents.md#cotejo-de-entrada-y-salida-en-german) |
 
 ### Verificación del 1 de diciembre de 2026
 
 - **Tiket > Factura.** La regresión HTTP y Chrome repitieron el bloqueo por fecha fuera de ejercicio y la generación de `FEW00000001` en PGlite aislado. Se comprobó un cargo de 116 MXN, una salida de dos unidades y el cobro parcial con su reversión. [Facturación](modules/sales/invoices.md#tiket--factura-en-la-web)
 - **Liquidación camión.** Chrome mostró una devolución A, B y C en `FA25675` y comprobó la agrupación por EAN y SKU. **Calcula** y **Genera liquidación** se cotejaron en los folios nativos de prueba `FA25677` (B) y `FA25678` (A y C). B agregó dos piezas a `01A` y un abono de 33.56 MXN. A y C agregaron cuatro piezas a `01` y abonos de 16.28 y 49.84 MXN. PostgreSQL aislado reprodujo ambos casos y verificó el alta automática del proveedor. [Facturación](modules/sales/invoices.md#confirmación-de-liquidación-camión)
-- **Impresión.** Se guardaron las salidas nativas de `EI1981`, `SI1148` y `TR0004` desde **Documentos**. El diseñador de `QSANMLIL` abrió en la misma sesión. El PDF de **Imprimir Cheque** sigue pendiente. [Inventarios](modules/inventories/movement-documents.md#documentos--imprimir)
+- **Impresión.** Se guardaron las salidas nativas de `EI1981`, `SI1148` y `TR0004` desde **Documentos**. El diseñador de `QSANMLIL` abrió en la misma sesión. Se verificaron los tres reportes web con PostgreSQL y se generó la hoja PDF de cheque a partir de las posiciones medidas. [Inventarios](modules/inventories/movement-documents.md#documentos--imprimir)
+
+[Estado del corte de México con PostgreSQL](deployment/mexico-postgres-cutover.md).
 
 ## Precedencia práctica
 

@@ -68,7 +68,7 @@ const envSchema = z.object({
   ...legacyMysqlEnvSchema.shape,
   LEGACY_PRODUCT_PHOTOS_DIR: z.string().trim().optional(),
 }).refine(({ ERP_HISTORY_SOURCE, NEON_DATABASE_URL }) => ERP_HISTORY_SOURCE !== 'postgres' || NEON_DATABASE_URL !== '', {
-  path: ['NEON_DATABASE_URL'], message: 'Configura PostgreSQL para consultar el hist?rico.',
+  path: ['NEON_DATABASE_URL'], message: 'Configura PostgreSQL para consultar el histórico.',
 }).refine(({ MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES }) =>
   !MEXICO_WEB_SALES_SERIES || !MEXICO_WEB_SALES_OMNIS_SERIES, {
   path: ['MEXICO_WEB_SALES_OMNIS_SERIES'], message: 'Configura una sola serie para el piloto de Ventas.',

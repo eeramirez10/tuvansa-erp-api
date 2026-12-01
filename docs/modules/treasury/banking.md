@@ -421,8 +421,7 @@ y abrió la vista previa de `QA-15630`. **Imprimir** volvió a consultar
 el cheque y produjo
 `captures/banking-native-qa/QSANMLIL-cheque-web-prueba.pdf`.
 Se cotejaron la fecha, el importe, la leyenda y la información del talón.
-La comprobación se hizo en PDF tamaño carta. La colocación de los campos
-en papel preimpreso queda pendiente de calibración.
+La comprobación se hizo en PDF tamaño carta. El PDF nativo mide 612 × 792 puntos. Las posiciones del nuevo PDF carta se cotejaron con el nativo con una diferencia inferior a un punto en la fecha, el beneficiario, el importe, la leyenda y el talón. Falta cotejar la hoja de prueba sobre papel preimpreso en la impresora de operación.
 
 **Baja** dejó la póliza y sus dos partidas sin aplicar y con importe cero.
 La comparación posterior confirmó que ambas cuentas recuperaron sus saldos

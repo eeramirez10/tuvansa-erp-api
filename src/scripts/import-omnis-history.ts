@@ -37,7 +37,7 @@ async function main() {
     }
     await stageHistory(connection, { query: (sql, values) => target.query(sql, values), release: () => {} }, sourceLabel,
       ({ table, rows }) => console.log(table + ': ' + rows + ' filas cotejadas'));
-    console.log('Copia hist?rica instalada.');
+    console.log('Copia histórica instalada.');
   } finally {
     await Promise.allSettled([connection.end(), target.end()]);
   }

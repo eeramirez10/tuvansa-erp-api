@@ -78,7 +78,7 @@ export async function queryEffectiveMovementTypes<T extends RowDataPacket[]>(
   if (postgres) {
     const safeValues = values.map(value => {
       if (value === null || typeof value === 'number' || typeof value === 'string') return value;
-      throw new Error('Par?metro inv?lido en el cat?logo efectivo de movimientos.');
+      throw new Error('Parámetro inválido en el catálogo efectivo de movimientos.');
     });
     return [await readHistory(statement, safeValues) as T, []] as const;
   }

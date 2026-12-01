@@ -165,10 +165,51 @@ nombre configurado para el tipo TR de México. El mismo navegador muestra
 `QTUVANSA003` con una descripción de traspaso. La prueba conserva
 `QTUVANSA007` porque es el formato activo de `FTIPMV`.
 
+La búsqueda literal de nombres en el archivo de la biblioteca German
+que estaba ejecutándose encontró `QCFDG88_33`. Los nombres
+`QTUVANSA007` y `QTUVANSA002` estaban en `FORMATOS.LBR` y faltaban
+en German. El SHA-256 de German tras cerrar esa sesión era
+`3d3451a8e6cde74945e8ade7c9e8e24cf1c162aa8d703cad68177f6738eed459`.
+
 Como control, **Shift + Imprimir** en el folio `FE0060418` llegó a
 `MSQLREP/102` con `QCFDG88_33`. Se detuvo con `E108139` al seleccionar
 el archivo principal `[UMFILE]`, después de resolver el formato. Evidencia
 en `captures/ui/closure-tr-pdf-positive-result.png`.
+
+En la copia de QA, se calificó el formato de TR como
+`FORMATOS.QTUVANSA007` en `MFACT/21`. La copia se abrió desde
+`C:\PROSCAI`, se conectó a la base local y se inició sesión en México.
+Con `FORMATOS.LBR` abierta, **Shift + Imprimir** en `TR0004` superó
+la resolución del formato. Llegó a `MSQLREP/102` y se detuvo con el
+mismo `E108139` del control, en `[UMFILE]`. Evidencia en
+`captures/ui/closure-tr-pdf-qualified-result.png`.
+`MSQLREP/100` obtiene `UREP` mediante `$clib.$reports.[sys(80)]`
+y asigna `UMFILE` desde `UREP.$head.$mainfile`. Esta búsqueda sigue
+partiendo de German aunque el reporte seleccionado pertenezca a
+`FORMATOS`. Evidencia en `captures/ui/closure-tr-pdf-msqlrep-100-report-ref.png`.
+Durante la ejecución, `sys(80)` devolvió `QTUVANSA007`, con lo que
+`UREP` quedó sin una clase de reportes y `UMFILE` quedó vacío.
+Evidencia en `captures/ui/closure-tr-pdf-diag-runtime-values.png`.
+La referencia directa a `FORMATOS` devolvió `FAXINV` como archivo
+principal de `QTUVANSA007`. Evidencia en
+`captures/ui/closure-tr-pdf-direct-ref-probe-runtime.png`.
+Al resolver `UREP` en esa biblioteca para el reporte de TR, la vista
+previa nativa abrió con cuatro renglones. Mostró el encabezado estático,
+el logotipo y las columnas, con el folio y los códigos vacíos y las
+cantidades e importes en cero. El documento consultado en German
+conservaba sus datos. Evidencia en
+`captures/ui/closure-tr-pdf-native-rendered.png`.
+Se guardó el PDF estructural directamente desde OMNIS con Microsoft
+Print to PDF en
+`captures/tr-print-formatos-20261201/TR0004-QTUVANSA007-nativo-campos-sin-vincular.pdf`.
+La extracción del texto confirmó los cuatro renglones con ceros y el
+folio vacío. El archivo sirve para revisar la estructura del formato.
+`INICIO/76` describe cómo PROSCAI sincroniza registros y campos de
+memoria con la biblioteca `FE` mediante sus procedimientos receptores
+`STARTUP/36` y `/37`. En `FORMATOS` se encontró la utilidad de
+renombrado y las llamadas dirigidas a `FE`, sin identificar un receptor
+equivalente. La salida de `FORMATOS` aún requiere resolver ese enlace de
+datos para poder cotejar el PDF nativo del folio con el web.
 
 Chromium generó `captures/ui/closure-tr0004-web-preview-code-width.pdf`
 con los datos del endpoint local de solo lectura para `DSEQ=115003`.
@@ -184,7 +225,10 @@ origen `13` y destino `01`.
 | 3 | `01301135` | `13` | −1,513.80 | 187.3844 | −283,662.50 |
 | 4 | `01301135` | `01` | 1,513.80 | 187.3844 | 283,662.50 |
 
-La cantidad y el importe netos quedaron en 0.00.
+La cantidad y el importe netos quedaron en 0.00. La consulta nativa
+del mismo folio confirmó las cuatro partidas, los almacenes, los
+costos unitarios y el saldo de cantidad. Evidencia en
+`captures/ui/closure-tr-pdf-clone-tr-loaded.png`.
 
 ### Evidencia histórica de CT
 

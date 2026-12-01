@@ -7,7 +7,7 @@ import { companyActions, companyActionPermissions } from '../../company/domain/c
 import { catalogCapabilities, catalogPermissionKeys } from '../../catalogs/domain/catalog.js';
 import { behaviorPermission } from '../../behaviors/domain/behavior.js';
 import {
-  accessGroups, duplicatePolicyLiabilityPermission, effectiveUserSettings, generalDataPermission, invoiceTransferPermission, salesOrderPermission, userCatalogPermission, webIdentificationPattern,
+  accessGroups, bankCheckPrintPermission, duplicatePolicyLiabilityPermission, effectiveUserSettings, generalDataPermission, invoiceTransferPermission, salesOrderPermission, userCatalogPermission, webIdentificationPattern,
   mexicoPurchaseCapturePermissions, mexicoSalesCapturePermission, truckSettlementPermission, type MexicoPurchaseCapture,
   type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
   userActionPermissions, type UserAction, type UserProfile, type UserSettings, type WebIdentity,
@@ -237,6 +237,16 @@ export class PostgresWebAccess {
       throw new ApplicationError('Tu usuario no tiene permiso para traspasar remisiones en México.', 'INVOICE_TRANSFER_FORBIDDEN', 403);
     }
     return { id: user.id, legacyId: user.legacyId ?? 0, captureFrom, captureUntil };
+  }
+
+  async requireBankCheckPrint(token?: string) {
+    const user = await this.authenticate(token);
+    if (!user) throw sessionRequired();
+    const [permission] = await this.connection(client => this.permissions(client, user.group, [bankCheckPrintPermission]));
+    const { company, hideBalances } = user.access;
+    if (!permission?.allowed || permission.requiresSupervisor || hideBalances || (company && company !== 1)) {
+      throw new ApplicationError('Tu usuario no tiene permiso para imprimir cheques en México.', 'BANK_CHECK_PRINT_FORBIDDEN', 403);
+    }
   }
 
   private async consumeAttempt(client: PostgresClient, key: string, limit: number) {

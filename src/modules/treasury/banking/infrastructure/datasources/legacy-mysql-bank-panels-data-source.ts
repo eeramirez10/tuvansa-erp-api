@@ -4,6 +4,7 @@ import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { BankAccountsDataSource } from '../../domain/datasources/bank-accounts-data-source.js';
 import type { BankPanelsDataSource } from '../../domain/datasources/bank-panels-data-source.js';
+import { bankCheckFormat, hasBankCheckFormat } from '../../domain/entities/bank-check-print.js';
 import { bankCanReconcile } from '../../domain/entities/bank-reconciliation.js';
 import type {
   BankPanelKey,
@@ -117,7 +118,7 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
         };
       case 'auxiliary': return this.getAuxiliary(bankAccountId, await this.fiscalYear(options.fiscalYear), appliedHere);
       case 'reconciliation': return this.getReconciliation(bankAccountId, accountData.balances.bank, accountData.balances.inTransit,
-        bankCanReconcile(accountData, 1));
+        bankCanReconcile(accountData, 1), hasBankCheckFormat(accountData), options.movementId);
       case 'reconciliation-detail': return this.getReconciliationDetail(bankAccountId, options.movementId);
       case 'automatic-reconciliation': return this.getAutomaticReconciliation(bankAccountId, options.asOfDate, accountData.balances.bank,
         bankCanReconcile(accountData, 1));
@@ -195,8 +196,11 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
     };
   }
 
-  private async getReconciliation(bankAccountId: number, bankBalance: number, inTransitBalance: number, transitEligible: boolean): Promise<BankPanelResponse> {
-    const [rows] = await legacyMysqlPool.execute<PanelRow[]>(
+  private async getReconciliation(
+    bankAccountId: number, bankBalance: number, inTransitBalance: number, transitEligible: boolean,
+    checkPrint: boolean, movementId: number | undefined,
+  ): Promise<BankPanelResponse> {
+    const [rows] = movementId === undefined || isLegacyBankMovementId(movementId) ? await legacyMysqlPool.execute<PanelRow[]>(
       `SELECT BATIP AS movementType, BAIMPOR AS charge, BAIMPORNEG AS credit,
               BAOK AS reconciled, FBANMOV.BASEQ AS movementId,
               POBENEF AS beneficiary, BANUM AS bankNumber, PONUM AS policyNumber,
@@ -205,17 +209,20 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
               FBANMOV.POSEQ AS policyId, POPOSTFECHA AS postdatedAt,
               POAPLICADA AS applied, BACENCOS AS costCenter,
               EXISTS (SELECT 1 FROM FAX a WHERE a.BASEQ=FBANMOV.BASEQ) AS documentLinks
+              ${movementId === undefined ? '' : ', POLETRA AS checkWords'}
          FROM FBANMOV
          LEFT JOIN FBENC ON FBANMOV.BSEQ = FBENC.BSEQ
          LEFT JOIN FPOLIZA ON FBANMOV.POSEQ = FPOLIZA.POSEQ
         WHERE FBENC.BSEQ = ? AND BAOK <> 'X' AND ${pendingBankPolicy} AND POCIA = 1
+          ${movementId === undefined ? '' : 'AND FBANMOV.BASEQ = ?'}
         ORDER BY BCOD, FBANMOV.BASEQ LIMIT 32767`,
-      [bankAccountId],
-    );
+      movementId === undefined ? [bankAccountId] : [bankAccountId, movementId],
+    ) : [[]];
     const items = toItems(rows).map(({ documentLinks, ...row }) => ({ ...row, canViewDetail: Number(documentLinks) === 1 }));
     return {
       button: 'Conciliar', section: 'actions', source: ['FBANMOV', 'FBENC', 'FPOLIZA', 'FAX'], available: true, readOnly: true, items,
-      summary: { bankBalance, inTransitBalance, transitEligible, charges: sum(items, 'charge'), credits: sum(items, 'credit') },
+      summary: { bankBalance, inTransitBalance, transitEligible, charges: sum(items, 'charge'), credits: sum(items, 'credit'),
+        ...(checkPrint ? { checkPrintFormat: bankCheckFormat } : {}) },
     };
   }
 

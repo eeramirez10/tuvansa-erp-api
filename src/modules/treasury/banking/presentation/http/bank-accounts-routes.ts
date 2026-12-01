@@ -1,10 +1,11 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import type { BankAccountsController } from './bank-accounts-controller.js';
 import type { BankCatalogWritesController } from './bank-catalog-writes-controller.js';
 import type { BankSupplierExpensesController } from './bank-supplier-expenses-controller.js';
 
 export const createBankAccountsRouter = (
   controller: BankAccountsController, catalog: BankCatalogWritesController, expenses: BankSupplierExpensesController,
+  authorizeCheckPrint: RequestHandler,
 ): Router => {
   const router = Router();
   router.get('/', controller.search);
@@ -20,6 +21,7 @@ export const createBankAccountsRouter = (
   router.get('/:bankAccountId/actions/auxiliary', controller.panel('auxiliary'));
   router.get('/:bankAccountId/actions/reconciliation', controller.panel('reconciliation'));
   router.get('/:bankAccountId/actions/reconciliation/detail', controller.reconciliationDetail);
+  router.get('/:bankAccountId/actions/reconciliation/check-print', authorizeCheckPrint, controller.reconciliationCheckPrint);
   router.post('/:bankAccountId/actions/reconciliation', controller.reconcile);
   router.patch('/:bankAccountId/actions/reconciliation/transit', controller.setTransit);
   router.patch('/:bankAccountId/actions/reconciliation/postdate', controller.setPostdate);

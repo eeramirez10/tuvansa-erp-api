@@ -340,7 +340,7 @@ prueba. La prueba de almacenamiento cubre dos
 solicitudes concurrentes, revisión vencida, reintento y reversión
 completa si falla el registro de la solicitud.
 
-**Imprimir Cheque** sigue pendiente. `EBANCO#6/26` llama a
+**Imprimir Cheque** abre la vista previa de la partida enfocada. En OMNIS, `EBANCO#6/26` llama a
 `MBANCO/39 → /35`, que para TUVANSA usa el formato `BREPORTE`.
 
 La búsqueda adicional enlazó `FBENC.BSEQ`, `FBANMOV.POSEQ` y
@@ -382,11 +382,40 @@ Que el formato aparezca en la biblioteca abierta no confirma que
 el formato disponible en el contexto del reporte de Bancos o un PDF
 histórico de ese mismo formato.
 
-En la sesión que imprimió los folios de Inventarios se pudo abrir el
-diseñador de `QSANMLIL`. Se escribió el nombre en un buscador y se
-seleccionó **Modify** con clic derecho sobre el texto. Evidencia en
-`captures/ui/closure-tr-pair-bank-report-designer.png`. Falta cotejar
-una salida de **Conciliar** con una partida de cheque vigente.
+#### Formato QSANMLIL y vista web
+
+En German de pruebas, el operador abrió el diseñador con clic derecho
+sobre `QSANMLIL` en un buscador y **Modify**. Desde **Conciliar** se
+obtuvo la salida del cheque `15630`, póliza `242502-0092`, del
+respaldo local de Mexicali. Se guardó como
+`captures/banking-native-qa/QSANMLIL-cheque-15630-Mexicali-QA-German-3524.pdf`.
+La salida en carta mostró la fecha 26/02/2025, el beneficiario, 7,327.05
+MXN, **SIETE MIL TRESCIENTOS VEINTISIETE PESOS 05/100 M.N.** y la
+leyenda **PARA ABONO EN CUENTA DEL BENEFICIARIO**. El talón registra la
+cuenta y el abono de la póliza.
+
+El diseñador enlaza el beneficiario a `FPOLIZA.POBENEF`, la fecha a
+`POFECHA`, el cheque a `POCHEQUE`, el importe visible a
+`FBANMOV.BAIMPORNEG` y la leyenda a `FPOLIZA.POLETRA`. El importe
+convertido que calcula `MBANCO/35` pertenece a la preparación del
+reporte. El importe visible de este formato toma el abono. Evidencia
+en `closure-qa-bank-design-amount-object.png`,
+`closure-qa-bank-design-visible-words.png` y
+`closure-qa-bank-qsanmlil-native-screen.png`.
+
+| Vista | Botón | Contrato | Fuentes |
+| --- | --- | --- | --- |
+| Bancos → Conciliar | Imprimir Cheque | `GET /treasury/bank-accounts/:bankAccountId/actions/reconciliation/check-print?movementId=...` | Lectura derivada de `MBANCO/39 → /35` y del diseño. Reutiliza `FBENC`, `FBANMOV`, `FPOLIZA` y las partidas web pendientes de conciliación |
+
+La acción web exige el permiso efectivo `MBANCO39`, cuenta en pesos de
+México con formato `QSANMLIL` y una partida pendiente con número de
+cheque, beneficiario y abono positivo. Usa `POLETRA` cuando está
+disponible y calcula la misma leyenda para cheques web. El botón
+consulta la partida enfocada, abre un reporte legible en carta y
+vuelve a consultar el cheque antes de abrir el diálogo de impresión.
+La referencia de Mexicali se usó para comprobar el formato de OMNIS.
+El respaldo local carecía de una partida vigente equivalente de
+México. El caso web se reproduce con datos de prueba.
 
 **Baja** dejó la póliza y sus dos partidas sin aplicar y con importe cero.
 La comparación posterior confirmó que ambas cuentas recuperaron sus saldos

@@ -6,12 +6,17 @@
 @previousBankBalance = 1000
 @statementBalance = 1025
 @requestKey = d11da802-8a96-45db-97e9-51f5702a516a
+@checkAccountId = 6643
+@checkMovementId = 1896529
 
 ### Abrir Conciliar. Usar summary.bankBalance y los movementId con canReconcile.
 GET {{baseUrl}}/treasury/bank-accounts/{{bankAccountId}}/actions/reconciliation
 
 ### Auxiliar de la partida histórica enfocada con canViewDetail.
 GET {{baseUrl}}/treasury/bank-accounts/{{bankAccountId}}/actions/reconciliation/detail?movementId=1896293
+
+### Vista previa de QSANMLIL. Sustituir la partida dada de baja por un movementId con canPrintCheck.
+GET {{baseUrl}}/treasury/bank-accounts/{{checkAccountId}}/actions/reconciliation/check-print?movementId={{checkMovementId}}
 
 ### Registrar el corte de prueba. Usar el saldo y los folios de la cuenta de prueba.
 POST {{baseUrl}}/treasury/bank-accounts/{{bankAccountId}}/actions/reconciliation

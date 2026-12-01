@@ -6,6 +6,7 @@ import type { ConfigureBankPanels } from '../../application/use-cases/configure-
 import type { CaptureBankTransfer } from '../../application/use-cases/capture-bank-transfer.js';
 import type { GetBankAccount } from '../../application/use-cases/get-bank-account.js';
 import type { GetBankAccountByCode } from '../../application/use-cases/get-bank-account-by-code.js';
+import type { GetBankCheckPrint } from '../../application/use-cases/get-bank-check-print.js';
 import type { GetBankPanel } from '../../application/use-cases/get-bank-panel.js';
 import type { GetFirstBankAccount } from '../../application/use-cases/get-first-bank-account.js';
 import type { NavigateBankAccount } from '../../application/use-cases/navigate-bank-account.js';
@@ -64,6 +65,7 @@ export class BankAccountsController {
     private readonly searchBankAccounts: SearchBankAccounts,
     private readonly navigateBankAccount: NavigateBankAccount,
     private readonly getBankPanel: GetBankPanel,
+    private readonly getBankCheckPrint: GetBankCheckPrint,
     private readonly captureReconciliation: CaptureBankReconciliation,
     private readonly configurePanels: ConfigureBankPanels,
     private readonly captureTransfer: CaptureBankTransfer,
@@ -131,6 +133,14 @@ export class BankAccountsController {
       const { bankAccountId } = idParamsSchema.parse(request.params);
       const options = detailQuerySchema.parse(request.query);
       response.json(await this.getBankPanel.execute(bankAccountId, 'reconciliation-detail', options));
+    } catch (error) { next(error); }
+  };
+
+  reconciliationCheckPrint: RequestHandler = async (request, response, next) => {
+    try {
+      const { bankAccountId } = idParamsSchema.parse(request.params);
+      const options = detailQuerySchema.parse(request.query);
+      response.json(await this.getBankCheckPrint.execute(bankAccountId, options));
     } catch (error) { next(error); }
   };
 

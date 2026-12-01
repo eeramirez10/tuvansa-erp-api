@@ -8,6 +8,7 @@ import { readCustomerCollections } from '../../../../accounts-receivable/clients
 import { customerCollectionReversalSql, customerCollectionReversalsAvailable } from '../../../../accounts-receivable/clients/infrastructure/datasources/customer-collection-reversal-reads.js';
 import { activeManualPolicyLines, manualLineSettlement, manualPolicyAffectsAccount, manualPolicyLines, readAppliedHistoricalPolicies, readManualPolicies } from '../../../../accounting/policies/infrastructure/datasources/manual-policy-reads.js';
 import { BankAccount } from '../../domain/entities/bank-account.js';
+import { bankCheckFormat, readBankCheckRow } from '../../domain/entities/bank-check-print.js';
 import type { BankPanelKey, BankPanelOptions, BankPanelResponse } from '../../domain/repositories/bank-panels-repository.js';
 import { postgresConfigured } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { bankReconciliationsAvailable, joinBankReconciliation, readBankPostdates, readBankReconciliationState, readLegacyBankSettlements } from './bank-reconciliation-reads.js';
@@ -170,17 +171,20 @@ export class BankPanelsWithLocalPostingsDataSource extends LegacyMysqlBankPanels
     const unapplied = key === 'unapplied-auxiliary';
     const pending = pendingReconciliation(key);
     const manual = key === 'reconciliation';
+    const focusedLegacyId = manual && options.movementId !== undefined && isLegacyBankMovementId(options.movementId)
+      ? options.movementId : undefined;
+    const legacyFocus = focusedLegacyId !== undefined;
     const canSettle = pending && postgresConfigured() && base.summary?.transitEligible === true;
     const legacyRows = base.items as Record<string, unknown>[];
     const legacyPolicyIds = [...new Set(legacyRows.map(({ policyId }) => Number(policyId)).filter(isLegacyBankMovementId))];
     const [payments, collections, transfers, journals, reconciliation, transit, settled, legacyStatementDate, appliedHere, postdates] = await Promise.all([
-      key === 'deposits' || unapplied ? [] : this.paymentRows(id, key, panelOptions),
-      key === 'payments' || unapplied ? [] : this.collectionRows(id, key, panelOptions),
-      unapplied ? [] : this.transferRows(id, key, panelOptions),
-      key === 'deposits' || key === 'payments' ? [] : this.manualRows(id, key, panelOptions),
+      key === 'deposits' || unapplied || legacyFocus ? [] : this.paymentRows(id, key, panelOptions),
+      key === 'payments' || unapplied || legacyFocus ? [] : this.collectionRows(id, key, panelOptions),
+      unapplied || legacyFocus ? [] : this.transferRows(id, key, panelOptions),
+      key === 'deposits' || key === 'payments' || legacyFocus ? [] : this.manualRows(id, key, panelOptions),
       pendingReconciliation(key) ? readBankReconciliationState(1, id) : null,
       pendingReconciliation(key) ? readBankTransit(1, id) : [],
-      pending || key === 'auxiliary' ? readLegacyBankSettlements(id) : [],
+      pending || key === 'auxiliary' ? readLegacyBankSettlements(id, legacyFocus ? [focusedLegacyId] : undefined) : [],
       canSettle ? readLegacyBankStatementDate(1, id) : null,
       unapplied || pending || key === 'authorization-review' ? readAppliedHistoricalPolicies(legacyPolicyIds) : [],
       manual || key === 'auxiliary' ? readBankPostdates(1, legacyPolicyIds) : new Map(),
@@ -224,6 +228,9 @@ export class BankPanelsWithLocalPostingsDataSource extends LegacyMysqlBankPanels
       }];
     });
     let items = [...historical, ...local] as Record<string, unknown>[];
+    if (manual && options.movementId !== undefined) {
+      items = items.filter(({ movementId }) => movementId === options.movementId);
+    }
     if (unapplied) {
       summary.charges = money(sumBankPanelColumn(items, 'charge'));
       summary.credits = money(sumBankPanelColumn(items, 'credit'));
@@ -237,6 +244,7 @@ export class BankPanelsWithLocalPostingsDataSource extends LegacyMysqlBankPanels
           && Number(row.charge) !== Number(row.credit) && typeof row.policyDate === 'string' && row.policyDate > '1900-12-31';
         return { ...row, inTransit: marked ? '*' : '', canReconcile: (Boolean(row.mode) || (canSettle && historicalEligible)) && !marked,
           ...(historicalEligible ? { historical: true } : {}),
+          ...(manual && summary.checkPrintFormat === bankCheckFormat && readBankCheckRow(row) ? { canPrintCheck: true } : {}),
           ...(manual && canSettle ? { canChangeTransit: true } : {}) };
       });
       if (!manual) items = items.filter((row) => row.inTransit !== '*');

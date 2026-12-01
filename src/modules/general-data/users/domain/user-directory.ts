@@ -15,6 +15,7 @@ export type MexicoPurchaseCapture = keyof typeof mexicoPurchaseCapturePermission
 export const duplicatePolicyLiabilityPermission = 'EPASIV#13/19';
 export const invoiceTransferPermission = 'EFACT#13/34';
 export const truckSettlementPermission = 'EFACT#13/76';
+export const bankCheckPrintPermission = 'MBANCO39';
 export const accessGroups = Array.from({ length: 42 }, (_, group) => group);
 export const webIdentificationPattern = /^[\p{L}\p{N}_.@-]+$/u;
 

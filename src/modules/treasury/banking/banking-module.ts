@@ -1,4 +1,4 @@
-import type { Router } from 'express';
+import type { RequestHandler, Router } from 'express';
 import { CaptureSupplierPayment } from '../../accounts-payable/suppliers/application/use-cases/capture-supplier-payment.js';
 import { MysqlSupplierPaymentReferences } from '../../accounts-payable/suppliers/infrastructure/datasources/mysql-supplier-payment-references.js';
 import { PostgresSupplierPayments } from '../../accounts-payable/suppliers/infrastructure/datasources/postgres-supplier-payments.js';
@@ -10,6 +10,7 @@ import { ConfigureBankPanels } from './application/use-cases/configure-bank-pane
 import { WriteBankCatalog } from './application/use-cases/write-bank-catalog.js';
 import { GetBankAccount } from './application/use-cases/get-bank-account.js';
 import { GetBankAccountByCode } from './application/use-cases/get-bank-account-by-code.js';
+import { GetBankCheckPrint } from './application/use-cases/get-bank-check-print.js';
 import { GetBankPanel } from './application/use-cases/get-bank-panel.js';
 import { GetFirstBankAccount } from './application/use-cases/get-first-bank-account.js';
 import { NavigateBankAccount } from './application/use-cases/navigate-bank-account.js';
@@ -34,8 +35,13 @@ import { createBankAccountsRouter } from './presentation/http/bank-accounts-rout
 import { ManageManualPolicy } from '../../accounting/policies/application/use-cases/manage-manual-policy.js';
 import { PostgresManualPolicies } from '../../accounting/policies/infrastructure/datasources/postgres-manual-policies.js';
 import { MysqlManualPolicyReferences } from '../../accounting/policies/infrastructure/datasources/mysql-manual-policy-references.js';
+import { webAccess } from '../../general-data/users/users-module.js';
+import { sessionToken } from '../../general-data/users/presentation/web-session-http.js';
 
-export const createBankingModule = (): Router => {
+export const createBankingModule = (authorizeCheckPrint: RequestHandler = async (request, _response, next) => {
+  await webAccess.requireBankCheckPrint(sessionToken(request));
+  next();
+}): Router => {
   const accountsDataSource = new BankAccountsWithLocalPostingsDataSource();
   const accountCatalog = new BankAccountsWithCatalogDataSource();
   const accountsRepository = new BankAccountsRepositoryImpl(accountsDataSource);
@@ -50,6 +56,7 @@ export const createBankingModule = (): Router => {
     new SearchBankAccounts(accountsRepository),
     new NavigateBankAccount(accountsRepository),
     new GetBankPanel(panelsRepository),
+    new GetBankCheckPrint(panelsRepository),
     new CaptureBankReconciliation(new PostgresBankReconciliations(undefined, undefined, accountCatalog), accountCatalog),
     new ConfigureBankPanels(panels, settings),
     new CaptureBankTransfer(
@@ -68,5 +75,5 @@ export const createBankingModule = (): Router => {
       new PostgresSupplierPayments(undefined, undefined, accountCatalog), new MysqlSupplierPaymentReferences(accountCatalog),
     ),
   ));
-  return createBankAccountsRouter(controller, catalog, expenses);
+  return createBankAccountsRouter(controller, catalog, expenses, authorizeCheckPrint);
 };

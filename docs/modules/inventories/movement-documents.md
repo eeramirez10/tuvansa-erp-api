@@ -90,8 +90,8 @@ partidas (`closure-tr-print-open-tr0004.png`). Shift + **Imprimir** llegó a
 `MFACT/21`. German devolvió `[E101201] Unable to find format QTUVANSA007`
 en `Set report name [TIREPNAME]`, incluso con una copia de `FORMATOS.LBR`
 abierta en la sesión. Se observó el mismo error con `EI1981`
-(`closure-20261125-inv-ei-print-preview-settled.png`). La comparación
-visual del traspaso con la salida nativa queda pendiente.
+(`closure-20261125-inv-ei-print-preview-settled.png`). En esa sesión
+quedó pendiente la comparación del traspaso con la salida nativa.
 
 El cotejo de las fichas de German con `GET /api/inventories/movements/:id/actions/print`
 confirmó este orden, los almacenes y el signo de inventario de cada cantidad.
@@ -235,9 +235,9 @@ La lectura de `FORMATOS.FAXINV.AICANT` quedó vacía incluso después de
 un `Calculate` explícito hacia ese campo. Evidencia en
 `captures/ui/closure-tr-map-fetched-local-values.png` y
 `captures/ui/closure-tr-map-buffer-after-qualified-calculate.png`.
-Para cotejar los valores del PDF se requiere una copia de QA con el
-formato integrado o acceso de diseño para copiarlo al contexto que
-alimenta sus campos.
+En esas sesiones aún faltaba un contexto que alimentara los campos
+del formato. La sesión de German abierta por el operador permitió
+verificar la ruta de diseño e imprimir con datos.
 
 Chromium generó `captures/ui/closure-tr0004-web-preview-code-width.pdf`
 con los datos del endpoint local de solo lectura para `DSEQ=115003`.
@@ -264,6 +264,33 @@ esa instancia con un servidor de QA de solo lectura para las consultas.
 Guardó `captures/ui/closure-tr0004-frontend-5173.pdf`. La extracción
 del texto confirmó los códigos completos, los almacenes, los signos y
 el saldo neto de 0.00.
+
+#### Cotejo con el PDF nativo de TR0004
+
+El operador indicó abrir German de pruebas, cancelar el diálogo de
+inicio y escribir `QTUVANSA007` en un buscador. En la sesión que dejó
+abierta, se hizo clic derecho sobre el texto en **Encuentra producto**
+sin ejecutar la búsqueda y se eligió **Modify**. OMNIS identificó
+`Report QTUVANSA007` y mostró el diseñador con `DNUM`, `DALMACEN`, `ICOD`
+y los campos de detalle. Evidencia en
+`captures/ui/closure-tr-operator-context-menu.png` y
+`captures/ui/closure-tr-operator-designer.png`.
+
+En la misma sesión de México, **Documentos → Shift + Imprimir** abrió
+el reporte con los datos de `TR0004`. Se guardó en Microsoft Print To PDF
+como `captures/tr-print-formatos-20261201/TR0004-QTUVANSA007-nativo-German-3524.pdf`.
+Se cotejaron las cuatro partidas con el PDF web de `localhost:5173`.
+Coincidieron el folio, la fecha de entrada, los códigos, el orden, las
+cantidades con signo, los costos unitarios, los importes y el total
+neto de `0.00`.
+
+El PDF nativo imprime `01` en el encabezado. La consulta nativa muestra
+`13`, `01`, `13`, `01` por renglón y confirma el origen y el destino
+que la web rotula en el encabezado. El PDF nativo lleva el título
+**TRASPASOS ENTRE ALMACENES** y descripciones con prefijos de producto
+como `TSC1440 - 2 -`. La web usa **Traspaso de material** y las
+descripciones de la consulta. El diseño del reporte se consultó sin
+guardar cambios.
 
 ### Evidencia histórica de CT
 

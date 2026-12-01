@@ -26,6 +26,7 @@ export interface PurchaseOrderReceiptLineOption {
 }
 
 const invalid = (message: string) => new ApplicationError(message, 'INVALID_PURCHASE_RECEPTION', 422);
+export const receptionConfirmationMessage = 'Confirma primero las partidas pendientes en la orden de compra.';
 const quantity = (value: number) => Number(value.toFixed(3));
 const money = (value: number) => Number(value.toFixed(2));
 const validQuantity = (value: number) => Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER / 1000;
@@ -102,7 +103,12 @@ export function applyPurchaseOrderReceipt(
     selected.delete(line.id);
 
     const option = receiptLineOption(line, policy);
-    if (!option) throw invalid(`La partida ${line.productCode} ya no está disponible para recibir.`);
+    if (!option) {
+      if (policy.receiveAssigned && line.assigned <= 0 && line.ordered > line.fulfilled) {
+        throw invalid(receptionConfirmationMessage);
+      }
+      throw invalid(`La partida ${line.productCode} ya no está disponible para recibir.`);
+    }
     if (!validQuantity(capturedQuantity) || capturedQuantity <= 0 || capturedQuantity !== quantity(capturedQuantity)) {
       throw invalid(`Captura una cantidad positiva de hasta tres decimales para ${line.productCode}.`);
     }

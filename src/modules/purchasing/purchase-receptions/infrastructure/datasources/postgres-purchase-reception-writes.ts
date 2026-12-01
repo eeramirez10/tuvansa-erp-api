@@ -1,5 +1,7 @@
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
-import { purchaseOrderRetentionBehavior } from '../../../../general-data/behaviors/infrastructure/datasources/postgres-behaviors.js';
+import {
+  purchaseOrderRetentionBehavior, receiveConfirmedPurchaseOrderBehavior,
+} from '../../../../general-data/behaviors/infrastructure/datasources/postgres-behaviors.js';
 import { reserveWebDocumentNumber } from '../../../../general-data/movement-types/infrastructure/datasources/postgres-document-series.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { connectPostgres, postgresConfigured, type PostgresClient, type PostgresConnectionFactory } from '../../../../../shared/infrastructure/database/postgres-pool.js';
@@ -13,7 +15,7 @@ import { localPhysicalStock, lockWarehouseStock } from '../../../../sales/orders
 import type { PostgresPurchaseOrderEdits } from '../../../purchase-orders/infrastructure/datasources/postgres-purchase-order-edits.js';
 import type { PurchaseOrderPieceTransferReferences } from '../../domain/datasources/purchase-reception-pieces-data-source.js';
 import type {
-  PurchaseReceptionSaveResult, PurchaseReceptionWriteCommand, PurchaseReceptionWriteDataSource,
+  PurchaseReceptionSaveResult, PurchaseReceptionWriteCommand, PurchaseReceptionWriteContext, PurchaseReceptionWriteDataSource,
 } from '../../domain/datasources/purchase-reception-write-data-source.js';
 import { ensurePurchaseReceptionPepsSchema, receivedPepsCost, saveReceiptPepsCosts } from './purchase-reception-peps.js';
 import { ensurePurchaseReceptionPieceTransfersSchema } from './purchase-reception-piece-schema.js';
@@ -102,6 +104,7 @@ export class PostgresPurchaseReceptionWrites implements PurchaseReceptionWriteDa
     private readonly connect: PostgresConnectionFactory = connectPostgres,
     private readonly layerReferences: Pick<MysqlInventoryAdjustmentReferences, 'layers'> = new MysqlInventoryAdjustmentReferences(),
     private readonly pieceReferences?: PurchaseOrderPieceTransferReferences,
+    private readonly verifyNativeConfirmation?: (context: PurchaseReceptionWriteContext) => Promise<void>,
   ) {}
 
   writable() { return this.orders.writable(); }
@@ -249,9 +252,14 @@ export class PostgresPurchaseReceptionWrites implements PurchaseReceptionWriteDa
     }, {
       retireCompletedOrder: effect.retireCompletedOrder,
       verify: async (client) => {
+        if (context.confirmationSetting) {
+          await receiveConfirmedPurchaseOrderBehavior.assertRevision(client, context.confirmationSetting.revision,
+            'Cambió la regla de partidas confirmadas. Vuelve a abrir la recepción.');
+        }
         if (effect.retireCompletedOrder && context.retentionRevision !== undefined) {
           await purchaseOrderRetentionBehavior.assertRevision(client, context.retentionRevision);
         }
+        await this.verifyNativeConfirmation?.(context);
       },
     });
   }

@@ -128,6 +128,40 @@ describe('Guardado de la recepción', () => {
     orderComplete: false, orderRetired: false,
   };
 
+  it('aplica el 68 a las partidas y pide confirmarlas cuando bloquea todo el pendiente', async () => {
+    const unconfirmed = { ...order.lines[1]!, assigned: 0, confirmed: false };
+    const context = vi.fn().mockResolvedValue({
+      order: { ...order, lines: [firstLine, unconfirmed] },
+      revision: input.revision, legacyVersion: input.legacyVersion, policy,
+      warehouses: [{ code: '01', name: 'Central' }],
+      defaults: { warehouse: input.warehouse, receivedAt: input.receivedAt }, reason: null,
+    });
+    const preparePosting = vi.fn();
+    const commit = vi.fn();
+    const useCase = new CreatePurchaseReception({ context, posting: preparePosting }, {
+      writable: () => true, findRequest: async () => null, commit,
+    });
+    const active = await useCase.get(actor.companyId, order.id);
+    expect(active).toMatchObject({
+      canWrite: true, confirmationRequired: true,
+      lines: [{ orderLineId: firstLine.id, suggested: 4, maximum: 5.6 }],
+    });
+    await expect(useCase.save(actor, order.id, { ...input, lines: [{ orderLineId: unconfirmed.id, quantity: 1 }] }))
+      .rejects.toThrow('Confirma primero');
+    expect(preparePosting).not.toHaveBeenCalled();
+    const original = await context();
+    context.mockResolvedValueOnce({ ...original, policy: { ...policy, receiveAssigned: false } });
+    const inactive = await useCase.get(actor.companyId, order.id);
+    expect(inactive).toMatchObject({
+      canWrite: true, confirmationRequired: false,
+      lines: [{ orderLineId: firstLine.id, suggested: 5 }, { orderLineId: unconfirmed.id, suggested: 4 }],
+    });
+    context.mockResolvedValueOnce({ ...original, order: { ...order, lines: [unconfirmed] } });
+    await expect(useCase.get(actor.companyId, order.id)).resolves.toMatchObject({
+      canWrite: false, confirmationRequired: true, reason: expect.stringContaining('Confirma primero'),
+    });
+  });
+
   it('recupera la recepción si un guardado concurrente dio de baja la orden', async () => {
     const result = { ...saved, orderComplete: true, orderRetired: true };
     const findRequest = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(result);

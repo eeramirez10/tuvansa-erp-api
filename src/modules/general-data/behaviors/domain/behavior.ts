@@ -1,5 +1,6 @@
 export const behaviorPermission = 'MCIA5';
 export const lineDiscountBehaviorPosition = 5;
+export const receiveConfirmedPurchaseOrderBehaviorPosition = 68;
 export const purchaseOrderRetentionBehaviorPosition = 109;
 
 export interface WebBehaviorSetting {

@@ -1,7 +1,13 @@
 import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
-import { canRetireReceivedPurchaseOrder } from '../../../../general-data/behaviors/domain/behavior.js';
-import { purchaseOrderRetentionBehavior } from '../../../../general-data/behaviors/infrastructure/datasources/postgres-behaviors.js';
+import {
+  behaviorFlag, canRetireReceivedPurchaseOrder, receiveConfirmedPurchaseOrderBehaviorPosition,
+} from '../../../../general-data/behaviors/domain/behavior.js';
+import { readMysqlBehaviorFlags } from '../../../../general-data/behaviors/infrastructure/datasources/mysql-behaviors.js';
+import {
+  purchaseOrderRetentionBehavior, receiveConfirmedPurchaseOrderBehavior,
+} from '../../../../general-data/behaviors/infrastructure/datasources/postgres-behaviors.js';
 import { documentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
+import { assertOmnisSeriesCode } from '../../../../general-data/movement-types/infrastructure/datasources/mysql-omnis-series.js';
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -16,7 +22,7 @@ import {
   catalogOtherData, catalogProductsById, isNewCatalogProduct,
 } from '../../../../inventories/products/infrastructure/datasources/product-catalog-references.js';
 import { loadPurchaseOrderWriteContext } from '../../../purchase-orders/application/use-cases/load-purchase-order-write-context.js';
-import { PurchaseOrder } from '../../../purchase-orders/domain/entities/purchase-order.js';
+import { PurchaseOrder, type PurchaseOrderProps } from '../../../purchase-orders/domain/entities/purchase-order.js';
 import type { LegacyMysqlPurchaseOrderEditDataSource } from '../../../purchase-orders/infrastructure/datasources/legacy-mysql-purchase-order-edit-data-source.js';
 import type { PostgresPurchaseOrderEdits } from '../../../purchase-orders/infrastructure/datasources/postgres-purchase-order-edits.js';
 import type {
@@ -57,6 +63,10 @@ const supportsPeps = (rules: ReceiptRules) => rules.noCosts === 0
 const hasPhysicalPieces = (value: string) => !/^(?:0+(?:\.0+)?)?$/.test(value.trim());
 const standardReceipt = (rules?: ReceiptRules): rules is ReceiptRules =>
   !!rules && rules.stockSign === 1 && rules.payableSign === 1 && rules.invoiceSign === 1;
+const requiresNativeConfirmation = (flags: string | null | undefined) =>
+  behaviorFlag(flags, receiveConfirmedPurchaseOrderBehaviorPosition) === true;
+const confirmationSnapshot = (order: PurchaseOrderProps) =>
+  JSON.stringify([order.number, order.lines.map(({ id, assigned }) => [id, assigned])]);
 
 export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionWriteReferences, ReceiptCancellationReferences {
   constructor(
@@ -101,9 +111,7 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const { movement: code, width, counter } = rules;
     const omnisCode = companyId === 1 ? env.MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES : '';
     if (!omnisCode) return documentSeries(code, Number(width), Number(counter), true);
-    if (code !== omnisCode) {
-      throw new ConflictError('La serie confirmada no coincide con el tipo de recepción de OMNIS México.', 'PURCHASE_OMNIS_SERIES_CHANGED');
-    }
+    assertOmnisSeriesCode('reception', code, omnisCode);
     return continueOmnisPurchaseSeries('reception', { code, width: Number(width), counter: Number(counter) },
       env.MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER);
   }
@@ -199,15 +207,18 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const source = PurchaseOrder.create(base);
     const updated = stored ? source.withEditedLines(stored, true) : source;
     const order = (change ? updated.withSupplier(change.supplier, change.supplierParameter) : updated).toPrimitives();
-    const [rules, branchWarehouses] = await Promise.all([this.rules(companyId, order.supplier.id), this.capture.creationWarehouses(companyId)]);
+    const [rules, branchWarehouses, retention, confirmation] = await Promise.all([
+      this.rules(companyId, order.supplier.id), this.capture.creationWarehouses(companyId),
+      companyId === 1 ? purchaseOrderRetentionBehavior.load() : undefined,
+      companyId === 1 ? receiveConfirmedPurchaseOrderBehavior.load() : undefined,
+    ]);
     const warehouses = rules?.movementWarehouse
       ? branchWarehouses.filter(item => item.code === rules.movementWarehouse)
       : branchWarehouses;
-    const retention = companyId === 1 && rules ? await purchaseOrderRetentionBehavior.load() : undefined;
     const policy = {
-      receiveAssigned: rules ? flag(rules, 68) : true,
+      receiveAssigned: confirmation?.override ?? (rules ? requiresNativeConfirmation(rules.flags) : true),
       supplierTolerancePercent: rules?.tolerance ?? 0,
-      canRetireCompletedOrder: !!retention && canRetireReceivedPurchaseOrder(rules?.flags, retention.override),
+      canRetireCompletedOrder: retention !== undefined && canRetireReceivedPurchaseOrder(rules?.flags, retention.override),
     };
     const defaultWarehouse = [order.warehouse, rules?.defaultWarehouse].find((code) => warehouses.some((item) => item.code === code));
     const today = date.format();
@@ -248,15 +259,31 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
       version, change?.revision ?? 0, companyId, series?.code, rules?.movementWarehouse,
       rules?.movementVat, rules?.stockSign, rules?.payableSign, rules?.invoiceSign,
       ...(retention ? [retention.revision, policy.canRetireCompletedOrder] : []),
+      confirmation?.revision, policy.receiveAssigned,
     ])).digest('hex');
     return {
       order, defaults, policy, reason, revision: stored?.revision ?? 0, sourceVersion: version,
       legacyVersion, ...(series ? { series } : {}),
       ...(retention ? { retentionRevision: retention.revision } : {}),
+      ...(confirmation ? { confirmationSetting: confirmation } : {}),
+      ...(state.local ? {} : { nativeOrderConfirmation: confirmationSnapshot(base) }),
       supplierRevision: change?.revision ?? 0, amountInWords: stored?.amountInWords ?? null,
       warehouses: warehouses.map(({ code, description }) => ({ code, name: description })),
       pedimentoAvailable: !reason && pedimentoAvailable,
     };
+  }
+
+  async verifyNativeConfirmation(context: PurchaseReceptionWriteContext) {
+    if (context.confirmationSetting?.override == null
+      && requiresNativeConfirmation(await readMysqlBehaviorFlags()) !== context.policy.receiveAssigned) {
+      throw new ConflictError('Cambió la regla de partidas confirmadas. Vuelve a abrir la recepción.', 'BEHAVIOR_REVISION_CONFLICT');
+    }
+    if (context.nativeOrderConfirmation !== undefined) {
+      const order = await this.capture.findById(context.order.id);
+      if (!order || confirmationSnapshot(order.toPrimitives()) !== context.nativeOrderConfirmation) {
+        throw new ConflictError('La confirmación de la orden cambió. Vuelve a abrir la recepción.', 'PURCHASE_RECEPTION_ORDER_CHANGED');
+      }
+    }
   }
 
   private postsAccounting(rules: ReceiptRules) {

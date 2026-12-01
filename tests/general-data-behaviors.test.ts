@@ -37,6 +37,40 @@ function fixture(flags: string | null | undefined, capabilities = { generalData:
   return { app, get, readFlags };
 }
 
+it('expone el 68 en O.C. y Todos, y guarda las tres opciones con la revisión y el actor', async () => {
+  const admin = { id: 'behavior-admin', identification: 'qa', name: 'Prueba', group: 0, legacyId: null, administrator: true };
+  const readerToken = newToken();
+  let setting: { revision: number; override: boolean | null } = { revision: 0, override: null };
+  const store = {
+    load: async () => setting,
+    save: vi.fn(async (_actor: string, revision: number, override: boolean | null) => {
+      setting = { revision: revision + 1, override };
+      return setting;
+    }),
+  };
+  const app = express().use(express.json()).use('/api', postgresWriteBoundary)
+    .use(base, createBehaviorsRouter({
+      authenticate: async candidate => candidate === token ? admin
+        : candidate === readerToken ? { ...admin, administrator: false } : null,
+      session: async () => ({ capabilities: { generalData: true, behaviors: true } }),
+    }, async () => '0'.repeat(67) + '1', undefined, undefined, store)).use(errorHandler);
+  const get = (suffix: string) => request(app).get(base + suffix).set('Cookie', `${cookieName}=${token}`).expect(200);
+  const patch = (session: string) => request(app).patch(base + '/68')
+    .set('Host', 'localhost:5173').set('Origin', 'http://localhost:5173').set('Cookie', `${cookieName}=${session}`);
+  for (const suffix of ['', '?module=OCOM']) {
+    const { body } = await get(suffix);
+    expect(body.data.receiveConfirmedPurchaseOrder).toEqual({ revision: 0, override: null, canEdit: true, nativeEnabled: true });
+  }
+  expect((await get('?module=REC')).body.data).not.toHaveProperty('receiveConfirmedPurchaseOrder');
+  await patch(readerToken).send({ revision: 0, override: true }).expect(403);
+  const overrides = [true, false, null];
+  for (const [revision, override] of overrides.entries()) {
+    const { body } = await patch(token).send({ revision, override }).expect(200);
+    expect(body.data).toEqual({ revision: revision + 1, override });
+  }
+  expect(store.save.mock.calls).toEqual(overrides.map((override, revision) => [admin.id, revision, override]));
+});
+
 describe('Comportamientos en consulta', () => {
   it('rechaza sesiones sin los permisos y evita consultar los valores', async () => {
     const { app, get, readFlags } = fixture('1', { generalData: true, behaviors: false });

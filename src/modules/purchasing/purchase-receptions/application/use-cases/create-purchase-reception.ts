@@ -8,7 +8,7 @@ import type {
   PurchaseReceptionWriteContext, PurchaseReceptionWriteDataSource, PurchaseReceptionWriteReferences,
 } from '../../domain/datasources/purchase-reception-write-data-source.js';
 import {
-  applyPurchaseOrderReceipt, purchaseOrderReceiptLines,
+  applyPurchaseOrderReceipt, purchaseOrderReceiptLines, receptionConfirmationMessage,
   type PurchaseOrderReceiptEffect,
 } from '../../domain/entities/purchase-reception-order-effect.js';
 
@@ -61,14 +61,18 @@ export class CreatePurchaseReception {
     const { order, revision, legacyVersion, policy, warehouses, defaults } = context;
     const lines = purchaseOrderReceiptLines(order, policy);
     const receivable = new Set(lines.map(({ orderLineId }) => orderLineId));
+    const confirmationRequired = policy.receiveAssigned
+      && purchaseOrderReceiptLines(order, { ...policy, receiveAssigned: false })
+        .some(line => line.assigned <= 0 && !receivable.has(line.orderLineId));
     let reason = context.reason;
     if (!this.storage.writable()) reason = 'El alta de recepciones requiere PostgreSQL.';
     else if (!reason && warehouses.length === 0) reason = 'La empresa no tiene almacenes habilitados para recibir.';
-    else if (!reason && lines.length === 0) reason = 'La orden de compra no tiene partidas disponibles para recibir.';
+    else if (!reason && lines.length === 0) reason = confirmationRequired
+      ? receptionConfirmationMessage : 'La orden de compra no tiene partidas disponibles para recibir.';
     return {
       id: order.id, number: order.number, supplier: order.supplier, revision, legacyVersion,
       companyId, movementType: context.series?.code ?? null,
-      canWrite: reason === null, reason, warehouses, defaults, lines,
+      canWrite: reason === null, reason, warehouses, defaults, lines, confirmationRequired,
       pedimentoAvailable: context.pedimentoAvailable ?? false,
       canRetireCompletedOrder: policy.canRetireCompletedOrder
         && order.lines.every(line => line.ordered <= line.fulfilled || receivable.has(line.id)),
@@ -111,7 +115,8 @@ export class CreatePurchaseReception {
     try {
       context = await this.context(companyId, orderId);
       if (request.revision !== context.revision || request.legacyVersion !== context.legacyVersion) {
-        throw new ConflictError('La orden de compra cambió. Vuelve a abrir la recepción.', 'PURCHASE_RECEPTION_ORDER_CHANGED');
+        throw new ConflictError('Cambió la orden de compra o la configuración de Recepciones. Vuelve a abrir la recepción.',
+          'PURCHASE_RECEPTION_ORDER_CHANGED');
       }
     } catch (error) {
       if (error instanceof NotFoundError || error instanceof ConflictError) {

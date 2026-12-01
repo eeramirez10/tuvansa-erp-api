@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { ClientFiscalDataSource } from '../../domain/datasources/client-fiscal-data-source.js';
 import type { CapitalRegime, ClientFiscal, FiscalSaveResult, SaveClientFiscal } from '../../domain/entities/client-fiscal.js';
@@ -26,10 +26,12 @@ export const parseCapitalRegimes = (text: string): CapitalRegime[] => {
   });
 };
 
-export class LegacyMysqlClientFiscalDataSource implements ClientFiscalDataSource {
-  constructor(private readonly pool: Pool = legacyMysqlPool) {}
+type FiscalRead = Pick<Pool, 'execute'>;
 
-  private async read(db: Pool | PoolConnection, clientId: number, lock = false): Promise<FiscalRow | null> {
+export class LegacyMysqlClientFiscalDataSource implements ClientFiscalDataSource {
+  constructor(private readonly pool: Pick<Pool, 'execute' | 'getConnection'> = legacyMysqlPool) {}
+
+  private async read(db: FiscalRead, clientId: number, lock = false): Promise<FiscalRow | null> {
     // Adaptada: explicit fields from the captured SELECT * WHERE CLISEQ ... LIMIT 1.
     const [rows] = await db.execute<FiscalRow[]>(
       `SELECT CLISEQ, CLICOD, CLIRFC, CLINOM, CLICP, CLIREGIMEN, CLICFDI4CS
@@ -38,7 +40,7 @@ export class LegacyMysqlClientFiscalDataSource implements ClientFiscalDataSource
     return rows[0] ?? null;
   }
 
-  private async map(db: Pool | PoolConnection, row: FiscalRow): Promise<ClientFiscal> {
+  private async map(db: FiscalRead, row: FiscalRow): Promise<ClientFiscal> {
     // Adaptada: captured FYG lookup, narrowed to its payload. Binary preserves legacy bytes.
     const [catalog] = await db.execute<RowDataPacket[]>(
       'SELECT CAST(YGDAT AS BINARY) AS payload FROM fyg WHERE YGKEY = ? LIMIT 1',

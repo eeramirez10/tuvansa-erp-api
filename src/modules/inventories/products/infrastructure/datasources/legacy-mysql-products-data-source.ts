@@ -1,5 +1,6 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
+import { readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { ProductsDataSource } from '../../domain/datasources/products-data-source.js';
 import type { ProductCatalogEditRules, ProductCatalogUnit } from '../../domain/datasources/product-catalog-edit-data-source.js';
@@ -313,14 +314,14 @@ const productDependencyTables = ['faxinv', 'fplin', 'fvanu2', 'fcanu2'] as const
 
 export class LegacyMysqlProductsDataSource implements ProductsDataSource {
   async catalogRemovalRelation(productId: number): Promise<string | null> {
-    const [rows] = await legacyMysqlPool.execute<(RowDataPacket & { relation: string | null })[]>(
+    const rows = await readHistory<{ relation: string | null }>(
       `SELECT ${legacyProductRemovalRelation} AS relation FROM FINV WHERE ISEQ=? LIMIT 1`, [productId],
     );
     return rows[0] ? rows[0].relation : 'Catálogo de origen';
   }
 
   async catalogRenameRelation(productId: number): Promise<string | null> {
-    const [rows] = await legacyMysqlPool.execute<(RowDataPacket & { relation: string | null })[]>(
+    const rows = await readHistory<{ relation: string | null }>(
       `SELECT CASE
          WHEN EXISTS (SELECT 1 FROM FENS WHERE EPRO=FINV.ICOD OR EART=FINV.ICOD) THEN 'Ensamble'
          WHEN EXISTS (SELECT 1 FROM FPLIN WHERE FPLIN.ISEQ=FINV.ISEQ) THEN 'Partidas de pedidos'
@@ -441,23 +442,23 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
     const includeInactive = filter && 'includeInactive' in filter && filter.includeInactive;
     const source = includeInactive ? '{{funidad!}}' : '{{funidad}}';
     const [rows] = await queryEffectiveCatalog<CatalogUnitRow[]>(
-      `SELECT USEQ AS id, UCOD AS code, UDESCR AS description, UTIPO<>0 AS usesColorAndSize
+      `SELECT USEQ AS id, UCOD AS code, UDESCR AS description, UTIPO<>0 AS "usesColorAndSize"
        FROM ${source} WHERE USEQ>0${includeInactive ? '' : ' AND UINACTIVO=0'}${lookup?.where ?? ''}
-       ORDER BY UCOD,USEQ`, lookup ? [lookup.value] : [],
+       ORDER BY UCOD,USEQ`, lookup ? [lookup.value] : [], undefined, true,
     );
-    return rows.map(({ id, code, description, usesColorAndSize }) => ({ id, code, description, usesColorAndSize: Boolean(usesColorAndSize) }));
+    return rows.map(({ id, code, description, usesColorAndSize }) => ({ id: Number(id), code, description, usesColorAndSize: Boolean(usesColorAndSize) }));
   }
 
   async getEditRules(code: string, unitId: number): Promise<ProductCatalogEditRules> {
     const sizes = (start: number) => Array.from({ length: 8 }, (_, index) => `UTALLA${start + index}` as const);
     const [sizesA, sizesB] = [sizes(11), sizes(19)];
     const [rows] = await queryEffectiveCatalog<EditRulesRow[]>(
-      `SELECT COALESCE(CIANOCOSTOS, 0) AS hideCosts,
-        EXISTS (SELECT 1 FROM fens WHERE EPRO = ?) AS hasComponents,
-        COALESCE(SUBSTRING(CIAPLUGS, 11, 1), '') <> 'X' AS assemblyTypeOverride,
-        CIAALIAS AS companyAlias, CIARAIZ AS rootLength, CIATALLA AS colorLength, u.USEQ AS linkedUnit,
-        ${[...sizesA, ...sizesB].map((column) => `u.${column}`).join(', ')}
-       FROM fcia LEFT JOIN {{funidad!::u}} ON u.USEQ = ? WHERE CIASEQ = 1`, [code, unitId],
+      `SELECT COALESCE(CIANOCOSTOS, 0) AS "hideCosts",
+        EXISTS (SELECT 1 FROM fens WHERE EPRO = ?) AS "hasComponents",
+        COALESCE(SUBSTRING(CIAPLUGS, 11, 1), '') <> 'X' AS "assemblyTypeOverride",
+        CIAALIAS AS "companyAlias", CIARAIZ AS "rootLength", CIATALLA AS "colorLength", u.USEQ AS "linkedUnit",
+        ${[...sizesA, ...sizesB].map((column) => `u.${column} AS "${column}"`).join(', ')}
+       FROM fcia LEFT JOIN {{funidad!::u}} ON u.USEQ = ? WHERE CIASEQ = 1`, [code, unitId], undefined, true,
     );
     const row = rows[0];
     if (!row) return { hideCosts: false, hasComponents: false, assemblyTypeOverride: false };
@@ -467,7 +468,7 @@ export class LegacyMysqlProductsDataSource implements ProductsDataSource {
     const matchesSize = (columns: typeof sizesA) => columns.some((column) => (row[column] ?? '') === suffix);
     const rowCode = matchesSize(sizesA) ? 'A' : matchesSize(sizesB) ? 'B' : '';
     return {
-      hideCosts: Boolean(row.hideCosts),
+      hideCosts: Number(row.hideCosts) !== 0,
       hasComponents: Boolean(row.hasComponents),
       assemblyTypeOverride: Boolean(row.assemblyTypeOverride),
       colorCode: rootLength === 0 || row.companyAlias === 'POLITEXTIL' ? '' : code.slice(rootLength, rootLength + colorLength),

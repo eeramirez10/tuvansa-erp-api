@@ -7,7 +7,7 @@ export interface PostgresClient {
   release(): void;
 }
 export type PostgresConnectionFactory = () => Promise<PostgresClient>;
-type PoolName = 'erp' | 'movement-types';
+type PoolName = 'erp' | 'movement-types' | 'history';
 const pools = new Map<PoolName, pg.Pool>();
 
 export const postgresConfigured = () => env.NEON_DATABASE_URL !== '';

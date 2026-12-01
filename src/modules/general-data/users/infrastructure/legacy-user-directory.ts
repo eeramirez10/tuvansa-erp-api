@@ -1,44 +1,45 @@
 import { companyPermissionLabels } from '../../company/domain/company-settings.js';
 import { catalogPermissionKeys } from '../../catalogs/domain/catalog.js';
 import { behaviorPermission } from '../../behaviors/domain/behavior.js';
-import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory } from '../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import {
   accessGroups, duplicatePolicyLiabilityPermission, invoiceTransferPermission, salesOrderPermission,
   type LegacyUserDirectory, type NativePermission, type NativeUser, type NativeUserDetails,
 } from '../domain/user-directory.js';
 
-const userColumns = `USRSEQ AS legacyId, TRIM(USRCOD) AS identification, TRIM(USRNAME) AS name,
-  USRGROUP AS \`group\`, USRMULTICIA=0 AS shared, USRBAJA='1900-12-31' AS active`;
-const userDetails = `USRSTATUS=1 AS mailPending, USRCIA AS company, USRDEPTO AS department, USRMULTICIA AS multiCompany, NULLIF(TRIM(USROBS),'') AS notes,
-  USRNOCOSTOS AS hideCosts, USRNOSALDOS AS hideBalances, USRSOLOEL AS ownCustomersOnly,
-  NULLIF(TRIM(USRPAR),'') AS parameter, NULLIF(USRES,0) AS classifier,
-  NULLIF(TRIM(USRPRINTERNAME),'') AS printer, NULLIF(USRSIPETIQ,0) AS labelPrinter,
-  NULLIF(TRIM(USRPROVS),'') AS supplierClassifiers, NULLIF(USRFI,'1900-12-31') AS captureFrom,
-  NULLIF(USRFF,'1900-12-31') AS captureUntil, NULLIF(TRIM(USRTDA),'') AS store,
-  NULLIF(TRIM(USRNOMINA),'') AS payrollNumber, NULLIF(TRIM(USRPUESTO),'') AS position`;
+const userColumns = `USRSEQ AS "legacyId", TRIM(USRCOD) AS "identification", TRIM(USRNAME) AS "name",
+  USRGROUP AS "group", USRMULTICIA=0 AS "shared", USRBAJA='1900-12-31' AS "active"`;
+const userDetails = `USRSTATUS=1 AS "mailPending", USRCIA AS "company", USRDEPTO AS "department", USRMULTICIA AS "multiCompany", NULLIF(TRIM(USROBS),'') AS "notes",
+  USRNOCOSTOS AS "hideCosts", USRNOSALDOS AS "hideBalances", USRSOLOEL AS "ownCustomersOnly",
+  NULLIF(TRIM(USRPAR),'') AS "parameter", NULLIF(USRES,0) AS "classifier",
+  NULLIF(TRIM(USRPRINTERNAME),'') AS "printer", NULLIF(USRSIPETIQ,0) AS "labelPrinter",
+  NULLIF(TRIM(USRPROVS),'') AS "supplierClassifiers", NULLIF(USRFI,'1900-12-31') AS "captureFrom",
+  NULLIF(USRFF,'1900-12-31') AS "captureUntil", NULLIF(TRIM(USRTDA),'') AS "store",
+  NULLIF(TRIM(USRNOMINA),'') AS "payrollNumber", NULLIF(TRIM(USRPUESTO),'') AS "position"`;
 const nativeUsers = `FROM FUSERS
   WHERE USRSEQ>0 AND USRMULTICIA IN (0,1)
     AND EXISTS (SELECT 1 FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA')`;
 
 function nativeUser(row: NativeUser): NativeUser {
-  return { legacyId: row.legacyId, identification: row.identification, name: row.name,
-    group: row.group, active: Boolean(row.active), shared: Boolean(row.shared) };
+  return { legacyId: Number(row.legacyId), identification: row.identification, name: row.name,
+    group: Number(row.group), active: Boolean(row.active), shared: Boolean(row.shared) };
 }
 
 type DetailRow = Omit<NativeUserDetails, 'hideCosts' | 'hideBalances' | 'ownCustomersOnly' | 'mailPending'> & {
-  mailPending: number | null; hideCosts: number | null; hideBalances: number | null; ownCustomersOnly: number | null;
+  mailPending: boolean | number | string | null; hideCosts: number | string | null;
+  hideBalances: number | string | null; ownCustomersOnly: number | string | null;
 };
 
-const flag = (value: number | null) => value === null ? null : value !== 0;
+const flag = (value: boolean | number | string | null) => value === null ? null : Number(value) !== 0;
+const number = (value: number | null) => value === null ? null : Number(value);
 
 export const legacyUserDirectory: LegacyUserDirectory = {
   async users() {
-    const [rows] = await legacyMysqlPool.query<Array<RowDataPacket & NativeUser>>(`SELECT ${userColumns} ${nativeUsers}`);
+    const rows = await readHistory<NativeUser>(`SELECT ${userColumns} ${nativeUsers}`);
     return rows.map(nativeUser);
   },
   async user(id, includeDetails = false) {
-    const [[row]] = await legacyMysqlPool.execute<Array<RowDataPacket & NativeUser & DetailRow>>(
+    const [row] = await readHistory<NativeUser & DetailRow>(
       `SELECT ${userColumns}${includeDetails ? `, ${userDetails}` : ''} ${nativeUsers} AND USRSEQ=? LIMIT 1`, [id]);
     if (!row) return undefined;
     const user = nativeUser(row);
@@ -47,10 +48,10 @@ export const legacyUserDirectory: LegacyUserDirectory = {
       ...user,
       details: {
         mailPending: flag(row.mailPending),
-        company: row.company, department: row.department, multiCompany: row.multiCompany, notes: row.notes,
+        company: number(row.company), department: number(row.department), multiCompany: number(row.multiCompany), notes: row.notes,
         hideCosts: flag(row.hideCosts), hideBalances: flag(row.hideBalances), ownCustomersOnly: flag(row.ownCustomersOnly),
-        parameter: row.parameter, classifier: row.classifier ?? null, printer: row.printer,
-        labelPrinter: row.labelPrinter, supplierClassifiers: row.supplierClassifiers,
+        parameter: row.parameter, classifier: number(row.classifier ?? null), printer: row.printer,
+        labelPrinter: number(row.labelPrinter), supplierClassifiers: row.supplierClassifiers,
         captureFrom: row.captureFrom, captureUntil: row.captureUntil, store: row.store, payrollNumber: row.payrollNumber, position: row.position,
       },
     };
@@ -58,10 +59,10 @@ export const legacyUserDirectory: LegacyUserDirectory = {
   async permissions(group, keys) {
     if (!accessGroups.includes(group) || keys?.length === 0) return [];
     const filter = keys ? `AND HKEY IN (${keys.map(() => '?').join(',')})` : '';
-    const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & NativePermission>>(
-      `SELECT TRIM(HKEY) AS \`key\`, COALESCE(NULLIF(TRIM(HWIZARDDESCR),''),NULLIF(TRIM(HHELP2),''),TRIM(HKEY)) AS label,
-        COALESCE(TRIM(HMODULO),'') AS module, HUSER${group}<>0 AS allowed,
-        COALESCE(TRIM(HVALIDACLAVE),'')<>'' AS requiresSupervisor
+    const rows = await readHistory<NativePermission>(
+      `SELECT TRIM(HKEY) AS "key", COALESCE(NULLIF(TRIM(HWIZARDDESCR),''),NULLIF(TRIM(HHELP2),''),TRIM(HKEY)) AS "label",
+        COALESCE(TRIM(HMODULO),'') AS "module", HUSER${group}<>0 AS "allowed",
+        COALESCE(TRIM(HVALIDACLAVE),'')<>'' AS "requiresSupervisor"
        FROM FHELP WHERE TRIM(HKEY)<>''
          AND EXISTS (SELECT 1 FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' AND SUBSTRING(CIACOMPORTA,39,1)='1')
          ${filter} ORDER BY HSEQ`, keys ?? []);

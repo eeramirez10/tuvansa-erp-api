@@ -1,5 +1,6 @@
 import type { ExecuteValues, RowDataPacket } from 'mysql2';
 import type { PoolConnection } from 'mysql2/promise';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { CatalogOverlay, CatalogValue } from '../../domain/catalog.js';
 import { postgresCatalogs } from './postgres-catalogs.js';
@@ -34,7 +35,7 @@ const markers = /\{\{(funidad|fag|ffam|falmcat)(!)?(?:(:|::)([a-z_][a-z_\d]*))?\
 const descriptions = new Set(['UDESCR', 'AGDESCR', 'FAMDESCR', 'CATDESCR']);
 
 // Derivada. Keeps filtering, joins, and calculations in the consumer's MySQL query.
-export function effectiveCatalogRelation(table: Table, overlays: Overlay[], includeArchived = false) {
+export function effectiveCatalogRelation(table: Table, overlays: Overlay[], includeArchived = false, postgres = false) {
   const definition = definitions[table];
   const { id, code, text, numbers, decimal } = definition;
   const local = overlays.filter(row => !row.legacy && (includeArchived || !row.deleted));
@@ -50,6 +51,10 @@ export function effectiveCatalogRelation(table: Table, overlays: Overlay[], incl
   const primitive = (column: string, value: CatalogValue) => {
     if (value === null) return 'NULL';
     values.push(typeof value === 'boolean' ? Number(value) : value);
+    if (postgres) {
+      return text.some(field => field === column) || column === 'identity_code' || column === 'identity_group'
+        ? 'CAST(? AS text)' : 'CAST(? AS numeric)';
+    }
     // MySQL 5.1 may report a latin1 session while mysql2 binds UTF-8 bytes.
     const decoded = 'CONVERT(CAST(? AS BINARY) USING utf8)';
     if (descriptions.has(column)) return `${decoded} COLLATE utf8_bin`;
@@ -75,9 +80,9 @@ export function effectiveCatalogRelation(table: Table, overlays: Overlay[], incl
     ? ` LEFT JOIN (${patches}) AS edits ON ${match}${includeArchived ? '' : ' WHERE COALESCE(edits.deleted,0)=0'}`
     : '';
   const projection = columns.map(column => {
-    const converts = descriptions.has(column) && (changed.has(column) || local.length > 0);
+    const converts = !postgres && descriptions.has(column) && (changed.has(column) || local.length > 0);
     const native = converts ? `CONVERT(native.${column} USING utf8) COLLATE utf8_bin` : `native.${column}`;
-    if (changed.has(column)) return `CASE WHEN edits.set_${column} THEN edits.${column} ELSE ${native} END AS ${column}`;
+    if (changed.has(column)) return `CASE WHEN edits.set_${column}${postgres ? '<>0' : ''} THEN edits.${column} ELSE ${native} END AS ${column}`;
     return converts ? `${native} AS ${column}` : native;
   });
   const additions = local.map(row => select(columns.map(column => [
@@ -93,7 +98,7 @@ function placeholders(sql: string) {
 // Explicit markers identify table references and preserve each caller's real bind
 // order and original native table when there are no applicable web writes.
 // The ! marker retains archived references on historical queries.
-export async function prepareEffectiveCatalogQuery<T>(source: string, params: readonly T[] = []) {
+export async function prepareEffectiveCatalogQuery<T>(source: string, params: readonly T[] = [], postgres = false) {
   const references = [...source.matchAll(markers)];
   const tables = [...new Set(references.map(match => match[1]!.toUpperCase() as Table))];
   const overlays = new Map(await Promise.all(tables.map(async table =>
@@ -109,7 +114,7 @@ export async function prepareEffectiveCatalogQuery<T>(source: string, params: re
     const count = placeholders(before);
     const table = name!.toUpperCase() as Table;
     const mode = table + (archive ?? '');
-    const relation = effective.get(mode) ?? effectiveCatalogRelation(table, overlays.get(table)!, Boolean(archive));
+    const relation = effective.get(mode) ?? effectiveCatalogRelation(table, overlays.get(table)!, Boolean(archive), postgres);
     effective.set(mode, relation);
     const explicitAlias = alias ? `${aliasOperator === '::' ? ' ' : ' AS '}${alias}` : '';
     chunks.push(before, relation.sql ? `${relation.sql}${explicitAlias || ` AS ${name}`}` : `${name}${explicitAlias}`);
@@ -123,9 +128,17 @@ export async function prepareEffectiveCatalogQuery<T>(source: string, params: re
 }
 
 export async function queryEffectiveCatalog<T extends RowDataPacket[]>(
-  sql: string, values: ExecuteValues[] = [], db: Pick<PoolConnection, 'execute'> = legacyMysqlPool,
+  sql: string, values: ExecuteValues[] = [], db: Pick<PoolConnection, 'execute'> = legacyMysqlPool, supportsPostgres = false,
 ) {
-  const query = await prepareEffectiveCatalogQuery(sql, values);
+  const postgres = supportsPostgres && usePostgresHistory();
+  const query = await prepareEffectiveCatalogQuery(sql, values, postgres);
+  if (postgres) {
+    const safeValues = query.values.map(value => {
+      if (value === null || typeof value === 'number' || typeof value === 'string') return value;
+      throw new Error('Par?metro inv?lido en el cat?logo efectivo.');
+    });
+    return [await readHistory(query.sql, safeValues) as T, []] as const;
+  }
   return db.execute<T>(query.sql, query.values);
 }
 

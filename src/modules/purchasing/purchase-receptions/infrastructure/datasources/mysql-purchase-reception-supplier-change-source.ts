@@ -1,5 +1,5 @@
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type {
   ReceiptSupplierChangeSource, ReceiptSupplierReplacement, ReceiptSupplierSearch,
 } from '../../domain/datasources/purchase-reception-supplier-change-data-source.js';
@@ -42,30 +42,35 @@ const cents = (value: number) => Math.round(value * 100);
 
 export class MysqlPurchaseReceptionSupplierChangeSource {
   async enabled() {
-    const [[row]] = await legacyMysqlPool.execute<(RowDataPacket & { enabled: number })[]>(
+    const [row] = await readHistory<{ enabled: number | boolean }>(
       `SELECT CIACLAVES=0 AND EXISTS (
-         SELECT 1 FROM FHELP WHERE HKEY='ERECEPC#13/44' AND HUSER0=1
+         SELECT 1 FROM FHELP WHERE TRIM(HKEY)='ERECEPC#13/44' AND HUSER0=1
        ) AS enabled FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`,
     );
-    return row?.enabled === 1;
+    return Number(row?.enabled) === 1;
   }
 
   async receipt(receiptId: number): Promise<ReceiptSupplierChangeSource | null> {
-    const [[header]] = await legacyMysqlPool.execute<Header[]>(
-      `SELECT d.DSEQ AS id,d.DNUM AS number,d.PRVSEQ AS supplierId,TRIM(p.PRVCOD) AS supplierCode,p.PRVNOM AS supplierName,
-         d.DITIPMV AS type,d.DESCXC AS paidStatus,d.DESFACT AS invoiceFlag,d.DESINV AS inventoryFlag,d.DMONEDA AS currency,
-         d.DTIPOC AS exchangeRate,d.DCANT AS amount,d.DCANTF AS total,d.DCANCELADA AS cancelled,
-         DATE_FORMAT(d.DFECHA,'%Y-%m-%d') AS date,NULLIF(DATE_FORMAT(d.DVENCE,'%Y-%m-%d'),'1900-12-31') AS dueAt,
-         d.DREFERELLOS AS supplierReference,d.DREFER AS orderNumber
+    const [native] = await readHistory<Header>(
+      `SELECT d.DSEQ AS id,d.DNUM AS number,d.PRVSEQ AS "supplierId",TRIM(p.PRVCOD) AS "supplierCode",p.PRVNOM AS "supplierName",
+         d.DITIPMV AS type,d.DESCXC AS "paidStatus",d.DESFACT AS "invoiceFlag",d.DESINV AS "inventoryFlag",d.DMONEDA AS currency,
+         d.DTIPOC AS "exchangeRate",d.DCANT AS amount,d.DCANTF AS total,d.DCANCELADA AS cancelled,
+         ${usePostgresHistory() ? 'd.DFECHA' : "DATE_FORMAT(d.DFECHA,'%Y-%m-%d')"} AS date,NULLIF(${usePostgresHistory() ? 'd.DVENCE' : "DATE_FORMAT(d.DVENCE,'%Y-%m-%d')"},'1900-12-31') AS "dueAt",
+         d.DREFERELLOS AS "supplierReference",d.DREFER AS "orderNumber"
        FROM FDOC d JOIN FPRV p ON p.PRVSEQ=d.PRVSEQ
        WHERE d.DSEQ=? AND d.DMULTICIA=1 AND d.DEST=0 AND (d.DESFACT IN (2,3) OR d.DESCXC=2)`, [receiptId],
     );
-    if (!header) return null;
-    const [ledger] = await legacyMysqlPool.execute<Ledger[]>(
-      `SELECT ASEQ AS id,ATIPMV AS type,PRVSEQ AS supplierId,ACANT AS amount,ATIPOC AS exchangeRate,
-         DATE_FORMAT(AFECHA,'%Y-%m-%d') AS date,TRIM(APOLIZA) AS policyNumber,BASEQ AS bankId,AUSEQ AS userId
+    if (!native) return null;
+    const header = { ...native, id: Number(native.id), supplierId: Number(native.supplierId), cancelled: Number(native.cancelled), invoiceFlag: Number(native.invoiceFlag), inventoryFlag: Number(native.inventoryFlag),
+      paidStatus: Number(native.paidStatus), currency: Number(native.currency), exchangeRate: Number(native.exchangeRate),
+      amount: Number(native.amount), total: Number(native.total) };
+    const entries = await readHistory<Ledger>(
+      `SELECT ASEQ AS id,ATIPMV AS type,PRVSEQ AS "supplierId",ACANT AS amount,ATIPOC AS "exchangeRate",
+         ${usePostgresHistory() ? 'AFECHA' : "DATE_FORMAT(AFECHA,'%Y-%m-%d')"} AS date,TRIM(APOLIZA) AS "policyNumber",BASEQ AS "bankId",AUSEQ AS "userId"
        FROM FAX WHERE DSEQ=? ORDER BY ASEQ`, [receiptId],
     );
+    const ledger = entries.map(row => ({ ...row, id: Number(row.id), supplierId: Number(row.supplierId),
+      amount: Number(row.amount), exchangeRate: Number(row.exchangeRate), bankId: Number(row.bankId), userId: Number(row.userId) }));
     const [original] = ledger;
     let reason: string | null = null;
     if (header.cancelled || ledger.some(({ type }) => type === 'K')) reason = 'La recepción está cancelada.';
@@ -82,10 +87,10 @@ export class MysqlPurchaseReceptionSupplierChangeSource {
 
     let supplierAccount = '';
     if (!reason && original) {
-      const [posted] = await legacyMysqlPool.execute<Array<RowDataPacket & { account: string }>>(
+      const posted = await readHistory<{ account: string }>(
         `SELECT TRIM(b.BCOD) AS account FROM FPOLIZA p
          JOIN FBANMOV m ON m.POSEQ=p.POSEQ JOIN FBENC b ON b.BSEQ=m.BSEQ
-         WHERE p.PONUM=? AND p.POCIA=1 AND p.POAPLICADA=1 AND p.POEST=0 AND p.POFAMILIA='COMPRAS'
+         WHERE TRIM(p.PONUM)=? AND p.POCIA=1 AND p.POAPLICADA=1 AND p.POEST=0 AND p.POFAMILIA='COMPRAS'
            AND m.PRVSEQ=? AND m.BADNUM=? AND m.BAIMPOR=0 AND m.BAIMPORNEG=?
            AND b.BMOVS=1 AND b.BCIA IN (0,1) AND b.BMULTICIA IN (0,1)
            AND NOT EXISTS (SELECT 1 FROM FAX a JOIN FDOC d ON d.DSEQ=a.DSEQ
@@ -111,19 +116,19 @@ export class MysqlPurchaseReceptionSupplierChangeSource {
     const fields: string[] = [];
     const params: string[] = [];
     if (code) {
-      fields.push(exact ? 'PRVCOD=?' : "PRVCOD LIKE ? ESCAPE '!'");
+      fields.push(exact ? 'TRIM(PRVCOD)=?' : "PRVCOD LIKE ? ESCAPE '!'");
       params.push(exact ? code : escapePrefix(code));
     }
     if (name) {
-      fields.push(name.startsWith('*') ? 'LOCATE(UPPER(?),UPPER(PRVNOM))>0' : "PRVNOM LIKE ? ESCAPE '!'");
+      fields.push(name.startsWith('*') ? (usePostgresHistory() ? 'STRPOS(UPPER(PRVNOM),UPPER(?))>0' : 'LOCATE(UPPER(?),UPPER(PRVNOM))>0') : "PRVNOM LIKE ? ESCAPE '!'");
       params.push(name.startsWith('*') ? name.slice(1) : escapePrefix(name));
     }
-    const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & Omit<ReceiptSupplierReplacement, 'eligible'> & { eligible: number }>>(
+    const rows = await readHistory<Omit<ReceiptSupplierReplacement, 'eligible'> & { eligible: number | boolean }>(
       `SELECT PRVSEQ AS id,TRIM(PRVCOD) AS code,PRVNOM AS name,TRIM(PRVCTA) AS account,
          (PRVBAJA='1900-12-31' AND PRVMONEDA=1 AND PRVINTERCIA=0 AND PRVRETIVA=0 AND PRVRETISR=0) AS eligible
        FROM FPRV WHERE PRVSEQ>0 AND PRVMULTICIA IN (0,1) AND ${fields.join(' AND ')}
        ORDER BY PRVCOD,PRVSEQ LIMIT 35`, params,
     );
-    return rows.map((row) => ({ ...row, eligible: row.eligible === 1 }));
+    return rows.map((row) => ({ ...row, id: Number(row.id), eligible: Number(row.eligible) === 1 }));
   }
 }

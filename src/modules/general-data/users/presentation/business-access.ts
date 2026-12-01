@@ -1,8 +1,7 @@
 import type { RequestHandler } from 'express';
-import type { RowDataPacket } from 'mysql2/promise';
 import { ApplicationError } from '../../../../shared/domain/errors/application-error.js';
-import { legacyMysqlPool } from '../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { customerScope, requireCustomer } from '../../../../shared/infrastructure/http/customer-scope.js';
+import { findRestrictedClients } from '../infrastructure/datasources/restricted-clients.js';
 import type { UserAccess, WebIdentity } from '../domain/user-directory.js';
 import { sessionRequired } from '../infrastructure/postgres-web-access.js';
 import { requireSessionOrigin, sessionToken } from './web-session-http.js';
@@ -47,15 +46,6 @@ function redact(value: unknown, access: UserAccess): unknown {
   }));
 }
 
-async function findClients(access: UserAccess): Promise<ReadonlySet<number>> {
-  const { classifier, parameter, company } = access;
-  if (!classifier || !Number.isInteger(classifier) || classifier < 1 || classifier > 9 || !parameter) return new Set();
-  const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & { id: number }>>(
-    `SELECT CLISEQ AS id FROM FCLI WHERE TRIM(SUBSTRING(CLIPAR${classifier}, 2, 9)) = ?
-       AND (?=0 OR CLICIA IN (0,?))`, [parameter.trim(), company ?? 0, company ?? 0]);
-  return new Set(rows.map(row => Number(row.id)));
-}
-
 function enforceCaptureDates(path: string, method: string, body: unknown, access: UserAccess) {
   if (read.includes(method) || (!access.captureFrom && !access.captureUntil) || !body || typeof body !== 'object') return;
   if (!/^\/(?:sales\/orders|purchasing\/|inventories\/movements|sales\/invoices)/.test(path)) return;
@@ -68,7 +58,7 @@ function enforceCaptureDates(path: string, method: string, body: unknown, access
   }
 }
 
-export function createBusinessAccess(authenticate: Authenticate, clients: FindClients = findClients): RequestHandler {
+export function createBusinessAccess(authenticate: Authenticate, clients: FindClients = findRestrictedClients): RequestHandler {
   return async (request, response, next) => {
     response.setHeader('Cache-Control', 'no-store');
     const user = await authenticate(sessionToken(request));

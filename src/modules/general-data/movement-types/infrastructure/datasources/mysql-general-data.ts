@@ -1,5 +1,4 @@
-import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import {
   mexicoCompany, movementDefaults, type MovementSettings, type MovementType, type NativeGeneralData,
 } from '../../domain/movement-type.js';
@@ -19,7 +18,7 @@ export const movementColumns = {
 
 const settingKeys = Object.keys(movementColumns) as Array<keyof MovementSettings>;
 
-function settingsFromRow(row: RowDataPacket): MovementSettings {
+function settingsFromRow(row: Record<string, unknown>): MovementSettings {
   return Object.fromEntries(settingKeys.map(key => {
     const fallback = movementDefaults[key];
     const value: unknown = row[movementColumns[key]] ?? fallback;
@@ -31,9 +30,9 @@ function settingsFromRow(row: RowDataPacket): MovementSettings {
 export const mysqlGeneralData: NativeGeneralData = {
   async types() {
     // Derivada. TISEQ identifica de manera estable incluso claves en blanco o repetidas históricamente.
-    const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>(
+    const rows = await readHistory<Record<string, unknown>>(
       `SELECT TISEQ AS id, TIMULTICIA AS company, TIMODULO AS module, TRIM(TICLA) AS code,
-        TIAVISO AS lastFolio, ${Object.values(movementColumns).join(',')}
+        TIAVISO AS "lastFolio", ${Object.values(movementColumns).map(column => column + ' AS "' + column + '"').join(',')}
        FROM FTIPMV WHERE TIMULTICIA IN (0,?)`, [mexicoCompany]);
     return rows.map((row): MovementType => ({
       id: Number(row.id), company: Number(row.company), module: Number(row.module), code: String(row.code ?? ''),

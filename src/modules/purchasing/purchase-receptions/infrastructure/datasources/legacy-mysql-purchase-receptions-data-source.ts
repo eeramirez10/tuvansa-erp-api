@@ -1,5 +1,6 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { PurchaseReceptionsDataSource } from '../../domain/datasources/purchase-receptions-data-source.js';
 import type { PurchaseReceptionClassifier } from '../../domain/datasources/purchase-reception-classifications-data-source.js';
@@ -48,19 +49,19 @@ const documentFilter = '(FDOC.DESFACT IN (2, 3) OR FDOC.DESCXC = 2) AND FDOC.DES
 const selectHeader = (supplier = legacyReceiptSupplierSearch([])) => `
   FDOC.DSEQ AS id,
   FDOC.DNUM AS number,
-  FDOC.DREFER AS orderNumber,
-  FDOC.DREFERELLOS AS supplierReference,
-  ${supplier.id} AS supplierId,
-  ${supplier.code} AS supplierCode,
-  ${supplier.name} AS supplierName,
+  FDOC.DREFER AS "orderNumber",
+  FDOC.DREFERELLOS AS "supplierReference",
+  ${supplier.id} AS "supplierId",
+  ${supplier.code} AS "supplierCode",
+  ${supplier.name} AS "supplierName",
   FDOC.DDEPTO AS department,
   FDOC.DALMACEN AS warehouse,
   FDOC.DSUCURSAL AS branch,
   FDOC.DSTATUS AS status,
   FDOC.DCANCELADA AS cancelled,
-  FDOC.DFECHA AS receivedAt,
-  FDOC.DVENCE AS dueAt,
-  FDOC.DFECHAPEDIDO AS orderedAt,
+  FDOC.DFECHA AS "receivedAt",
+  FDOC.DVENCE AS "dueAt",
+  FDOC.DFECHAPEDIDO AS "orderedAt",
   FDOC.DPAR1 AS classification1,
   FDOC.DPAR2 AS classification2,
   FDOC.DPAR3 AS classification3,
@@ -70,48 +71,48 @@ const selectHeader = (supplier = legacyReceiptSupplierSearch([])) => `
   FDOC.DPAR7 AS classification7,
   FDOC.DPAR8 AS classification8,
   FDOC.DPAR9 AS classification9,
-  FDOC.DDESC1 AS discountPercentage1,
-  FDOC.DDESC2 AS discountPercentage2,
-  FDOC.DDESC3 AS discountPercentage3,
+  FDOC.DDESC1 AS "discountPercentage1",
+  FDOC.DDESC2 AS "discountPercentage2",
+  FDOC.DDESC3 AS "discountPercentage3",
   FDOC.DPZAS AS pieces,
   FDOC.DBRUTO AS subtotal,
   FDOC.DDESC AS discount,
   FDOC.DFLETE AS freight,
   FDOC.DSEGURO AS insurance,
   FDOC.DOTROS AS other,
-  FDOC.DOTROSTXT AS otherLabel,
-  FDOC.DIEPES AS exciseTax,
-  FDOC.DPORCIVA AS taxPercentage,
+  FDOC.DOTROSTXT AS "otherLabel",
+  FDOC.DIEPES AS "exciseTax",
+  FDOC.DPORCIVA AS "taxPercentage",
   FDOC.DIVA AS tax,
-  FDOC.DIVARET AS withholdingTax,
+  FDOC.DIVARET AS "withholdingTax",
   FDOC.DCANTF AS total,
   FDOC.DCANT AS balance
 `;
 
 const selectLines = `
   FAXINV.AISEQ AS id,
-  FAXINV.ISEQ AS productId,
-  FINV.ICOD AS productCode,
+  FAXINV.ISEQ AS "productId",
+  FINV.ICOD AS "productCode",
   FINV.IDESCR AS description,
   FAXINV.AICANT AS quantity,
-  FAXINV.AICANTF AS invoicedQuantity,
+  FAXINV.AICANTF AS "invoicedQuantity",
   FINV.IUM AS unit,
   FAXINV.AIPRECIO AS price,
-  FAXINV.AIPREBR AS grossPrice,
+  FAXINV.AIPREBR AS "grossPrice",
   FAXINV.AIDESCTO AS discount,
   FAXINV.AIPZAS AS pieces,
-  FAXINV.AICOM AS costCenter,
+  FAXINV.AICOM AS "costCenter",
   FAXINV.AISUCURSAL AS branch,
-  FAXINV.LOSEQ AS lotId,
-  FINV.IALTA AS inventoryCreatedAt
+  FAXINV.LOSEQ AS "lotId",
+  FINV.IALTA AS "inventoryCreatedAt"
 `;
 
 const nullableDate = (value: string): string | null => value === '1900-12-31' ? null : value;
 const numeric = (value: unknown): number => Number(value ?? 0);
 
 const toLine = (row: LineRow): PurchaseReceptionLine => ({
-  id: row.id,
-  productId: row.productId,
+  id: numeric(row.id),
+  productId: numeric(row.productId),
   productCode: row.productCode ?? '',
   description: row.description ?? '',
   quantity: numeric(row.quantity),
@@ -135,16 +136,16 @@ const differenceInDays = (dueAt: string): number => {
 };
 
 const toReception = (row: HeaderRow, lines: PurchaseReceptionLine[]): PurchaseReception => PurchaseReception.create({
-  id: row.id,
+  id: numeric(row.id),
   number: row.number,
   orderNumber: row.orderNumber,
   supplierReference: row.supplierReference,
-  supplier: { id: row.supplierId, code: row.supplierCode ?? '', name: row.supplierName ?? '' },
+  supplier: { id: numeric(row.supplierId), code: row.supplierCode ?? '', name: row.supplierName ?? '' },
   department: row.department,
   warehouse: row.warehouse,
   branch: numeric(row.branch),
   status: row.status,
-  cancelled: row.cancelled !== 0,
+  cancelled: numeric(row.cancelled) !== 0,
   dates: {
     receivedAt: nullableDate(row.receivedAt),
     dueAt: nullableDate(row.dueAt),
@@ -178,7 +179,7 @@ const toReception = (row: HeaderRow, lines: PurchaseReceptionLine[]): PurchaseRe
 
 export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptionsDataSource {
   private async lines(id: number): Promise<PurchaseReceptionLine[]> {
-    const [rows] = await legacyMysqlPool.execute<LineRow[]>(
+    const rows = await readHistory<LineRow>(
       `SELECT ${selectLines}
        FROM FAXINV
        LEFT JOIN FINV ON FAXINV.ISEQ = FINV.ISEQ
@@ -191,7 +192,7 @@ export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptio
   }
 
   private async header(where: string, parameters: Array<string | number>): Promise<PurchaseReception | null> {
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const rows = await readHistory<HeaderRow>(
       `SELECT ${selectHeader()}
        FROM FDOC
        LEFT JOIN FPRV ON FDOC.PRVSEQ = FPRV.PRVSEQ
@@ -200,7 +201,7 @@ export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptio
       parameters,
     );
     const row = rows[0];
-    return row === undefined ? null : toReception(row, await this.lines(row.id));
+    return row === undefined ? null : toReception(row, await this.lines(numeric(row.id)));
   }
 
   findById(id: number): Promise<PurchaseReception | null> {
@@ -208,11 +209,11 @@ export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptio
   }
 
   findByNumber(number: string): Promise<PurchaseReception | null> {
-    return this.header('FDOC.DNUM = ?', [number]);
+    return this.header('UPPER(TRIM(FDOC.DNUM)) = ?', [number.trim().toUpperCase()]);
   }
 
   async search(criteria: PurchaseReceptionSearchCriteria, supplierChanges: ReceiptSupplierChange[] = []): Promise<PurchaseReceptionSearchResult> {
-    const supplier = legacyReceiptSupplierSearch(supplierChanges);
+    const supplier = legacyReceiptSupplierSearch(supplierChanges, undefined, usePostgresHistory());
     const conditions = [documentFilter];
     const parameters: Array<string | number> = [...supplier.values];
     if (criteria.query !== undefined) {
@@ -231,21 +232,21 @@ export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptio
     const hasFilters = Object.keys(criteria).some((key) => !['offset', 'limit'].includes(key));
     const order = hasFilters ? 'FDOC.DNUM, FDOC.DSEQ' : 'FDOC.DSEQ DESC';
     const from = `FROM FDOC LEFT JOIN FPRV ON FDOC.PRVSEQ = FPRV.PRVSEQ ${supplier.join}`;
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const rows = await readHistory<HeaderRow>(
       `SELECT ${selectHeader(supplier)} ${from}
        WHERE ${where}
        ORDER BY ${order} LIMIT ? OFFSET ?`,
       [...parameters, criteria.limit, criteria.offset],
     );
-    const [countRows] = await legacyMysqlPool.execute<CountRow[]>(
+    const countRows = await readHistory<CountRow>(
       `SELECT COUNT(*) AS total ${from} WHERE ${where}`,
       parameters,
     );
-    return { items: rows.map((row) => toReception(row, [])), total: countRows[0]?.total ?? 0 };
+    return { items: rows.map((row) => toReception(row, [])), total: numeric(countRows[0]?.total) };
   }
 
   async findAdjacent(id: number, direction: PurchaseReceptionNavigationDirection): Promise<PurchaseReception | null> {
-    const [currentRows] = await legacyMysqlPool.execute<IdentityRow[]>(
+    const currentRows = await readHistory<IdentityRow>(
       `SELECT FDOC.DSEQ AS id, FDOC.DNUM AS number FROM FDOC WHERE ${documentFilter} AND FDOC.DSEQ = ? LIMIT 1`,
       [id],
     );
@@ -257,33 +258,34 @@ export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptio
   async findAdjacentByNumber(number: string, direction: PurchaseReceptionNavigationDirection): Promise<PurchaseReception | null> {
     const operator = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
-    const [rows] = await legacyMysqlPool.execute<IdentityRow[]>(
+    const rows = await readHistory<IdentityRow>(
       `SELECT FDOC.DSEQ AS id, FDOC.DNUM AS number
        FROM FDOC
        WHERE ${documentFilter} AND FDOC.DNUM ${operator} ?
        ORDER BY FDOC.DNUM ${order}, FDOC.DSEQ ${order} LIMIT 1`,
       [number],
     );
-    return rows[0] === undefined ? null : this.findById(rows[0].id);
+    return rows[0] === undefined ? null : this.findById(numeric(rows[0].id));
   }
 
   async getPanel(id: number, key: PurchaseReceptionPanelKey): Promise<PurchaseReceptionPanelResult | null> {
-    const [identities] = await legacyMysqlPool.execute<IdentityRow[]>(
+    const identities = await readHistory<IdentityRow>(
       `SELECT FDOC.DSEQ AS id, FDOC.DNUM AS number FROM FDOC WHERE ${documentFilter} AND FDOC.DSEQ = ? LIMIT 1`,
       [id],
     );
-    const identity = identities[0];
-    if (identity === undefined) return null;
+    const row = identities[0];
+    if (row === undefined) return null;
+    const identity = { ...row, id: numeric(row.id) };
     if (key === 'pedimento') return this.customsPanel(identity);
     if (key === 'pieces') return this.piecesPanel(identity);
 
     if (key === 'auxiliary') {
-      const [rows] = await legacyMysqlPool.execute<RowDataPacket[]>(
-        `SELECT FAX.ASEQ AS id, FAX.AFECHA AS date, FAX.ATIPMV AS transactionType,
-          FAX.AREFPAG AS reference, FAX.DSEQ AS relatedDocumentId,
+      const rows = await readHistory<Record<string, unknown>>(
+        `SELECT FAX.ASEQ AS id, FAX.AFECHA AS date, FAX.ATIPMV AS "transactionType",
+          FAX.AREFPAG AS reference, FAX.DSEQ AS "relatedDocumentId",
           CASE WHEN FAX.ACANT >= 0 THEN FAX.ACANT ELSE 0 END AS charges,
           CASE WHEN FAX.ACANT < 0 THEN ABS(FAX.ACANT) ELSE 0 END AS payments,
-          FAX.ACANT AS signedAmount, RELATED.DNUM AS relatedDocument
+          FAX.ACANT AS "signedAmount", RELATED.DNUM AS "relatedDocument"
          FROM FAX
          LEFT JOIN FDOC AS RELATED ON FAX.DSEQ = RELATED.DSEQ
          WHERE FAX.DSEQ = ?
@@ -292,19 +294,20 @@ export class LegacyMysqlPurchaseReceptionsDataSource implements PurchaseReceptio
       );
       const total = rows.reduce((sum, row) => sum + numeric(row.signedAmount), 0);
       return {
-        purchaseReception: identity, key, section: 'actions', button: 'Auxiliar', source: 'mysql',
-        items: rows.map((row) => ({ ...row })), summary: { total },
+        purchaseReception: identity, key, section: 'actions', button: 'Auxiliar', source: usePostgresHistory() ? 'postgres' : 'mysql',
+        items: rows.map(row => ({ ...row, id: numeric(row.id), relatedDocumentId: numeric(row.relatedDocumentId),
+          charges: numeric(row.charges), payments: numeric(row.payments), signedAmount: numeric(row.signedAmount) })), summary: { total },
       };
     }
 
     const reception = await this.findById(id);
-    return this.classificationPanel(identity, reception?.toPrimitives().classifications ?? [], 'mysql');
+    return this.classificationPanel(identity, reception?.toPrimitives().classifications ?? [], usePostgresHistory() ? 'postgres' : 'mysql');
   }
 
   private async piecesPanel(identity: IdentityRow): Promise<PurchaseReceptionPanelResult> {
     const rows = await readNativePurchaseReceptionPieces({ id: identity.id });
     return {
-      purchaseReception: identity, key: 'pieces', section: 'actions', button: 'Piezas', source: 'mysql',
+      purchaseReception: identity, key: 'pieces', section: 'actions', button: 'Piezas', source: usePostgresHistory() ? 'postgres' : 'mysql',
       items: rows.map((row) => ({ ...row })),
     };
   }

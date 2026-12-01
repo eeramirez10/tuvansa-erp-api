@@ -1,4 +1,5 @@
 ﻿import type { ExecuteValues, RowDataPacket } from 'mysql2/promise';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { queryEffectiveMovementTypes } from '../../../movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { MovementReadScope } from '../../../movement-types/infrastructure/datasources/postgres-movement-types.js';
@@ -6,7 +7,11 @@ import type { CompanyOverlay, CompanyValue } from '../../domain/company-settings
 import { companyNativeFields } from './company-fields.js';
 import { postgresCompanySettings } from './postgres-company-settings.js';
 
-function sqlValue(value: CompanyValue, type: string) {
+function sqlValue(value: CompanyValue, type: string, postgres: boolean) {
+  if (postgres) {
+    if (type === 'boolean' || type === 'number' || type === 'choice') return { bind: Number(value), expression: 'CAST(? AS numeric)' };
+    return { bind: String(value ?? (type === 'date' ? '1900-12-31' : '')), expression: 'CAST(? AS text)' };
+  }
   if (type === 'date') return { bind: value ?? '1900-12-31', expression: 'CAST(? AS DATE)' };
   if (type === 'boolean') return { bind: Number(value), expression: 'CAST(? AS UNSIGNED)' };
   if (type === 'number' || type === 'choice') return { bind: Number(value), expression: 'CAST(? AS DECIMAL(23,8))' };
@@ -18,13 +23,13 @@ const sqlParts = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|(\?)/g;
 
 // Derived table works on MySQL 5.1. Keep untouched columns on the authoritative row and
 // substitute only configured fields on the Mexico row. FCIA! uses a caller-supplied alias.
-export function effectiveCompanyQuery(source: string, parameters: ExecuteValues[], overlay: CompanyOverlay) {
+export function effectiveCompanyQuery(source: string, parameters: ExecuteValues[], overlay: CompanyOverlay, postgres = false) {
   const edits = new Map<string, ReturnType<typeof sqlValue>>();
   for (const { key, column, type, readOnly } of Object.values(companyNativeFields).flat()) {
     if (readOnly) continue;
     for (const changes of Object.values(overlay.changes)) {
       const value = changes[key];
-      if (value !== undefined) edits.set(column, sqlValue(value, type));
+      if (value !== undefined) edits.set(column, sqlValue(value, type, postgres));
     }
   }
   const columns = [...new Set(source.match(/\bCIA[A-Z0-9]+\b/g) ?? [])].sort();
@@ -53,12 +58,20 @@ export function effectiveCompanyQuery(source: string, parameters: ExecuteValues[
   return { sql, values };
 }
 
-export async function prepareEffectiveCompanyQuery(source: string, values: ExecuteValues[] = []) {
-  return effectiveCompanyQuery(source, values, await postgresCompanySettings.load());
+export async function prepareEffectiveCompanyQuery(source: string, values: ExecuteValues[] = [], postgres = false) {
+  return effectiveCompanyQuery(source, values, await postgresCompanySettings.load(), postgres);
 }
 
-export async function queryEffectiveCompany<T extends RowDataPacket[]>(source: string, values: ExecuteValues[] = []) {
-  const query = await prepareEffectiveCompanyQuery(source, values);
+export async function queryEffectiveCompany<T extends RowDataPacket[]>(source: string, values: ExecuteValues[] = [], supportsPostgres = false) {
+  const postgres = supportsPostgres && usePostgresHistory();
+  const query = await prepareEffectiveCompanyQuery(source, values, postgres);
+  if (postgres) {
+    const safeValues = query.values.map(value => {
+      if (value === null || typeof value === 'number' || typeof value === 'string') return value;
+      throw new Error('Par?metro inv?lido en los datos efectivos de compa??a.');
+    });
+    return [await readHistory(query.sql, safeValues) as T, []] as const;
+  }
   return legacyMysqlPool.execute<T>(query.sql, query.values);
 }
 

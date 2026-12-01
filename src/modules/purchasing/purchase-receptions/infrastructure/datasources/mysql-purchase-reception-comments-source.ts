@@ -1,7 +1,7 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type {
   PurchaseReceptionCommentLines, PurchaseReceptionCommentsBase, PurchaseReceptionCommentsSource,
 } from '../../domain/datasources/purchase-reception-comments-data-source.js';
@@ -44,12 +44,12 @@ function lines(row?: CommentLabels): PurchaseReceptionCommentLines {
 export class MysqlPurchaseReceptionCommentsSource implements PurchaseReceptionCommentsSource {
   async read(companyId: number, receptionId: number): Promise<PurchaseReceptionCommentsBase | null> {
     if (companyId !== 1) return null;
-    const [rows] = await legacyMysqlPool.execute<CommentsRow[]>(
-      `SELECT d.DSEQ AS id,d.DNUM AS number,d.PRVSEQ AS supplierId,p.PRVCOD AS supplierCode,
-         d.DVENCE AS dueAt,d.DREFERELLOS AS supplierReference,d.DDEPTO AS department,d.DREFER AS orderNumber,
-         d.DPAR7 AS transportCode,d.DFECHAPROGR AS processDate,d.DOTROSTXT AS otherLabel,d.DVOLUMEN AS volume,
-         d.DFOLIO AS folio,d.DFECHAFOLIO AS folioAt,d.DALMACEN AS warehouse,c.COMCAJA AS boxes,
-         c.COML1 AS line1,c.COML2 AS line2,c.COML3 AS line3,c.COML4 AS line4,c.COML5 AS line5,c.COMLETRA AS amountInWords
+    const rows = await readHistory<CommentsRow>(
+      `SELECT d.DSEQ AS id,d.DNUM AS number,d.PRVSEQ AS "supplierId",p.PRVCOD AS "supplierCode",
+         d.DVENCE AS "dueAt",d.DREFERELLOS AS "supplierReference",d.DDEPTO AS department,d.DREFER AS "orderNumber",
+         d.DPAR7 AS "transportCode",d.DFECHAPROGR AS "processDate",d.DOTROSTXT AS "otherLabel",d.DVOLUMEN AS volume,
+         d.DFOLIO AS folio,d.DFECHAFOLIO AS "folioAt",d.DALMACEN AS warehouse,c.COMCAJA AS boxes,
+         c.COML1 AS line1,c.COML2 AS line2,c.COML3 AS line3,c.COML4 AS line4,c.COML5 AS line5,c.COMLETRA AS "amountInWords"
        FROM FDOC d LEFT JOIN FPRV p ON p.PRVSEQ=d.PRVSEQ
        LEFT JOIN FCOMENT c ON c.COMSEQFACT=d.DSEQ
        WHERE d.DSEQ=? AND d.DMULTICIA=? AND d.DEST=0 AND (d.DESFACT IN (2,3) OR d.DESCXC=2)
@@ -58,8 +58,8 @@ export class MysqlPurchaseReceptionCommentsSource implements PurchaseReceptionCo
     const row = rows[0];
     if (!row) return null;
     return {
-      reception: { id: row.id, number: row.number, supplierCode: row.supplierCode ?? '' },
-      supplierId: row.supplierId,
+      reception: { id: Number(row.id), number: row.number, supplierCode: row.supplierCode ?? '' },
+      supplierId: Number(row.supplierId),
       fields: {
         dueAt: nativeDate(row.dueAt), supplierReference: row.supplierReference, department: row.department,
         orderNumber: row.orderNumber, transportCode: row.transportCode, processDate: nativeDate(row.processDate), otherLabel: row.otherLabel,
@@ -78,7 +78,7 @@ export class MysqlPurchaseReceptionCommentsSource implements PurchaseReceptionCo
       `SELECT TICOML1 AS line1,TICOML2 AS line2,TICOML3 AS line3,TICOML4 AS line4,TICOML5 AS line5
        FROM {{FTIPMV}} mt WHERE TICLA=? AND TIMULTICIA IN (0,1) AND TIMODULO IN (0,7)
        ORDER BY TIMODULO DESC,TIMULTICIA DESC,TISEQ LIMIT 1`,
-      [movementLetter], { company: 1, modules: [0, 7], codes: [movementLetter.toUpperCase()] },
+      [movementLetter], { company: 1, modules: [0, 7], codes: [movementLetter.toUpperCase()] }, true,
     );
     return lines(row);
   }
@@ -86,7 +86,7 @@ export class MysqlPurchaseReceptionCommentsSource implements PurchaseReceptionCo
   async transportName(code: string): Promise<string> {
     if (!code) return '';
     const [[row]] = await queryEffectiveCatalog<(RowDataPacket & { name: string })[]>(
-      "SELECT AGDESCR AS name FROM {{FAG!}} WHERE AGT='7' AND AGTNUM=? ORDER BY AGSEQ LIMIT 1", [code],
+      "SELECT AGDESCR AS name FROM {{FAG!}} WHERE AGT='7' AND AGTNUM=? ORDER BY AGSEQ LIMIT 1", [code], undefined, true,
     );
     return row?.name ?? '';
   }

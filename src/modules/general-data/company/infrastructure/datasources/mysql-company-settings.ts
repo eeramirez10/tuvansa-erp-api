@@ -1,5 +1,4 @@
-﻿import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import {
   validSpecialTag, type CompanyBaseSection, type CompanyField, type CompanySectionName, type CompanyValue, type ReadCompanySection,
@@ -78,8 +77,8 @@ function commissionSection(raw: string): CompanyBaseSection {
 }
 
 async function readFygSection(section: keyof typeof fygKeys): Promise<CompanyBaseSection> {
-  const [[row]] = await legacyMysqlPool.execute<RowDataPacket[]>('SELECT YGDAT FROM FYG WHERE YGKEY=? LIMIT 1', [fygKeys[section]]);
-  const value = String(row?.YGDAT ?? '');
+  const [row] = await readHistory<{ ygdat: string | null }>('SELECT YGDAT AS ygdat FROM FYG WHERE YGKEY=? ORDER BY YGSEQ LIMIT 1', [fygKeys[section]]);
+  const value = String(row?.ygdat ?? '');
   return section === 'commission-volume' ? commissionSection(value) : ltdSection(value, section);
 }
 
@@ -88,8 +87,8 @@ export const readMysqlCompanySection: ReadCompanySection = async (section: Compa
   if (section in fygKeys) return readFygSection(section as keyof typeof fygKeys);
   const native = companyNativeFields[section as keyof typeof companyNativeFields];
   const columns = [...new Set(native.map(field => field.column))];
-  const [[row]] = await legacyMysqlPool.execute<RowDataPacket[]>(
-    `SELECT ${columns.join(',')} FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`);
+  const [row] = await readHistory<Record<string, unknown>>(
+    `SELECT ${columns.map(column => column + ' AS "' + column + '"').join(',')} FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`);
   if (!row) return null;
   return {
     fields: native.map(({ column: _column, ...field }) => field),

@@ -1,4 +1,6 @@
-import mysql from 'mysql2/promise';
+import mysql, { type Pool } from 'mysql2/promise';
+import { env as appEnv } from '../../../config/env.js';
+import { ApplicationError } from '../../domain/errors/application-error.js';
 import { legacyMysqlEnvSchema } from '../../../config/legacy-mysql-env.js';
 
 const env = legacyMysqlEnvSchema.parse(process.env);
@@ -11,7 +13,7 @@ const requireValue = (value: string | undefined, variable: string): string => {
   return value;
 };
 
-export const legacyMysqlPool = mysql.createPool({
+const openPool = () => mysql.createPool({
   host: requireValue(env.LEGACY_DB_HOST, 'LEGACY_DB_HOST'),
   port: env.LEGACY_DB_PORT,
   user: requireValue(env.LEGACY_DB_USER, 'LEGACY_DB_USER'),
@@ -28,3 +30,13 @@ export const legacyMysqlPool = mysql.createPool({
   dateStrings: true,
   multipleStatements: false,
 });
+
+const disabled = async (): Promise<never> => {
+  throw new ApplicationError('La consulta requiere un adaptador del hist?rico en PostgreSQL.',
+    'HISTORY_ADAPTER_NOT_AVAILABLE', 503);
+};
+
+export const legacyMysqlPool: Pick<Pool, 'query' | 'execute' | 'getConnection' | 'end'> =
+  appEnv.ERP_HISTORY_SOURCE === 'postgres'
+    ? { query: disabled, execute: disabled, getConnection: disabled, end: async () => {} }
+    : openPool();

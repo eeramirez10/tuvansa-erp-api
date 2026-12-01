@@ -1,6 +1,5 @@
-import type { RowDataPacket } from 'mysql2/promise';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { connectPostgres, postgresConfigured, type PostgresClient } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { catalogProductsById } from '../../../../inventories/products/infrastructure/datasources/product-catalog-references.js';
 import { normalizeOrderWarehouse } from '../../domain/entities/order-warehouse.js';
@@ -18,13 +17,16 @@ export const scaledStock = (value: number) => Number(value.toFixed(3));
 
 export async function readLegacySaleStock(warehouse: string, products: number[]): Promise<Map<number, LegacyStock>> {
   if (!products.length) return new Map<number, LegacyStock>();
-  const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & LegacyStock>>(
-    `SELECT I.ISEQ AS productId,I.IUM AS unit,COALESCE(SUM(A.ALMCANT),0) AS onHand,COALESCE(SUM(A.ALMASIGNADO),0) AS assigned
+  const [productId, onHand] = usePostgresHistory() ? ['"productId"', '"onHand"'] : ['productId', 'onHand'];
+  const rows = await readHistory<LegacyStock>(
+    `SELECT I.ISEQ AS ${productId},I.IUM AS unit,COALESCE(SUM(A.ALMCANT),0) AS ${onHand},COALESCE(SUM(A.ALMASIGNADO),0) AS assigned
       FROM FINV I LEFT JOIN FALM A ON A.ISEQ=I.ISEQ AND A.ALMNUM=?
       WHERE I.ISEQ IN (${products.map(() => '?').join(',')}) GROUP BY I.ISEQ,I.IUM`,
     [warehouse, ...products],
   );
-  return new Map(rows.map((row) => [row.productId, row]));
+  return new Map(rows.map(row => [Number(row.productId), {
+    ...row, productId: Number(row.productId), onHand: Number(row.onHand), assigned: Number(row.assigned),
+  }]));
 }
 
 export const hasLocalSalesStock = async (client: PostgresClient) => {

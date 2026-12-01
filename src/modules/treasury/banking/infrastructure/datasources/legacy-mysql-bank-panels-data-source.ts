@@ -1,6 +1,7 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { BankAccountsDataSource } from '../../domain/datasources/bank-accounts-data-source.js';
 import type { BankPanelsDataSource } from '../../domain/datasources/bank-panels-data-source.js';
@@ -25,8 +26,8 @@ export const isLegacyBankMovementId = (id: number) => id > 0 && id <= 4_294_967_
 
 export async function readLegacyBankPostdateAccounts(companyId: number, accountId: number, movementId: number, policyId: number) {
   if (![movementId, policyId].every(isLegacyBankMovementId)) return [];
-  const [rows] = await legacyMysqlPool.execute<(RowDataPacket & { accountId: number })[]>(
-    `SELECT DISTINCT related.BSEQ AS accountId
+  const rows = await readHistory<{ accountId: number }>(
+    `SELECT DISTINCT related.BSEQ AS "accountId"
        FROM FBANMOV picked JOIN FPOLIZA p ON p.POSEQ=picked.POSEQ
        JOIN FBANMOV related ON related.POSEQ=p.POSEQ
        WHERE picked.BASEQ=? AND picked.BSEQ=? AND p.POSEQ=? AND p.POCIA=? AND p.POEST=0
@@ -39,22 +40,22 @@ export async function readLegacyBankPostdateAccounts(companyId: number, accountI
 
 export async function readLegacyBankReconciliationMovements(companyId: number, accountId: number, ids: number[]) {
   if (!ids.length) return [];
-  const [rows] = await legacyMysqlPool.execute<(RowDataPacket & { id: number; date: string; amount: number; inTransit: string; applied: number })[]>(
-    `SELECT m.BASEQ AS id,p.POFECHA AS date,(m.BAIMPOR-m.BAIMPORNEG) AS amount,m.BAOKTRANSITO AS inTransit,p.POAPLICADA AS applied
+  const rows = await readHistory<{ id: number; date: string; amount: number; inTransit: string; applied: number }>(
+    `SELECT m.BASEQ AS id,p.POFECHA AS date,(m.BAIMPOR-m.BAIMPORNEG) AS amount,m.BAOKTRANSITO AS "inTransit",p.POAPLICADA AS applied
        FROM FBANMOV m JOIN FPOLIZA p ON p.POSEQ=m.POSEQ
        WHERE m.BSEQ=? AND m.BASEQ IN (${ids.map(() => '?').join(',')}) AND p.POCIA=? AND p.POEST=0
          AND m.BAOK='' AND m.BATIPOC=1 AND m.BAIMPOR<>m.BAIMPORNEG AND p.POFECHA>'1900-12-31'`,
     [accountId, ...ids, companyId],
   );
   return rows.map(({ id, date, amount, inTransit, applied }) =>
-    ({ id, date, amount: Number(Number(amount).toFixed(2)), inTransit: inTransit === '*', applied: Number(applied) === 1 }));
+    ({ id: Number(id), date, amount: Number(Number(amount).toFixed(2)), inTransit: inTransit === '*', applied: Number(applied) === 1 }));
 }
 
 export async function readLegacyBankStatementDate(companyId: number, accountId: number) {
   if (!isLegacyBankMovementId(accountId)) return null;
-  const [[row]] = await legacyMysqlPool.execute<(RowDataPacket & { date: string | null })[]>(
-    `SELECT CAST(MAX(m.BAFECHARECIBO) AS DATE) AS date
-       FROM FBANMOV m STRAIGHT_JOIN FPOLIZA p ON p.POSEQ=m.POSEQ
+  const [row] = await readHistory<{ date: string | null }>(
+    `SELECT MAX(m.BAFECHARECIBO) AS date
+       FROM FBANMOV m ${usePostgresHistory() ? 'JOIN' : 'STRAIGHT_JOIN'} FPOLIZA p ON p.POSEQ=m.POSEQ
        WHERE m.BSEQ=? AND m.BAOK='X' AND m.BAFECHARECIBO>'1900-12-31' AND p.POCIA=? AND p.POEST=0`,
     [accountId, companyId],
   );
@@ -63,8 +64,8 @@ export async function readLegacyBankStatementDate(companyId: number, accountId: 
 
 export async function readLegacyTransitMovement(companyId: number, accountId: number, movementId: number) {
   if (!isLegacyBankMovementId(movementId)) return null;
-  const [rows] = await legacyMysqlPool.execute<(RowDataPacket & { amount: number; inTransit: string })[]>(
-    `SELECT (BAIMPOR - BAIMPORNEG) AS amount, BAOKTRANSITO AS inTransit
+  const rows = await readHistory<{ amount: number; inTransit: string }>(
+    `SELECT (BAIMPOR - BAIMPORNEG) AS amount, BAOKTRANSITO AS "inTransit"
      FROM FBANMOV JOIN FPOLIZA ON FBANMOV.POSEQ=FPOLIZA.POSEQ
      WHERE FBANMOV.BSEQ=? AND FBANMOV.BASEQ=? AND POCIA=? AND BAOK <> 'X' AND ${pendingBankPolicy}`,
     [accountId, movementId, companyId],
@@ -200,16 +201,16 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
     bankAccountId: number, bankBalance: number, inTransitBalance: number, transitEligible: boolean,
     checkPrint: boolean, movementId: number | undefined,
   ): Promise<BankPanelResponse> {
-    const [rows] = movementId === undefined || isLegacyBankMovementId(movementId) ? await legacyMysqlPool.execute<PanelRow[]>(
-      `SELECT BATIP AS movementType, BAIMPOR AS charge, BAIMPORNEG AS credit,
-              BAOK AS reconciled, FBANMOV.BASEQ AS movementId,
-              POBENEF AS beneficiary, BANUM AS bankNumber, PONUM AS policyNumber,
-              POFECHA AS policyDate, BAOKTRANSITO AS inTransit,
-              POCHEQUE AS checkNumber, POUSR AS user, BATIPOC AS accountingType,
-              FBANMOV.POSEQ AS policyId, POPOSTFECHA AS postdatedAt,
-              POAPLICADA AS applied, BACENCOS AS costCenter,
-              EXISTS (SELECT 1 FROM FAX a WHERE a.BASEQ=FBANMOV.BASEQ) AS documentLinks
-              ${movementId === undefined ? '' : ', POLETRA AS checkWords'}
+    const rows = movementId === undefined || isLegacyBankMovementId(movementId) ? await readHistory<Record<string, unknown>>(
+      `SELECT BATIP AS "movementType", BAIMPOR AS charge, BAIMPORNEG AS credit,
+              BAOK AS reconciled, FBANMOV.BASEQ AS "movementId",
+              POBENEF AS beneficiary, BANUM AS "bankNumber", PONUM AS "policyNumber",
+              POFECHA AS "policyDate", BAOKTRANSITO AS "inTransit",
+              POCHEQUE AS "checkNumber", POUSR AS "user", BATIPOC AS "accountingType",
+              FBANMOV.POSEQ AS "policyId", POPOSTFECHA AS "postdatedAt",
+              POAPLICADA AS applied, BACENCOS AS "costCenter",
+              EXISTS (SELECT 1 FROM FAX a WHERE a.BASEQ=FBANMOV.BASEQ) AS "documentLinks"
+              ${movementId === undefined ? '' : ', POLETRA AS "checkWords"'}
          FROM FBANMOV
          LEFT JOIN FBENC ON FBANMOV.BSEQ = FBENC.BSEQ
          LEFT JOIN FPOLIZA ON FBANMOV.POSEQ = FPOLIZA.POSEQ
@@ -217,8 +218,13 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
           ${movementId === undefined ? '' : 'AND FBANMOV.BASEQ = ?'}
         ORDER BY BCOD, FBANMOV.BASEQ LIMIT 32767`,
       movementId === undefined ? [bankAccountId] : [bankAccountId, movementId],
-    ) : [[]];
-    const items = toItems(rows).map(({ documentLinks, ...row }) => ({ ...row, canViewDetail: Number(documentLinks) === 1 }));
+    ) : [];
+    const items = rows.map(({ documentLinks, ...row }) => ({
+      ...row, movementId: Number(row.movementId), policyId: Number(row.policyId),
+      charge: Number(row.charge), credit: Number(row.credit), user: Number(row.user),
+      accountingType: Number(row.accountingType), applied: Number(row.applied), costCenter: Number(row.costCenter),
+      canViewDetail: Number(documentLinks) === 1,
+    }));
     return {
       button: 'Conciliar', section: 'actions', source: ['FBANMOV', 'FBENC', 'FPOLIZA', 'FAX'], available: true, readOnly: true, items,
       summary: { bankBalance, inTransitBalance, transitEligible, charges: sum(items, 'charge'), credits: sum(items, 'credit'),
@@ -227,16 +233,17 @@ export class LegacyMysqlBankPanelsDataSource implements BankPanelsDataSource {
   }
 
   private async getReconciliationDetail(bankAccountId: number, movementId: number | undefined): Promise<BankPanelResponse> {
-    const [rows] = movementId && isLegacyBankMovementId(movementId) ? await legacyMysqlPool.execute<PanelRow[]>(
-      `SELECT a.ASEQ AS id,a.AFECHA AS date,a.DSEQ AS documentId,COALESCE(d.DNUM,'') AS document,
-              a.ATIPMV AS movementType,a.AREFPAG AS reference,a.ACANT AS amount,a.ADIFCAMBIAR AS exchangeDifference
+    const rows = movementId && isLegacyBankMovementId(movementId) ? await readHistory<Record<string, unknown>>(
+      `SELECT a.ASEQ AS id,a.AFECHA AS date,a.DSEQ AS "documentId",COALESCE(d.DNUM,'') AS document,
+              a.ATIPMV AS "movementType",a.AREFPAG AS reference,a.ACANT AS amount,a.ADIFCAMBIAR AS "exchangeDifference"
          FROM FBANMOV m JOIN FPOLIZA p ON p.POSEQ=m.POSEQ JOIN FAX a ON a.BASEQ=m.BASEQ
          LEFT JOIN FDOC d ON d.DSEQ=a.DSEQ
         WHERE m.BASEQ=? AND m.BSEQ=? AND m.BAOK<>'X' AND m.BATIPOC<>0 AND p.POCIA=1 AND p.POEST=0
         ORDER BY a.ASEQ`,
       [movementId, bankAccountId],
-    ) : [[]];
-    const items = toItems(rows);
+    ) : [];
+    const items = rows.map(row => ({ ...row, id: Number(row.id), documentId: Number(row.documentId),
+      amount: Number(row.amount), exchangeDifference: Number(row.exchangeDifference) }));
     return {
       button: 'Detalle', section: 'actions', source: ['FBANMOV', 'FPOLIZA', 'FAX', 'FDOC'],
       available: items.length > 0, readOnly: true, items,

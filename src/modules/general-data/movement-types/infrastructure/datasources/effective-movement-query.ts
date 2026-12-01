@@ -1,4 +1,5 @@
 import type { RowDataPacket, ExecuteValues } from 'mysql2';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { movementDefaults, newMovementType, type MovementOverlay, type MovementSettings } from '../../domain/movement-type.js';
 import { movementColumns } from './mysql-general-data.js';
@@ -20,7 +21,7 @@ const binds = (value: Value, column: string) => {
 
 // MySQL 5.1 supports derived tables. Keep the callers' joins, scope and predicates outside
 // the effective relation so that a changed setting can add or remove an eligible row.
-export function effectiveMovementRelation(overlays: MovementOverlay[]) {
+export function effectiveMovementRelation(overlays: MovementOverlay[], postgres = false) {
   const values: Value[] = [];
   const base = overlays.filter(row => row.legacy);
   const local = overlays.filter(row => !row.legacy);
@@ -30,7 +31,7 @@ export function effectiveMovementRelation(overlays: MovementOverlay[]) {
 
   const select = (columns: ReadonlyArray<readonly [string, Value]>) => 'SELECT ' + columns.map(([column, value]) => {
     if (value !== null) values.push(typeof value === 'boolean' ? Number(value) : value);
-    return `${binds(value, column)} AS ${column}`;
+    return `${postgres && value !== null ? (typeof value === 'string' ? 'CAST(? AS text)' : 'CAST(? AS numeric)') : binds(value, column)} AS ${column}`;
   }).join(',');
   const keys = (row: MovementOverlay) => [row.id, row.company, row.module, row.code] as const;
   const patches = changed.length ? base.map(row => select([
@@ -41,7 +42,7 @@ export function effectiveMovementRelation(overlays: MovementOverlay[]) {
     ON edits.TISEQ=t.TISEQ AND edits.TIMULTICIA=t.TIMULTICIA AND edits.TIMODULO=t.TIMODULO
     AND UPPER(TRIM(edits.TICLA))=UPPER(TRIM(t.TICLA))` : '';
   const effectiveColumns = fields.map(([key, column]) => {
-    const native = typeof movementDefaults[key] === 'string' && !referenceFields.has(column)
+    const native = !postgres && typeof movementDefaults[key] === 'string' && !referenceFields.has(column)
       ? `CONVERT(t.${column} USING utf8) COLLATE utf8_bin` : `t.${column}`;
     return changedColumns.has(column) ? `COALESCE(edits.${column},${native}) AS ${column}` : native + ` AS ${column}`;
   });
@@ -58,9 +59,10 @@ export function effectiveMovementRelation(overlays: MovementOverlay[]) {
 }
 
 export async function queryEffectiveMovementTypes<T extends RowDataPacket[]>(
-  sql: string, params: ExecuteValues[] = [], scope: MovementReadScope = {},
+  sql: string, params: ExecuteValues[] = [], scope: MovementReadScope = {}, supportsPostgres = false,
 ) {
-  const relation = effectiveMovementRelation(await postgresMovementTypes.all(scope));
+  const postgres = supportsPostgres && usePostgresHistory();
+  const relation = effectiveMovementRelation(await postgresMovementTypes.all(scope), postgres);
   // Every marker is a table reference followed by the alias used by the caller.
   // Copy bind parameters in SQL order, including repeated references in one query.
   const parts = sql.split('{{FTIPMV}}');
@@ -72,5 +74,13 @@ export async function queryEffectiveMovementTypes<T extends RowDataPacket[]>(
     offset += count;
   }
   values.push(...params.slice(offset));
-  return legacyMysqlPool.execute<T>(parts.join(relation.sql), values);
+  const statement = parts.join(relation.sql);
+  if (postgres) {
+    const safeValues = values.map(value => {
+      if (value === null || typeof value === 'number' || typeof value === 'string') return value;
+      throw new Error('Par?metro inv?lido en el cat?logo efectivo de movimientos.');
+    });
+    return [await readHistory(statement, safeValues) as T, []] as const;
+  }
+  return legacyMysqlPool.execute<T>(statement, values);
 }

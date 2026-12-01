@@ -1,5 +1,4 @@
-import type { RowDataPacket } from 'mysql2';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type { BankAccountsDataSource } from '../../domain/datasources/bank-accounts-data-source.js';
 import { BankAccount, type BankAccountMonthlyValues, type BankAccountNature, type BankAccountSystemType } from '../../domain/entities/bank-account.js';
 import type {
@@ -8,7 +7,7 @@ import type {
   BankAccountSearchResult,
 } from '../../domain/repositories/bank-accounts-repository.js';
 
-interface BankAccountRow extends RowDataPacket {
+interface BankAccountRow {
   BSEQ: number;
   BCOD: string;
   BFAM: string;
@@ -52,10 +51,11 @@ interface BankAccountRow extends RowDataPacket {
   [key: string]: unknown;
 }
 
-interface CountRow extends RowDataPacket { total: number }
-interface IdCodeRow extends RowDataPacket { id: number; code: string }
+interface CountRow { total: number }
+interface IdCodeRow { id: number; code: string }
 
-const eligible = "COALESCE(BGERENTE, '') <> 'T'";
+const eligible = "COALESCE(BGERENTE, '') <> 'T'" +
+  (usePostgresHistory() ? ' AND BCIA IN (0,1) AND BMULTICIA IN (0,1)' : '');
 const numberValue = (value: unknown): number => Number(value ?? 0);
 const booleanValue = (value: unknown): boolean => value === 1 || value === '1' || value === 'T' || value === 'X';
 const nullableDate = (value: string): string | null => value === '' || value === '1900-12-31' ? null : value;
@@ -71,7 +71,7 @@ const nature = (value: string | number): BankAccountNature => value === 1 || val
 const currencyName = (value: number): string => value === 2 ? 'DOLARES' : 'PESOS';
 
 const monthlyValues = (row: BankAccountRow, startMonth: number): BankAccountMonthlyValues[] => {
-  const currencyPrefix = row.BMONEDA === 2 ? 2 : 1;
+  const currencyPrefix = Number(row.BMONEDA) === 2 ? 2 : 1;
   return Array.from({ length: 12 }, (_, index) => {
     const absoluteMonth = startMonth + index;
     const suffix = String(absoluteMonth).padStart(2, '0');
@@ -85,66 +85,72 @@ const monthlyValues = (row: BankAccountRow, startMonth: number): BankAccountMont
   });
 };
 
-const toBankAccount = (row: BankAccountRow): BankAccount => BankAccount.create({
-  id: row.BSEQ,
-  code: row.BCOD,
-  family: row.BFAM,
-  accountNumber: row.BCTA,
-  branch: row.BSUCURSAL,
-  name: row.BNOMBRE,
-  nature: nature(row.BNATUR),
-  systemType: systemType(row.BTIPO),
-  currency: { id: row.BMONEDA, name: currencyName(row.BMONEDA) },
-  balances: {
-    current: row.BSALDOR1,
-    bank: row.BSALDOB1,
-    previous: row.BS100,
-    inTransit: row.BSALDOTR1,
-  },
-  currencyBalances: {
-    current: row.BSALDOMONEDA1,
-    month12: row.BSALDOMONEDA1MS12,
-    previous: row.BSALDOANTMONEDA1,
-  },
-  control: {
-    manager: row.BGERENTE,
-    phone: row.BTELEFONO,
-    customerNumber: String(row.BNUMCLI ?? ''),
-    controlEnabled: booleanValue(row.BCONTROL),
-    nextCheckNumber: row.BCHEQNUM,
-    nextDepositNumber: row.BDEPNUM,
-    nextTransferNumber: row.BTRANSFNUM,
-    subAccounts: booleanValue(row.BSUBCTAS),
-    preventJournalEntries: booleanValue(row.BNOPOLIZA),
-    format: row.BREPORTE,
-    movements: booleanValue(row.BMOVS),
-    budgetable: booleanValue(row.BPRESUP),
-    company: row.BCIA,
-    deposits: booleanValue(row.BDEPOS),
-    payments: booleanValue(row.BPAGOS),
-    multiCompany: row.BMULTICIA,
-  },
-  prorationPercentages: {
-    sales: row.BPRORRA1,
-    inventory: row.BPRORRA2,
-    distribution: row.BPRORRA3,
-    advance: row.BPRORRA4,
-  },
-  fiscalReports: {
-    annualInflationAdjustment: row.BFISCALINFLA,
-    deductibleIetu: booleanValue(row.BDEDUCIETU),
-    nonDeductibleVat: booleanValue(row.BNODEDUCIIVA),
-  },
-  createdAt: nullableDate(row.BALTA),
-  ledger: {
-    firstPeriod: monthlyValues(row, 1),
-    secondPeriod: monthlyValues(row, 13),
-  },
-});
+const normalizeAccount = (fields: BankAccountRow) =>
+  Object.fromEntries(Object.entries(fields).map(([name, value]) => [name.toUpperCase(), value])) as BankAccountRow;
+
+const toBankAccount = (fields: BankAccountRow): BankAccount => {
+  const row = normalizeAccount(fields);
+  return BankAccount.create({
+    id: numberValue(row.BSEQ),
+    code: row.BCOD,
+    family: row.BFAM,
+    accountNumber: row.BCTA,
+    branch: row.BSUCURSAL,
+    name: row.BNOMBRE,
+    nature: nature(row.BNATUR),
+    systemType: systemType(numberValue(row.BTIPO)),
+    currency: { id: numberValue(row.BMONEDA), name: currencyName(numberValue(row.BMONEDA)) },
+    balances: {
+      current: numberValue(row.BSALDOR1),
+      bank: numberValue(row.BSALDOB1),
+      previous: numberValue(row.BS100),
+      inTransit: numberValue(row.BSALDOTR1),
+    },
+    currencyBalances: {
+      current: numberValue(row.BSALDOMONEDA1),
+      month12: numberValue(row.BSALDOMONEDA1MS12),
+      previous: numberValue(row.BSALDOANTMONEDA1),
+    },
+    control: {
+      manager: row.BGERENTE,
+      phone: row.BTELEFONO,
+      customerNumber: String(row.BNUMCLI ?? ''),
+      controlEnabled: booleanValue(row.BCONTROL),
+      nextCheckNumber: numberValue(row.BCHEQNUM),
+      nextDepositNumber: numberValue(row.BDEPNUM),
+      nextTransferNumber: numberValue(row.BTRANSFNUM),
+      subAccounts: booleanValue(row.BSUBCTAS),
+      preventJournalEntries: booleanValue(row.BNOPOLIZA),
+      format: row.BREPORTE,
+      movements: booleanValue(row.BMOVS),
+      budgetable: booleanValue(row.BPRESUP),
+      company: numberValue(row.BCIA),
+      deposits: booleanValue(row.BDEPOS),
+      payments: booleanValue(row.BPAGOS),
+      multiCompany: numberValue(row.BMULTICIA),
+    },
+    prorationPercentages: {
+      sales: numberValue(row.BPRORRA1),
+      inventory: numberValue(row.BPRORRA2),
+      distribution: numberValue(row.BPRORRA3),
+      advance: numberValue(row.BPRORRA4),
+    },
+    fiscalReports: {
+      annualInflationAdjustment: numberValue(row.BFISCALINFLA),
+      deductibleIetu: booleanValue(row.BDEDUCIETU),
+      nonDeductibleVat: booleanValue(row.BNODEDUCIIVA),
+    },
+    createdAt: nullableDate(row.BALTA),
+    ledger: {
+      firstPeriod: monthlyValues(row, 1),
+      secondPeriod: monthlyValues(row, 13),
+    },
+  });
+};
 
 export class LegacyMysqlBankAccountsDataSource implements BankAccountsDataSource {
   private async byId(bankAccountId: number): Promise<BankAccountRow | undefined> {
-    const [rows] = await legacyMysqlPool.execute<BankAccountRow[]>(
+    const rows = await readHistory<BankAccountRow>(
       `SELECT FBENC.* FROM FBENC WHERE BSEQ = ? AND ${eligible} LIMIT 1`,
       [bankAccountId],
     );
@@ -157,7 +163,7 @@ export class LegacyMysqlBankAccountsDataSource implements BankAccountsDataSource
   }
 
   async findByCode(code: string): Promise<BankAccount | null> {
-    const [rows] = await legacyMysqlPool.execute<BankAccountRow[]>(
+    const rows = await readHistory<BankAccountRow>(
       `SELECT FBENC.* FROM FBENC WHERE BCOD = ? AND ${eligible} ORDER BY BSEQ LIMIT 1`,
       [code],
     );
@@ -170,15 +176,15 @@ export class LegacyMysqlBankAccountsDataSource implements BankAccountsDataSource
 
   async findFirstExcluding(excluded: number[]): Promise<BankAccount | null> {
     const filter = excluded.length ? `AND BSEQ NOT IN (${excluded.map(() => '?').join(',')})` : '';
-    const [rows] = await legacyMysqlPool.execute<IdCodeRow[]>(
+    const rows = await readHistory<IdCodeRow>(
       `SELECT BSEQ AS id, BCOD AS code FROM FBENC WHERE ${eligible} ${filter} ORDER BY BCOD, BSEQ LIMIT 1`,
       excluded,
     );
-    return rows[0] === undefined ? null : this.findById(rows[0].id);
+    return rows[0] === undefined ? null : this.findById(Number(rows[0].id));
   }
 
   async findAdjacent(bankAccountId: number, direction: BankAccountNavigationDirection): Promise<BankAccount | null> {
-    const [currentRows] = await legacyMysqlPool.execute<IdCodeRow[]>(
+    const currentRows = await readHistory<IdCodeRow>(
       'SELECT BSEQ AS id, BCOD AS code FROM FBENC WHERE BSEQ = ? LIMIT 1',
       [bankAccountId],
     );
@@ -191,7 +197,7 @@ export class LegacyMysqlBankAccountsDataSource implements BankAccountsDataSource
     const operator = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
     const filter = excluded.length ? `AND BSEQ NOT IN (${excluded.map(() => '?').join(',')})` : '';
-    const [rows] = await legacyMysqlPool.execute<IdCodeRow[]>(
+    const rows = await readHistory<IdCodeRow>(
       `SELECT BSEQ AS id, BCOD AS code
          FROM FBENC
         WHERE ${eligible} AND BCOD ${operator} ? ${filter}
@@ -199,7 +205,7 @@ export class LegacyMysqlBankAccountsDataSource implements BankAccountsDataSource
         LIMIT 1`,
       [code, ...excluded],
     );
-    return rows[0] === undefined ? null : this.findById(rows[0].id);
+    return rows[0] === undefined ? null : this.findById(Number(rows[0].id));
   }
 
   async search(criteria: BankAccountSearchCriteria): Promise<BankAccountSearchResult> {
@@ -221,14 +227,14 @@ export class LegacyMysqlBankAccountsDataSource implements BankAccountsDataSource
     if (criteria.accountNumber !== undefined) { conditions.push('BCTA LIKE ?'); parameters.push(`%${criteria.accountNumber}%`); }
     if (criteria.name !== undefined) { conditions.push('UPPER(BNOMBRE) LIKE UPPER(?)'); parameters.push(`%${criteria.name}%`); }
     const where = conditions.join(' AND ');
-    const [rows] = await legacyMysqlPool.execute<BankAccountRow[]>(
+    const rows = await readHistory<BankAccountRow>(
       `SELECT FBENC.* FROM FBENC WHERE ${where} ORDER BY BCOD, BSEQ LIMIT ? OFFSET ?`,
       [...parameters, criteria.limit, criteria.offset],
     );
-    const [countRows] = await legacyMysqlPool.execute<CountRow[]>(
+    const countRows = await readHistory<CountRow>(
       `SELECT COUNT(*) AS total FROM FBENC WHERE ${where}`,
       parameters,
     );
-    return { items: rows.map(toBankAccount), total: countRows[0]?.total ?? 0 };
+    return { items: rows.map(toBankAccount), total: numberValue(countRows[0]?.total) };
   }
 }

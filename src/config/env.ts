@@ -60,12 +60,15 @@ const envSchema = z.object({
   ...mexicoPilotSeriesEnv.shape,
   SALES_ORDER_WAREHOUSES: warehouseCodes.refine((codes) => codes.every((code) => code.length <= 6),
     'Los códigos de almacén de pedidos no pueden exceder seis caracteres.').default(['01']),
+  ERP_HISTORY_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
   INVENTORY_MOVEMENTS_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
   INVENTORY_CLASSIFICATION_PILOT_PRODUCTS: productPilots,
   INVENTORY_OTHER_DATA_PILOT_PRODUCTS: productPilots,
   INVENTORY_PRODUCT_EDIT_PILOT_PRODUCTS: productPilots,
   ...legacyMysqlEnvSchema.shape,
   LEGACY_PRODUCT_PHOTOS_DIR: z.string().trim().optional(),
+}).refine(({ ERP_HISTORY_SOURCE, NEON_DATABASE_URL }) => ERP_HISTORY_SOURCE !== 'postgres' || NEON_DATABASE_URL !== '', {
+  path: ['NEON_DATABASE_URL'], message: 'Configura PostgreSQL para consultar el hist?rico.',
 }).refine(({ MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES }) =>
   !MEXICO_WEB_SALES_SERIES || !MEXICO_WEB_SALES_OMNIS_SERIES, {
   path: ['MEXICO_WEB_SALES_OMNIS_SERIES'], message: 'Configura una sola serie para el piloto de Ventas.',

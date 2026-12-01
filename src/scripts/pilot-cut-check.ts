@@ -6,6 +6,7 @@ import {
 } from '../modules/general-data/movement-types/infrastructure/datasources/mysql-omnis-series.js';
 import { ConflictError } from '../shared/domain/errors/conflict-error.js';
 import { legacyMysqlPool } from '../shared/infrastructure/database/legacy-mysql-pool.js';
+import { closePostgresPool } from '../shared/infrastructure/database/postgres-pool.js';
 
 interface PilotSeries {
   kind: OmnisSeriesKind;
@@ -78,5 +79,5 @@ try {
   console.error('Corte PENDIENTE. Falló la comprobación de OMNIS.', error instanceof Error ? error.message : error);
   process.exitCode = 1;
 } finally {
-  await legacyMysqlPool.end();
+  await Promise.all([legacyMysqlPool.end(), closePostgresPool()]);
 }

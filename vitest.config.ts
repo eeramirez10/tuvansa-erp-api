@@ -7,6 +7,7 @@ export default defineConfig({
     env: {
       DOTENV_CONFIG_PATH: devNull,
       NEON_DATABASE_URL: '',
+      ERP_HISTORY_SOURCE: 'mysql',
       LEGACY_DB_HOST: '127.0.0.1',
       LEGACY_DB_PORT: '1',
       LEGACY_DB_USER: 'vitest',

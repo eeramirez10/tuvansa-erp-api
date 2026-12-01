@@ -1,5 +1,4 @@
-import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { documentSeries, nextDocumentNumber } from '../../domain/document-series.js';
 
@@ -10,7 +9,7 @@ const catalog = {
 } as const;
 
 export type OmnisSeriesKind = keyof typeof catalog;
-interface OmnisSeriesRow extends RowDataPacket {
+interface OmnisSeriesRow {
   code: string;
   width: number | null;
   counter: number | null;
@@ -19,23 +18,25 @@ interface OmnisSeriesRow extends RowDataPacket {
 }
 
 export async function readOmnisSeries(kind: OmnisSeriesKind, code: string) {
-  if (!code) return null;
+  if (!/^[A-Z0-9]{1,2}$/.test(code)) return null;
+  const regex = usePostgresHistory() ? '~' : 'REGEXP';
+  const suffixType = usePostgresHistory() ? 'numeric' : 'UNSIGNED';
   const { module, table, folio, branchColumn } = catalog[kind];
   const company = kind === 'sales' ? 'IN (0,1)' : '=1';
   const globalFallback = kind === 'sales'
     ? 'AND NOT (mt.TIMULTICIA=1 AND other.TIMULTICIA=0 AND other.TIMODULO=mt.TIMODULO AND other.TICLA=mt.TICLA)'
     : '';
   const otherBranch = branchColumn
-    ? ` OR EXISTS(SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND CATKEY<>'CIA1' AND UPPER(TRIM(${branchColumn}))=?)`
+    ? ` OR EXISTS(SELECT 1 FROM FALMCAT WHERE TRIM(CATTIPO)='CIA' AND TRIM(CATKEY)<>'CIA1' AND UPPER(TRIM(${branchColumn}))=?)`
     : '';
   // Derivada. El mayor sufijo numérico incluye todos los anchos usados en OMNIS.
-  const [[native]] = await legacyMysqlPool.execute<OmnisSeriesRow[]>(
+  const [native] = await readHistory<OmnisSeriesRow>(
     `SELECT TRIM(mt.TICLA) AS code, mt.TICEROS AS width, mt.TINUM AS counter,
-       (SELECT ${folio} FROM ${table} WHERE ${folio} LIKE ? AND ${folio} REGEXP ?
-         ORDER BY CAST(SUBSTRING(${folio},?) AS UNSIGNED) DESC, ${folio} DESC LIMIT 1) AS historicalFolio,
+       (SELECT ${folio} FROM ${table} WHERE ${folio} LIKE ? AND ${folio} ${regex} ?
+         ORDER BY CAST(SUBSTRING(${folio},?) AS ${suffixType}) DESC, ${folio} DESC LIMIT 1) AS "historicalFolio",
        (EXISTS(SELECT 1 FROM FTIPMV other WHERE other.TISEQ<>mt.TISEQ
-         AND UPPER(TRIM(other.TICLA)) REGEXP ? ${globalFallback})${otherBranch}) AS shared
-     FROM FTIPMV mt WHERE mt.TIMULTICIA ${company} AND mt.TIMODULO=? AND mt.TICLA=?
+         AND UPPER(TRIM(other.TICLA)) ${regex} ? ${globalFallback})${otherBranch}) AS shared
+     FROM FTIPMV mt WHERE mt.TIMULTICIA ${company} AND mt.TIMODULO=? AND UPPER(TRIM(mt.TICLA))=?
      ORDER BY mt.TIMULTICIA DESC,mt.TISEQ LIMIT 1`,
     [`${code}%`, `^${code}[0-9]+$`, code.length + 1, `^${code}[0-9]*$`, ...(branchColumn ? [code] : []), module, code],
   );
@@ -53,8 +54,9 @@ export async function readOmnisSeries(kind: OmnisSeriesKind, code: string) {
 }
 
 export async function readDefaultOmnisPurchaseOrderCode() {
-  const [[movement]] = await legacyMysqlPool.execute<Array<RowDataPacket & { code: string }>>(
-    `SELECT TRIM(TICLA) AS code FROM FTIPMV WHERE TIMULTICIA=1 AND TIMODULO=6 AND TRIM(TICLA) REGEXP '^[A-Z]{1,2}$'
+  const regex = usePostgresHistory() ? '~' : 'REGEXP';
+  const [movement] = await readHistory<{ code: string }>(
+    `SELECT TRIM(TICLA) AS code FROM FTIPMV WHERE TIMULTICIA=1 AND TIMODULO=6 AND TRIM(TICLA) ${regex} '^[A-Z]{1,2}$'
      ORDER BY TICLA='O' DESC,TICLA,TISEQ LIMIT 1`,
   );
   return movement?.code ?? '';

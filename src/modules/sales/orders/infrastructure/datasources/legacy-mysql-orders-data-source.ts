@@ -1,6 +1,7 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { normalizeOrderWarehouse } from '../../domain/entities/order-warehouse.js';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { customerSql } from '../../../../../shared/infrastructure/http/customer-scope.js';
 import type { OrdersDataSource } from '../../domain/datasources/orders-data-source.js';
@@ -40,28 +41,28 @@ interface DeleteHeaderRow extends IdNumberRow { customerId: number }
 const selectHeader = `
   FPENC.PESEQ AS id,
   PENUM AS number,
-  PEMULTICIA AS companyId,
-  PENUMELLOS AS customerOrderNumber,
-  FPENC.CLISEQ AS customerId,
-  FCLI.CLICOD AS customerCode,
-  FCLI.CLINOM AS customerName,
-  PESPEDIDO AS documentType,
+  PEMULTICIA AS "companyId",
+  PENUMELLOS AS "customerOrderNumber",
+  FPENC.CLISEQ AS "customerId",
+  FCLI.CLICOD AS "customerCode",
+  FCLI.CLINOM AS "customerName",
+  PESPEDIDO AS "documentType",
   PESTATUS AS status,
-  PESURT AS fulfilledAmount,
+  PESURT AS "fulfilledAmount",
   PESUCURSAL AS branch,
   PEDEPTO AS department,
-  PEFECHA AS orderedAt,
-  PEDESDE AS fromDate,
-  PEVENCE AS dueAt,
+  PEFECHA AS "orderedAt",
+  PEDESDE AS "fromDate",
+  PEVENCE AS "dueAt",
   COALESCE((SELECT AGDESCR FROM {{FAG!}} WHERE AGTNUM = PEPAR1 LIMIT 1), PEPAR1) AS attention,
-  PEPLAZO AS termsDays,
+  PEPLAZO AS "termsDays",
   CASE WHEN PEPAR9 = 'O.K.' THEN 'O.K.' ELSE '' END AS authorization,
-  PEUSRAUT AS authorizedBy,
+  PEUSRAUT AS "authorizedBy",
   PEINICIAL AS initial,
   PEALMACEN AS warehouse,
-  PEMONEDA AS currencyId,
-  PETIPOC AS exchangeRate,
-  PEPORCMINSUR AS minimumFulfillmentPercentage,
+  PEMONEDA AS "currencyId",
+  PETIPOC AS "exchangeRate",
+  PEPORCMINSUR AS "minimumFulfillmentPercentage",
   PEOBS AS observations,
   PEPAR1 AS classification0,
   PEPAR2 AS classification1,
@@ -82,8 +83,8 @@ const selectHeader = `
 
 const selectLines = `
   FPLIN.PLSEQ AS id,
-  FPLIN.ISEQ AS productId,
-  FINV.ICOD AS productCode,
+  FPLIN.ISEQ AS "productId",
+  FINV.ICOD AS "productCode",
   FINV.IDESCR AS description,
   PLCANT AS ordered,
   PLSURT AS fulfilled,
@@ -92,11 +93,11 @@ const selectLines = `
   PLASIGNADO AS assigned,
   PLSUC AS branch,
   PLPRECI AS price,
-  PLCLASE AS classCode,
-  PLMONEDA AS currencyId,
-  PLASIGNPZAS AS piecesAssignment,
+  PLCLASE AS "classCode",
+  PLMONEDA AS "currencyId",
+  PLASIGNPZAS AS "piecesAssignment",
   PLDESC AS discount,
-  PLPRPUB AS publicPrice,
+  PLPRPUB AS "publicPrice",
   PLSKU AS sku,
   PLCOLOR AS color,
   PLTALLA AS size
@@ -106,51 +107,63 @@ const nullableDate = (value: string): string | null => value === '1900-12-31' ? 
 const documentKind = (value: number): OrderProps['documentKind'] =>
   value === 1 ? 'order' : value === 4 ? 'quote' : 'unknown';
 
-const toOrder = (row: HeaderRow, lines: OrderLine[]): Order => Order.create({
-  id: row.id,
-  number: row.number,
-  ...(row.companyId === undefined ? {} : { companyId: row.companyId }),
-  customerOrderNumber: row.customerOrderNumber,
-  customer: { id: row.customerId, code: row.customerCode ?? '', name: row.customerName ?? '' },
-  documentKind: documentKind(row.documentType),
-  status: row.status,
-  fulfilledAmount: row.fulfilledAmount,
-  branch: row.branch,
-  department: row.department,
-  dates: {
-    orderedAt: nullableDate(row.orderedAt),
-    from: nullableDate(row.fromDate),
-    dueAt: nullableDate(row.dueAt),
-  },
-  attention: row.attention,
-  termsDays: Number(row.termsDays),
-  authorization: row.authorization,
-  ...(row.authorizedBy > 0 ? { authorizedBy: row.authorizedBy } : {}),
-  initial: row.initial === 1,
-  warehouse: normalizeOrderWarehouse(row.warehouse),
-  currencyId: row.currencyId,
-  exchangeRate: row.exchangeRate,
-  minimumFulfillmentPercentage: row.minimumFulfillmentPercentage,
-  observations: row.observations,
-  classifications: [
-    row.classification0, row.classification1, row.classification2,
-    row.classification3, row.classification4, row.classification5, row.classification6,
-  ],
-  totals: {
-    quantity: row.quantity,
-    ordered: lines.reduce((total, line) => total + line.ordered, 0),
-    fulfilled: lines.reduce((total, line) => total + line.fulfilled, 0),
-    remaining: lines.reduce((total, line) => total + line.remaining, 0),
-    subtotal: row.subtotal,
-    discount: row.discount,
-    freight: row.freight,
-    insurance: row.insurance,
-    other: row.other,
-    tax: row.tax,
-    total: row.total,
-  },
-  lines,
-});
+const headerNumbers = [
+  'id', 'companyId', 'customerId', 'documentType', 'fulfilledAmount', 'branch', 'termsDays', 'authorizedBy',
+  'initial', 'currencyId', 'exchangeRate', 'minimumFulfillmentPercentage', 'quantity', 'subtotal', 'discount',
+  'freight', 'insurance', 'other', 'tax', 'total',
+] as const satisfies readonly (keyof HeaderRow)[];
+
+const lineNumbers = ['id', 'productId', 'ordered', 'fulfilled', 'remaining', 'assigned', 'branch',
+  'price', 'currencyId', 'discount', 'publicPrice'] as const satisfies readonly (keyof OrderLine)[];
+
+const toOrder = (native: HeaderRow, lines: OrderLine[]): Order => {
+  const row = historyNumbers(native, headerNumbers);
+  return Order.create({
+    id: row.id,
+    number: row.number,
+    ...(row.companyId === undefined ? {} : { companyId: row.companyId }),
+    customerOrderNumber: row.customerOrderNumber,
+    customer: { id: row.customerId, code: row.customerCode ?? '', name: row.customerName ?? '' },
+    documentKind: documentKind(row.documentType),
+    status: row.status,
+    fulfilledAmount: row.fulfilledAmount,
+    branch: row.branch,
+    department: row.department,
+    dates: {
+      orderedAt: nullableDate(row.orderedAt),
+      from: nullableDate(row.fromDate),
+      dueAt: nullableDate(row.dueAt),
+    },
+    attention: row.attention,
+    termsDays: Number(row.termsDays),
+    authorization: row.authorization,
+    ...(row.authorizedBy > 0 ? { authorizedBy: row.authorizedBy } : {}),
+    initial: row.initial === 1,
+    warehouse: normalizeOrderWarehouse(row.warehouse),
+    currencyId: row.currencyId,
+    exchangeRate: row.exchangeRate,
+    minimumFulfillmentPercentage: row.minimumFulfillmentPercentage,
+    observations: row.observations,
+    classifications: [
+      row.classification0, row.classification1, row.classification2,
+      row.classification3, row.classification4, row.classification5, row.classification6,
+    ],
+    totals: {
+      quantity: row.quantity,
+      ordered: lines.reduce((total, line) => total + line.ordered, 0),
+      fulfilled: lines.reduce((total, line) => total + line.fulfilled, 0),
+      remaining: lines.reduce((total, line) => total + line.remaining, 0),
+      subtotal: row.subtotal,
+      discount: row.discount,
+      freight: row.freight,
+      insurance: row.insurance,
+      other: row.other,
+      tax: row.tax,
+      total: row.total,
+    },
+    lines,
+  });
+};
 
 const headerAssignments: Record<string, string> = {
   customerId: 'CLISEQ', customerOrderNumber: 'PENUMELLOS', orderedAt: 'PEFECHA',
@@ -161,15 +174,13 @@ const headerAssignments: Record<string, string> = {
 
 export class LegacyMysqlOrdersDataSource implements OrdersDataSource {
   private async lines(orderId: number, db: Pick<PoolConnection, 'execute'> = legacyMysqlPool): Promise<OrderLine[]> {
-    const [rows] = await db.execute<LineRow[]>(
-      `SELECT ${selectLines}
+    const sql = `SELECT ${selectLines}
        FROM FPLIN
        LEFT JOIN FINV ON FPLIN.ISEQ = FINV.ISEQ
        WHERE FPLIN.PESEQ = ?
-       ORDER BY FPLIN.PLSEQ`,
-      [orderId],
-    );
-    return rows.map((row) => ({ ...row }));
+       ORDER BY FPLIN.PLSEQ`;
+    const rows = usePostgresHistory() ? await readHistory<LineRow>(sql, [orderId]) : (await db.execute<LineRow[]>(sql, [orderId]))[0];
+    return rows.map(row => historyNumbers(row, lineNumbers));
   }
 
   async findById(orderId: number, db: Pick<PoolConnection, 'execute'> = legacyMysqlPool): Promise<Order | null> {
@@ -177,9 +188,9 @@ export class LegacyMysqlOrdersDataSource implements OrdersDataSource {
       `SELECT ${selectHeader}
        FROM FPENC
        LEFT JOIN FCLI ON FPENC.CLISEQ = FCLI.CLISEQ
-       WHERE FPENC.PESEQ = ?
+       WHERE FPENC.PESEQ = ?${usePostgresHistory() ? ' AND PEMULTICIA IN (0,1) AND PESPEDIDO IN (1,4)' : ''}
        LIMIT 1`,
-      [orderId], db,
+      [orderId], db, true,
     );
     const row = rows[0];
     return row === undefined ? null : toOrder(row, await this.lines(orderId, db));
@@ -190,17 +201,18 @@ export class LegacyMysqlOrdersDataSource implements OrdersDataSource {
       `SELECT ${selectHeader}
        FROM FPENC
        LEFT JOIN FCLI ON FPENC.CLISEQ = FCLI.CLISEQ
-       WHERE FPENC.PENUM = ? AND PESPEDIDO IN (1, 4)
+       WHERE FPENC.PENUM = ? AND PESPEDIDO IN (1, 4)${usePostgresHistory() ? ' AND PEMULTICIA IN (0,1)' : ''}
        ORDER BY FPENC.PESEQ DESC
        LIMIT 1`,
-      [orderNumber],
+      [orderNumber], undefined, true,
     );
     const row = rows[0];
-    return row === undefined ? null : toOrder(row, await this.lines(row.id));
+    return row === undefined ? null : toOrder(row, await this.lines(Number(row.id)));
   }
 
   async search(criteria: OrderSearchCriteria): Promise<OrderSearchResult> {
     const conditions = ['PESPEDIDO IN (1, 4)'];
+    if (usePostgresHistory()) conditions.push('PEMULTICIA IN (0,1)');
     const parameters: Array<string | number> = [];
     if (criteria.excludeIds?.length) {
       // Derivada: hide PostgreSQL overrides/deletions before COUNT and pagination.
@@ -245,40 +257,40 @@ export class LegacyMysqlOrdersDataSource implements OrdersDataSource {
        WHERE ${where}
        ORDER BY PENUM ${criteria.descending ? 'DESC' : 'ASC'}, FPENC.PESEQ ${criteria.descending ? 'DESC' : 'ASC'}
        LIMIT ? OFFSET ?`,
-      [...parameters, criteria.limit, criteria.offset],
+      [...parameters, criteria.limit, criteria.offset], undefined, true,
     );
-    const [countRows] = await legacyMysqlPool.execute<CountRow[]>(
+    const countRows = await readHistory<CountRow>(
       `SELECT COUNT(*) AS total FROM FPENC LEFT JOIN FCLI ON FPENC.CLISEQ = FCLI.CLISEQ WHERE ${where}`,
       parameters,
     );
-    return { items: rows.map((row) => toOrder(row, [])), total: countRows[0]?.total ?? 0 };
+    return { items: rows.map((row) => toOrder(row, [])), total: Number(countRows[0]?.total ?? 0) };
   }
 
   async findAdjacent(orderId: number, direction: OrderNavigationDirection): Promise<Order | null> {
-    const [currentRows] = await legacyMysqlPool.execute<IdNumberRow[]>(
+    const currentRows = await readHistory<IdNumberRow>(
       'SELECT PESEQ AS id, PENUM AS number FROM FPENC WHERE PESEQ = ? LIMIT 1', [orderId],
     );
     const current = currentRows[0];
     if (current === undefined) return null;
     const operator = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
-    const [rows] = await legacyMysqlPool.execute<IdNumberRow[]>(
+    const rows = await readHistory<IdNumberRow>(
       `SELECT PESEQ AS id, PENUM AS number FROM FPENC
-       WHERE PESPEDIDO IN (1, 4) AND PENUM ${operator} ?
+       WHERE PESPEDIDO IN (1, 4)${usePostgresHistory() ? ' AND PEMULTICIA IN (0,1)' : ''} AND PENUM ${operator} ?
        ORDER BY PENUM ${order}, PESEQ ${order} LIMIT 1`, [current.number],
     );
-    return rows[0] === undefined ? null : this.findById(rows[0].id);
+    return rows[0] === undefined ? null : this.findById(Number(rows[0].id));
   }
 
   async numberExists(number: string): Promise<boolean> {
-    const [rows] = await legacyMysqlPool.execute<ExistsRow[]>(
+    const rows = await readHistory<ExistsRow>(
       'SELECT 1 AS found FROM FPENC WHERE PENUM = ? LIMIT 1', [number],
     );
     return rows.length > 0;
   }
 
   async customerExists(customerId: number): Promise<boolean> {
-    const [rows] = await legacyMysqlPool.execute<ExistsRow[]>(
+    const rows = await readHistory<ExistsRow>(
       'SELECT 1 AS found FROM FCLI WHERE CLISEQ = ? LIMIT 1', [customerId],
     );
     return rows.length > 0;

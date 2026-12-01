@@ -1,6 +1,7 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { excludeRemovedPurchaseOrders } from '../../../../../shared/infrastructure/datasources/postgres-purchase-order-removals.js';
 import type { LegacyPurchaseOrdersDataSource, PurchaseOrderAgentOverride, PurchaseOrderSupplierSearchOverride } from '../../domain/datasources/purchase-orders-data-source.js';
@@ -41,37 +42,39 @@ interface CountRow extends RowDataPacket { total: number }
 
 const positions = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const currencyNames = Array.from({ length: 10 }, (_, index) => `FCIA.CIAPDD${index}`).join(', ');
-const currencyName = (id: string) => `COALESCE(ELT((${id}) + 1, ${currencyNames}), '')`;
+const currencyName = (id: string) => usePostgresHistory()
+  ? `COALESCE((ARRAY[${currencyNames}])[(${id})::integer + 1], '')`
+  : `COALESCE(ELT((${id}) + 1, ${currencyNames}), '')`;
 const classificationsFrom = (row: RowDataPacket) => positions.map((index) => String(row[`classification${index}`] ?? ''));
 
 const selectHeader = `
   FPENC.PESEQ AS id,
   PENUM AS number,
-  FPENC.PEMULTICIA AS companyId,
-  PENUMELLOS AS supplierOrderNumber,
-  FPENC.PRVSEQ AS supplierId,
-  FPRV.PRVCOD AS supplierCode,
-  FPRV.PRVNOM AS supplierName,
-  FPENC.PEPARA AS supplierParameter,
-  PESPEDIDO AS documentType,
+  FPENC.PEMULTICIA AS "companyId",
+  PENUMELLOS AS "supplierOrderNumber",
+  FPENC.PRVSEQ AS "supplierId",
+  FPRV.PRVCOD AS "supplierCode",
+  FPRV.PRVNOM AS "supplierName",
+  FPENC.PEPARA AS "supplierParameter",
+  PESPEDIDO AS "documentType",
   PESTATUS AS status,
   PESUCURSAL AS branch,
   PEDEPTO AS department,
-  PEFECHA AS orderedAt,
-  PEDESDE AS fromDate,
-  PEVENCE AS dueAt,
+  PEFECHA AS "orderedAt",
+  PEDESDE AS "fromDate",
+  PEVENCE AS "dueAt",
   PEALMACEN AS warehouse,
   PEINICIAL AS initial,
   PESURT AS received,
-  PEPZASSURT AS receivedPieces,
-  PEPORCIVA AS taxPercentage,
+  PEPZASSURT AS "receivedPieces",
+  PEPORCIVA AS "taxPercentage",
   PEBRUTO AS subtotal,
   PEDESC AS discount,
-  PEIEPES AS exciseTax,
+  PEIEPES AS "exciseTax",
   PEFLETE AS freight,
   PESEGURO AS insurance,
   PEOTRO AS other,
-  PEOTROTXT AS otherLabel,
+  PEOTROTXT AS "otherLabel",
   PEIVA AS tax,
   PECANT AS total,
   PDESC1 AS discount1,
@@ -82,25 +85,25 @@ const selectHeader = `
 
 const selectLines = `
   FPLIN.PLSEQ AS id,
-  FPLIN.ISEQ AS productId,
-  COALESCE(FINV.ICOD, '') AS productCode,
+  FPLIN.ISEQ AS "productId",
+  COALESCE(FINV.ICOD, '') AS "productCode",
   COALESCE(FINV.IDESCR, '') AS description,
   PLCANT AS ordered,
   PLSURT AS fulfilled,
   (PLCANT - PLSURT) AS remaining,
   PLUNIDAD AS unit,
-  PLCLASE AS classCode,
+  PLCLASE AS "classCode",
   PLSUC AS branch,
   PLPRECI AS price,
   PLDESC AS discount,
-  COALESCE(NULLIF(FPENC.PEMONEDA, 0), FINV.IMONEDA, 0) AS currencyId,
-  ${currencyName('COALESCE(NULLIF(FPENC.PEMONEDA, 0), FINV.IMONEDA, 0)')} AS currencyName,
+  COALESCE(NULLIF(FPENC.PEMONEDA, 0), FINV.IMONEDA, 0) AS "currencyId",
+  ${currencyName('COALESCE(NULLIF(FPENC.PEMONEDA, 0), FINV.IMONEDA, 0)')} AS "currencyName",
   (PLASIGNADO <> 0) AS confirmed,
   COALESCE(PLASIGNPZAS, '') AS observations,
   PLASIGNADO AS assigned,
-  PLASIGNPZAS AS piecesAssignment,
+  PLASIGNPZAS AS "piecesAssignment",
   PLFACTOR AS factor,
-  COALESCE(FINV.ICODPRV, '') AS supplierProductCode
+  COALESCE(FINV.ICODPRV, '') AS "supplierProductCode"
 `;
 
 const nullableDate = (value: string | null): string | null =>
@@ -108,14 +111,17 @@ const nullableDate = (value: string | null): string | null =>
 const documentKind = (value: number): PurchaseOrderProps['documentKind'] =>
   value === 2 ? 'order' : value === 5 ? 'quote' : 'unknown';
 
+const lineNumbers = ['id', 'productId', 'ordered', 'fulfilled', 'remaining', 'branch',
+  'price', 'discount', 'currencyId', 'assigned', 'factor'] as const satisfies readonly (keyof PurchaseOrderLine)[];
+
 const toPurchaseOrder = (row: HeaderRow, lines: PurchaseOrderLine[]): PurchaseOrder => PurchaseOrder.create({
-  id: row.id,
+  id: Number(row.id),
   number: row.number,
-  ...(row.companyId > 0 ? { companyId: row.companyId } : {}),
+  ...(row.companyId > 0 ? { companyId: Number(row.companyId) } : {}),
   supplierOrderNumber: row.supplierOrderNumber,
-  supplier: { id: row.supplierId, code: row.supplierCode ?? '', name: row.supplierName ?? '' },
+  supplier: { id: Number(row.supplierId), code: row.supplierCode ?? '', name: row.supplierName ?? '' },
   supplierParameter: row.supplierParameter,
-  documentKind: documentKind(row.documentType),
+  documentKind: documentKind(Number(row.documentType)),
   status: row.status,
   received: { quantity: Number(row.received), pieces: Number(row.receivedPieces) },
   branch: Number(row.branch),
@@ -126,7 +132,7 @@ const toPurchaseOrder = (row: HeaderRow, lines: PurchaseOrderLine[]): PurchaseOr
     dueAt: nullableDate(row.dueAt),
   },
   warehouse: row.warehouse,
-  initial: row.initial === 1,
+  initial: Number(row.initial) === 1,
   taxPercentage: Number(row.taxPercentage),
   discountPercentages: [Number(row.discount1), Number(row.discount2), Number(row.discount3)],
   otherLabel: row.otherLabel ?? '',
@@ -251,7 +257,7 @@ const panelMetadata: Record<PurchaseOrderPanelKey, { button: string }> = {
 
 export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrdersDataSource {
   private async lines(id: number): Promise<PurchaseOrderLine[]> {
-    const [rows] = await legacyMysqlPool.execute<LineRow[]>(
+    const rows = await readHistory<LineRow>(
       `SELECT ${selectLines}
        FROM FPLIN
        JOIN FPENC ON FPLIN.PESEQ = FPENC.PESEQ
@@ -261,20 +267,20 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
        ORDER BY FPLIN.PLSEQ`,
       [id],
     );
-    return rows.map((row) => ({ ...row, confirmed: Boolean(row.confirmed) }));
+    return rows.map((row) => ({ ...historyNumbers(row, lineNumbers), confirmed: Boolean(row.confirmed) }));
   }
 
   private async header(where: string, parameters: Array<string | number>): Promise<PurchaseOrder | null> {
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const rows = await readHistory<HeaderRow>(
       `SELECT ${selectHeader}
        FROM FPENC
        LEFT JOIN FPRV ON FPENC.PRVSEQ = FPRV.PRVSEQ
-       WHERE PESPEDIDO IN (2, 5) AND ${where}
+       WHERE PESPEDIDO IN (2, 5)${usePostgresHistory() ? ' AND PEMULTICIA IN (0,1)' : ''} AND ${where}
        ORDER BY FPENC.PESEQ DESC LIMIT 1`,
       parameters,
     );
     const row = rows[0];
-    return row === undefined ? null : toPurchaseOrder(row, await this.lines(row.id));
+    return row === undefined ? null : toPurchaseOrder(row, await this.lines(Number(row.id)));
   }
 
   findById(id: number): Promise<PurchaseOrder | null> {
@@ -292,6 +298,7 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
     commentOverrides: PurchaseOrderCommentSearchOverride[] = [],
   ): Promise<PurchaseOrderSearchResult> {
     const conditions = ['PESPEDIDO IN (2, 5)'];
+    if (usePostgresHistory()) conditions.push('PEMULTICIA IN (0,1)');
     const parameters: Array<string | number> = [];
     const overlaid = (original: string, values: (string | number)[], overrides: PurchaseOrderIdentity[], matches: PurchaseOrderIdentity[]) => {
       const changed = excludeRemovedPurchaseOrders(overrides, 'FPENC');
@@ -340,7 +347,7 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
     const exclusions = excludeRemovedPurchaseOrders(removed, 'FPENC');
     const where = conditions.join(' AND ') + exclusions.sql;
     parameters.push(...exclusions.parameters);
-    const [rows] = await legacyMysqlPool.execute<HeaderRow[]>(
+    const rows = await readHistory<HeaderRow>(
       `SELECT ${selectHeader}
        FROM FPENC
        LEFT JOIN FPRV ON FPENC.PRVSEQ = FPRV.PRVSEQ
@@ -349,35 +356,35 @@ export class LegacyMysqlPurchaseOrdersDataSource implements LegacyPurchaseOrders
        LIMIT ? OFFSET ?`,
       [...parameters, criteria.limit, criteria.offset],
     );
-    const [countRows] = await legacyMysqlPool.execute<CountRow[]>(
+    const countRows = await readHistory<CountRow>(
       `SELECT COUNT(*) AS total
        FROM FPENC LEFT JOIN FPRV ON FPENC.PRVSEQ = FPRV.PRVSEQ
        WHERE ${where}`,
       parameters,
     );
-    return { items: rows.map((row) => toPurchaseOrder(row, [])), total: countRows[0]?.total ?? 0 };
+    return { items: rows.map((row) => toPurchaseOrder(row, [])), total: Number(countRows[0]?.total ?? 0) };
   }
 
   async findAdjacentByNumber(number: string, direction: PurchaseOrderNavigationDirection, removed: PurchaseOrderIdentity[] = []): Promise<PurchaseOrder | null> {
     const operator = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
     const exclusions = excludeRemovedPurchaseOrders(removed, 'FPENC');
-    const [rows] = await legacyMysqlPool.execute<IdentityRow[]>(
+    const rows = await readHistory<IdentityRow>(
       `SELECT PESEQ AS id, PENUM AS number
        FROM FPENC
        WHERE PESPEDIDO IN (2, 5) AND PENUM ${operator} ?${exclusions.sql}
        ORDER BY PENUM ${order}, PESEQ ${order} LIMIT 1`,
       [number, ...exclusions.parameters],
     );
-    return rows[0] === undefined ? null : this.findById(rows[0].id);
+    return rows[0] === undefined ? null : this.findById(Number(rows[0].id));
   }
 
   async findIdentity(id: number): Promise<IdentityRow | undefined> {
-    const [rows] = await legacyMysqlPool.execute<IdentityRow[]>(
-      'SELECT PESEQ AS id, PENUM AS number FROM FPENC WHERE PESEQ = ? AND PESPEDIDO IN (2, 5) LIMIT 1',
+    const rows = await readHistory<IdentityRow>(
+      `SELECT PESEQ AS id, PENUM AS number FROM FPENC WHERE PESEQ = ? AND PESPEDIDO IN (2, 5)${usePostgresHistory() ? ' AND PEMULTICIA IN (0,1)' : ''} LIMIT 1`,
       [id],
     );
-    return rows[0];
+    return rows[0] ? { ...rows[0], id: Number(rows[0].id) } : undefined;
   }
 
   async getClassifications(id: number, local?: PurchaseOrder): Promise<PurchaseOrderClassificationPanel | null> {

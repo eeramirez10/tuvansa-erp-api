@@ -34,6 +34,8 @@
     "test:watch": "vitest",
     "db:neon:check": "tsx scripts/check-neon-db.ts",
     "db:neon:migrate": "tsx scripts/check-neon-db.ts",
+    "history:xml": "tsx src/scripts/import-omnis-fiscal-xml.ts",
+    "history:import": "tsx src/scripts/import-omnis-history.ts",
     "pilot:cut-check": "tsx src/scripts/pilot-cut-check.ts",
     "users:admin": "tsx scripts/provision-web-admin.ts"
   },
@@ -48,6 +50,7 @@
     "helmet": "^8.3.0",
     "mysql2": "^3.24.2",
     "pg": "^8.23.0",
+    "saxes": "6.0.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

@@ -7,6 +7,7 @@ import type { InvoicePanelsDataSource } from '../../domain/datasources/invoice-p
 import type { InvoicePanelKey, InvoicePanelResult } from '../../domain/repositories/invoice-panels-repository.js';
 import { readHistoricalSalesRemissionCancellations } from './historical-sales-remission-cancellation-reads.js';
 import { readInvoiceTransfers } from './invoice-transfer-reads.js';
+import { readTruckSettlements } from './postgres-truck-settlements.js';
 import { readSalesRemissionInvoice } from './invoices-with-sales-remissions-data-source.js';
 import { invoicePanelMetadata } from './legacy-mysql-invoice-panels-data-source.js';
 import { isLocalSalesRemissionId } from './postgres-sales-remissions.js';
@@ -60,7 +61,30 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
     if (!isLocalSalesRemissionId(id)) {
       const panel = await this.legacy.getPanel(id, key);
       if (panel && key === 'ct') return this.withPieces(panel);
-      if (!panel || key !== 'auxiliary' || !/^FA\d/.test(panel.invoice.number)) return panel;
+      if (!panel || (key !== 'auxiliary' && key !== 'truck-settlement')) return panel;
+      const [settlement] = await readTruckSettlements({ invoiceIds: [id] });
+      if (key === 'truck-settlement') {
+        return settlement && panel.truckSettlement ? {
+          ...panel, truckSettlement: { ...panel.truckSettlement, settled: true, receipt: settlement.result },
+          reason: 'El documento ya ha sido liquidado.',
+        } : panel;
+      }
+      if (settlement) {
+        const { credits, date } = settlement.result;
+        const creditTotal = -credits.reduce((sum, item) => sum + Math.min(item.amount, 0), 0);
+        const debitTotal = credits.reduce((sum, item) => sum + Math.max(item.amount, 0), 0);
+        const money = (amount: number) => Number(amount.toFixed(2));
+        return {
+          ...panel, source: 'postgres', items: [...panel.items, ...credits.map(({ id, movement, amount }) => ({
+            id, date, movementType: movement, reference: movement.slice(1), amount,
+            charges: Math.max(amount, 0), credits: -Math.min(amount, 0),
+          }))],
+          summary: { ...panel.summary, charges: money(Number(panel.summary?.charges ?? 0) + debitTotal),
+            credits: money(Number(panel.summary?.credits ?? 0) + creditTotal),
+            balance: money(Number(panel.summary?.balance ?? 0) + debitTotal - creditTotal) },
+        };
+      }
+      if (!/^FA\d/.test(panel.invoice.number)) return panel;
       const [[cancellation], [transfer]] = await Promise.all([
         readHistoricalSalesRemissionCancellations({ invoiceIds: [id] }), readInvoiceTransfers({ invoiceIds: [id] }),
       ]);

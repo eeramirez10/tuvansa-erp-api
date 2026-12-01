@@ -1,7 +1,9 @@
 import type { InvoiceProps } from '../../../../sales/invoicing/domain/entities/invoice.js';
+import { connectPostgres, type PostgresClient } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { readHistoricalSalesRemissionCancellations } from '../../../../sales/invoicing/infrastructure/datasources/historical-sales-remission-cancellation-reads.js';
 import { readInvoiceTransfers } from '../../../../sales/invoicing/infrastructure/datasources/invoice-transfer-reads.js';
 import { readSalesRemissions } from '../../../../sales/invoicing/infrastructure/datasources/postgres-sales-remissions.js';
+import { readTruckSettlements, type TruckSettlementPosting } from '../../../../sales/invoicing/infrastructure/datasources/postgres-truck-settlements.js';
 import { remissionCancellationSql, salesRemissionCancellationsAvailable } from '../../../../sales/invoicing/infrastructure/datasources/sales-remission-cancellation-reads.js';
 import { salesTicketConversionSql } from '../../../../sales/invoicing/infrastructure/datasources/sales-ticket-conversion-reads.js';
 import type { ClientBalanceDataSource } from '../../domain/datasources/client-balance-data-source.js';
@@ -10,7 +12,7 @@ import { ClientBalanceDocument } from '../../domain/entities/client-balance-docu
 import { ClientMovement, type ClientMovementProps } from '../../domain/entities/client-movement.js';
 import type { ClientBalanceResult, ClientBalanceSearchCriteria } from '../../domain/repositories/client-balance-repository.js';
 import type { ClientMovementSearchCriteria, ClientMovementsResult } from '../../domain/repositories/client-movements-repository.js';
-import { customerCollectionsAvailable, joinRemissionCollections } from './customer-collections-reads.js';
+import { customerCollectionsAvailable, joinRemissionCollections, truckSettlementCustomerBalance } from './customer-collections-reads.js';
 import { customerCollectionReversalSql, customerCollectionReversalsAvailable } from './customer-collection-reversal-reads.js';
 import type { LegacyMysqlClientBalanceDataSource } from './legacy-mysql-client-balance-data-source.js';
 import type { LegacyMysqlClientMovementsDataSource } from './legacy-mysql-client-movements-data-source.js';
@@ -35,7 +37,7 @@ interface LocalMovement {
   invoice: InvoiceHeader;
   date: string;
   amount: number;
-  remaining: number;
+  remaining: number | null;
   movementType: string;
   paymentReference: string;
   policy: string;
@@ -61,6 +63,9 @@ async function historicalCredits(customerIds: number[]) {
 
 type HistoricalCredit = Awaited<ReturnType<typeof historicalCredits>>[number];
 const historicalCharge = (rows: HistoricalCredit[]) => rows.reduce((total, row) => total + row.amount, 0);
+const settlementBalanceAdjustments = (settlements: readonly TruckSettlementPosting[]) =>
+  new Map(settlements.map((settlement) => [settlement.invoiceId, truckSettlementCustomerBalance(settlement)] as const)
+    .filter(([, amount]) => amount !== 0));
 export interface SalesRemissionCustomerTotals {
   balance: number;
   lastPurchaseAt: string | null;
@@ -83,10 +88,15 @@ export async function salesRemissionCustomerTotals(customerIds: number[]): Promi
     );
     return new Map(rows.map(({ id, ...totals }) => [id, totals]));
   });
-  const [totals, historical] = await Promise.all([local, historicalCredits(customerIds)]);
-  for (const { customerId, amount } of historical) {
+  const [totals, historical, settlements] = await Promise.all([
+    local, historicalCredits(customerIds), readTruckSettlements({ customerIds }),
+  ]);
+  for (const { customerId, amount } of [
+    ...historical.map(({ customerId, amount }) => ({ customerId, amount: -amount })),
+    ...settlements.map((settlement) => ({ customerId: settlement.customerId, amount: truckSettlementCustomerBalance(settlement) })),
+  ]) {
     const total = totals.get(customerId) ?? { balance: 0, lastPurchaseAt: null, lastPaymentAt: null };
-    totals.set(customerId, { ...total, balance: total.balance - amount });
+    totals.set(customerId, { ...total, balance: total.balance + amount });
   }
   return totals;
 }
@@ -159,20 +169,24 @@ export class ClientBalanceWithSalesRemissionsDataSource implements ClientBalance
   async searchByClient(criteria: ClientBalanceSearchCriteria): Promise<ClientBalanceResult | null> {
     const record = await clientCatalogRecord(criteria.clientId);
     if (record?.deleted) return null;
-    const historical = record && !record.legacy ? []
-      : await historicalCredits([criteria.clientId]);
+    const customerIds = [criteria.clientId];
+    const [historical, settlements] = record && !record.legacy ? [[], []] : await Promise.all([
+      historicalCredits(customerIds), readTruckSettlements({ customerIds }),
+    ]);
+    const adjustments = settlementBalanceAdjustments(settlements);
     const base: ClientBalanceResult | null = record && !record.legacy ? {
       client: catalogIdentity(record.document), items: [], total: 0,
       summary: { totalBalance: 0, overdueBalance: 0, notDueBalance: 0, documentCount: 0, overdueDocumentCount: 0, notDueDocumentCount: 0 },
-    } : await this.legacy.searchByClient(criteria, historical.map(({ invoiceId }) => invoiceId));
+    } : await this.legacy.searchByClient(criteria, historical.map(({ invoiceId }) => invoiceId), adjustments);
     if (!base) return null;
     if (record?.legacy) base.client = catalogIdentity(record.document, base.client.currentBalance);
     const local = await balancePage(criteria, Math.max(0, criteria.offset - base.total), criteria.limit - base.items.length);
-    if (local.documentCount === 0 && historical.length === 0) return base;
+    if (local.documentCount === 0 && historical.length === 0 && !adjustments.size) return base;
 
     const summary = base.summary;
+    const settlementsBalance = [...adjustments.values()].reduce((total, amount) => total + amount, 0);
     return {
-      client: { ...base.client, currentBalance: clientMoney(base.client.currentBalance + local.totalBalance - historicalCharge(historical)) },
+      client: { ...base.client, currentBalance: clientMoney(base.client.currentBalance + local.totalBalance - historicalCharge(historical) + settlementsBalance) },
       items: [...base.items, ...local.items.map(balanceDocument)], total: base.total + local.total,
       summary: {
         totalBalance: clientMoney(summary.totalBalance + local.totalBalance),
@@ -230,32 +244,50 @@ const cancellationMovements = `UNION ALL
   FROM tuvansa.sales_remission_cancellations cancellation
   JOIN remissions remission ON remission.id=cancellation.remission_id WHERE cancellation.company_id=1`;
 
-const historicalCreditMovements = `UNION ALL
-  SELECT entry.id,entry.invoice,entry.date,-entry.amount,0,entry.type,entry.reference,
+const historicalMovementSql = `SELECT entry.id,entry.invoice,entry.date,entry.amount,entry.remaining,entry.type,entry.reference,
          ''::text,0,NULL::text,entry.user_id,NULL::timestamptz,NULL::jsonb,false
-  FROM jsonb_to_recordset($7::jsonb) AS entry(id bigint,invoice jsonb,date date,amount numeric,user_id integer,type text,reference text)`;
+  FROM jsonb_to_recordset($7::jsonb) AS entry(
+    id bigint,invoice jsonb,date date,amount numeric,remaining numeric,user_id integer,type text,reference text,customer_id bigint
+  )
+  WHERE entry.customer_id = $1`;
 
-function movementPage(
+async function movementPage(
   criteria: ClientMovementSearchCriteria,
   base: ClientMovementsResult,
   historical: HistoricalCredit[],
+  settlements: readonly TruckSettlementPosting[],
+  documents: ReadonlyMap<number, { amount: number; currencyId: number }>,
 ): Promise<MovementPage> {
   const cutoffs = [...new Set(base.items.map((item) => item.toPrimitives().date.slice(0, 10)))];
-  const historicalEntries = historical.map(({ invoiceId, number, orderNumber, issuedAt, dueAt, amount, result, userId, type, reference, canceled }) => ({
-    id: result.id, date: result.date, amount, user_id: userId, type, reference,
-    invoice: { id: invoiceId, number, orderNumber, dates: { issuedAt, dueAt }, canceled, currency: { id: 1, exchangeRate: 1 } },
-  }));
-  return readSalesRemissions(emptyMovements, async (client) => {
-    const hasCollections = await customerCollectionsAvailable(client);
+  const historicalEntries = [
+    ...historical.map(({ invoiceId, customerId, number, orderNumber, issuedAt, dueAt, amount, result, userId, type, reference, canceled }) => ({
+      id: result.id, date: result.date, amount: -amount, remaining: 0, user_id: userId, type, reference, customer_id: customerId,
+      invoice: { id: invoiceId, number, orderNumber, dates: { issuedAt, dueAt }, canceled, currency: { id: 1, exchangeRate: 1 } },
+    })),
+    ...settlements.flatMap(({ invoiceId, customerId, result: { number, date, userId, origin, credits } }) => {
+      const document = documents.get(invoiceId);
+      const { issuedAt, dueAt, orderNumber } = origin;
+      return credits.filter(({ amount }) => amount !== 0).map(({ id, movement, amount }) => ({
+        id, date, amount, remaining: document?.amount ?? null, user_id: userId, type: movement,
+        reference: movement.slice(1), customer_id: customerId,
+        invoice: {
+          id: invoiceId, number, orderNumber, dates: { issuedAt, dueAt }, canceled: false,
+          currency: { id: document?.currencyId ?? 1, exchangeRate: 1 },
+        },
+      }));
+    }),
+  ];
+  const readPage = async (client: PostgresClient, includeRemissions: boolean) => {
+    const hasCollections = includeRemissions && await customerCollectionsAvailable(client);
     const hasCollectionReversals = hasCollections && await customerCollectionReversalsAvailable(client);
     const join = joinRemissionCollections(hasCollections, hasCollectionReversals);
-    const hasCancellations = await salesRemissionCancellationsAvailable(client);
+    const hasCancellations = includeRemissions && await salesRemissionCancellationsAvailable(client);
     const cancellation = remissionCancellationSql(hasCancellations);
-    const conversion = await salesTicketConversionSql(client);
-    const invoice = `((${conversion.invoice}) - 'lines')`;
-    // Derivada. Los cargos y abonos se ordenan por fecha e inserción para calcular el saldo de cada movimiento.
-    const { rows: [row] } = await client.query<MovementPage>(
-      `WITH remissions AS (
+    let remissions = '';
+    if (includeRemissions) {
+      const conversion = await salesTicketConversionSql(client);
+      const invoice = `((${conversion.invoice}) - 'lines')`;
+      remissions = `remissions AS (
          SELECT remission.id, CASE WHEN ${cancellation.canceled} THEN ${invoice} || jsonb_build_object('canceled',true) ELSE ${invoice} END AS invoice,
                 ${conversion.issuedAt} AS issued_at, remission.order_number, remission.charge,
                 remission.result #>> '{invoice,movementType}' AS charge_type,
@@ -266,7 +298,9 @@ function movementPage(
            ON audit.order_id = remission.order_id AND audit.revision = remission.order_revision
          ${join} ${cancellation.join} ${conversion.join}
          WHERE remission.company_id = 1 AND remission.customer_id = $1 AND remission.charge > 0
-       ), entries AS (
+       ),`;
+    }
+    const remissionEntries = includeRemissions ? `
          SELECT id, invoice, issued_at AS movement_date, charge AS amount, remaining,
                 charge_type AS movement_type, order_number AS payment_reference,
                 ''::text AS policy, 0 AS receipt_number, NULL::text AS collection_number, user_id, created_at,
@@ -275,7 +309,14 @@ function movementPage(
          ${hasCollections ? collectionMovements(hasCollectionReversals) : ''}
          ${hasCollectionReversals ? collectionReversalMovements : ''}
          ${hasCancellations ? cancellationMovements : ''}
-         ${historicalCreditMovements}
+         UNION ALL` : '';
+    // Derivada. Los cargos y abonos se ordenan por fecha e inserción para calcular el saldo de cada movimiento.
+    const { rows: [row] } = await client.query<MovementPage>(
+      `WITH ${remissions} entries(
+         id, invoice, movement_date, amount, remaining, movement_type, payment_reference,
+         policy, receipt_number, collection_number, user_id, created_at, collection_reversal, is_collection_reversal
+       ) AS (
+         ${remissionEntries} ${historicalMovementSql}
        ), ledger AS (
          SELECT *, sum(amount) OVER (ORDER BY movement_date, created_at, id ROWS UNBOUNDED PRECEDING) AS running_balance
          FROM entries
@@ -304,12 +345,22 @@ function movementPage(
         criteria.limit - base.items.length, cutoffs, JSON.stringify(historicalEntries)],
     );
     return row ?? emptyMovements;
-  });
+  };
+  const page = await readSalesRemissions<MovementPage | null>(null, (client) => readPage(client, true));
+  if (page !== null) return page;
+  if (historicalEntries.length === 0) return emptyMovements;
+  // Los folios históricos se pueden liquidar antes de la primera remisión del ERP web.
+  const client = await connectPostgres();
+  try { return await readPage(client, false); }
+  finally { client.release(); }
 }
 
 function movementDocument(entry: LocalMovement, legacyBalance: number) {
   const { id, invoice, date, amount, remaining, runningBalance, userId, policy, paymentReference, receiptNumber, collectionNumber } = entry;
-  const invoiceMovement: Record<string, string> = { K: 'Cancelación de remisión', TA: 'Traspaso' };
+  const invoiceMovement: Record<string, string> = {
+    K: 'Cancelación de remisión', TA: 'Traspaso',
+    CA: 'Devolución liquidación', CB: 'Devolución liquidación', CC: 'Devolución liquidación',
+  };
   return ClientMovement.create({
     id, date, movementType: { code: entry.movementType, description: entry.isCollectionReversal ? 'Reversión de cobro'
       : collectionNumber ? 'Cobro' : invoiceMovement[entry.movementType] ?? 'Remisión' },
@@ -337,9 +388,16 @@ export class ClientMovementsWithSalesRemissionsDataSource implements ClientMovem
     } : await this.legacy.searchByClient(criteria);
     if (!base) return null;
     if (record?.legacy) base.client = catalogIdentity(record.document, base.client.currentBalance);
-    const historical = record && !record.legacy ? []
-      : await historicalCredits([criteria.clientId]);
-    const local = await movementPage(criteria, base, historical);
+    const customerIds = [criteria.clientId];
+    const [historical, settlements] = record && !record.legacy ? [[], []] : await Promise.all([
+      historicalCredits(customerIds), readTruckSettlements({ customerIds }),
+    ]);
+    const adjustments = settlementBalanceAdjustments(settlements);
+    const documents = await this.legacy.documentBalances(criteria.clientId, [...adjustments.keys()]);
+    for (const [id, document] of documents) {
+      document.amount = clientMoney(document.amount + (adjustments.get(id) ?? 0));
+    }
+    const local = await movementPage(criteria, base, historical, settlements, documents);
     if (local.entryCount === 0) return base;
 
     const legacyBalances = record && !record.legacy ? new Map<number | string, number>()
@@ -349,7 +407,11 @@ export class ClientMovementsWithSalesRemissionsDataSource implements ClientMovem
       const movement = item.toPrimitives();
       const preceding = local.preceding[movement.date.slice(0, 10)] ?? 0;
       const document = movement.document;
-      const applied = document && transferred.has(document.id) ? { ...document, amount: 0 } : document;
+      let applied = document;
+      if (document) {
+        const amount = transferred.has(document.id) ? 0 : documents.get(document.id)?.amount;
+        if (amount !== undefined && amount !== document.amount) applied = { ...document, amount };
+      }
       return preceding === 0 && applied === document ? item : ClientMovement.create({
         ...movement, runningBalance: clientMoney(movement.runningBalance + preceding),
         document: applied,

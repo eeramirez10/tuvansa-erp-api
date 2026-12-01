@@ -1,3 +1,5 @@
+import type { TruckSettlementReceipt } from './truck-settlement-receipt.js';
+
 export type TruckReturn = { code: string; type: string; quantity: number; previousReturns: number };
 
 export type TruckSettlementLine = {
@@ -21,6 +23,7 @@ export type TruckSettlementLoad = {
   branches: TruckSettlementBranch[];
   settled: boolean;
   active: boolean;
+  receipt?: TruckSettlementReceipt;
 };
 
 export type TruckSettlementCalculation = Pick<TruckSettlementLoad, 'lines' | 'branches'> & {

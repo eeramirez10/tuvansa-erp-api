@@ -41,5 +41,6 @@ export interface MovementDocument {
   lines: MovementLine[];
   totals: { quantity: number; cost: number };
   invoiceTransfer?: { sourceId: number; subtotal: number; tax: number; total: number };
+  truckSettlement?: true;
   comment?: string;
 }

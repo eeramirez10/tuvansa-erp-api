@@ -88,6 +88,17 @@ const toMovement = (row: MovementRow): ClientMovement =>
   });
 
 export class LegacyMysqlClientMovementsDataSource implements ClientMovementsDataSource {
+  async documentBalances(clientId: number, invoiceIds: readonly number[]) {
+    if (!invoiceIds.length) return new Map<number, { amount: number; currencyId: number }>();
+    // Derivada. Recupera los saldos de los folios de liquidaciones que pueden quedar fuera de la página visible.
+    const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & { id: number; amount: number; currencyId: number }>>(
+      `SELECT DSEQ AS id, DCANT AS amount, DMONEDA AS currencyId
+       FROM fdoc WHERE CLISEQ = ? AND DMULTICIA = 1 AND DEST = 0
+         AND DSEQ IN (${invoiceIds.map(() => '?').join(',')})`, [clientId, ...invoiceIds],
+    );
+    return new Map(rows.map(({ id, amount, currencyId }) => [Number(id), { amount: Number(amount), currencyId: Number(currencyId) }]));
+  }
+
   async balanceThroughDates(clientId: number, dates: string[]): Promise<Map<string, number>> {
     if (dates.length === 0) return new Map();
     const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & { cutoff: string; balance: number }>>(

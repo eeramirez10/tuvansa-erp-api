@@ -8,11 +8,29 @@ import { blankSupplierVarious } from '../../domain/entities/supplier-catalog.js'
 import { LegacyMysqlSupplierPanelsDataSource } from './legacy-mysql-supplier-panels-data-source.js';
 import { supplierCatalogRecord } from './postgres-supplier-catalog-data-source.js';
 import { readSupplierClassifications } from './mysql-supplier-catalog-references.js';
+import { readTruckSupplierCommissions } from './truck-settlement-supplier-commissions.js';
 import {
   purchaseReceptionSupplierCharges, type SupplierPurchaseReceptionCharge, type SupplierPurchaseReceptionPayment,
 } from './purchase-reception-supplier-charges.js';
 
 const money = (amount: number) => Number(amount.toFixed(2));
+const mexicoDate = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'America/Mexico_City' });
+type TruckCommission = Awaited<ReturnType<typeof readTruckSupplierCommissions>>[number];
+
+function truckCommissionBalanceRow({ id, number, date, amount }: TruckCommission, today: string) {
+  return {
+    id, company: 1, document: number, date, dueDate: date, days: (Date.parse(today) - Date.parse(date)) / 86_400_000,
+    originalAmount: amount, amount, currency: 1, reference: '', scheduledAt: null, secondaryReference: '',
+    route: '', exchangeRate: 1, folio: '', canPay: false,
+  };
+}
+
+function truckCommissionMovementRow({ id, number, date, amount, movement, userId }: TruckCommission) {
+  return {
+    id, company: 1, document: number, date, amount, movementType: movement, paymentReference: '',
+    userId, exchangeDifference: 0, exchangeRate: 1, policy: '', documentReference: '', accountType: 2, currency: 1,
+  };
+}
 
 function balanceRow(charge: SupplierPurchaseReceptionCharge) {
   return {
@@ -149,9 +167,9 @@ export class SupplierPanelsWithPurchaseReceptionsDataSource extends LegacyMysqlS
       }) };
     }
     if (!result || (key !== 'balance' && key !== 'movements')) return result;
-    const [charges, historical, groupings] = await Promise.all([
+    const [charges, historical, groupings, commissions] = await Promise.all([
       purchaseReceptionSupplierCharges(supplierId), readHistoricalReceptionCancellations({ supplierIds: [supplierId] }),
-      readSupplierGroupingMovements({ supplierId }),
+      readSupplierGroupingMovements({ supplierId }), readTruckSupplierCommissions([supplierId]),
     ]);
 
     const movedOut = new Set(charges.filter((charge) => charge.historicalTransferOut).map((charge) => charge.id));
@@ -159,13 +177,14 @@ export class SupplierPanelsWithPurchaseReceptionsDataSource extends LegacyMysqlS
     const separateReversals = historical.filter(({ receiptId }) => !projectedReversals.has(receiptId));
     const balance = charges.reduce((total, charge) => total + charge.remaining, 0);
     const reversed = separateReversals.reduce((total, cancellation) => total + cancellation.amount, 0);
-    const supplier = { ...result.supplier, currentBalance: money(result.supplier.currentBalance + balance - reversed) };
+    const commissionBalance = commissions.reduce((total, commission) => total + commission.amount, 0);
+    const supplier = { ...result.supplier, currentBalance: money(result.supplier.currentBalance + balance - reversed + commissionBalance) };
     if (key === 'movements') {
       const visible = result.items.filter(({ receiptId }) => !movedOut.has(Number(receiptId)));
       return {
         ...result, supplier,
         items: [...visible, ...localMovements(charges), ...historicalCancellationMovements(separateReversals, visible),
-          ...supplierGroupingMovementRows(groupings)],
+          ...supplierGroupingMovementRows(groupings), ...commissions.map(truckCommissionMovementRow)],
       };
     }
 
@@ -178,7 +197,8 @@ export class SupplierPanelsWithPurchaseReceptionsDataSource extends LegacyMysqlS
     const visible = supplierGroupingBalanceItems(
       result.items.filter(({ id }) => !canceledIds.has(Number(id))), groupings, postgresConfigured(),
     );
-    const items = [...visible, ...open];
+    const today = mexicoDate.format(new Date());
+    const items = [...visible, ...open, ...commissions.map((commission) => truckCommissionBalanceRow(commission, today))];
     const summary = {
       ...result.summary,
       amount: money(items.reduce((sum, row) => sum + Number(row.amount ?? 0), 0)),

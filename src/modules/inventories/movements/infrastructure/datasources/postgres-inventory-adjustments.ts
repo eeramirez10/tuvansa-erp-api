@@ -52,6 +52,7 @@ export const ensureInventoryAdjustmentSchema = (client: PostgresClient) => migra
 
 export { readLocalInventoryAdjustments };
 const unsupported = (message: string) => new ApplicationError(message, 'INVENTORY_ADJUSTMENT_UNSUPPORTED', 422);
+const linkedTruckReturn = 'La devolución está vinculada a una liquidación de camión.';
 const duplicateDocument = () => new ConflictError('El folio ya existe.', 'INVENTORY_ADJUSTMENT_DOCUMENT_EXISTS');
 const insufficient = (warehouse: string, product: number) => new ConflictError(
   `Existencia disponible insuficiente para el producto ${product} en el almacén ${warehouse}.`, 'INVENTORY_ADJUSTMENT_STOCK_INSUFFICIENT',
@@ -167,8 +168,10 @@ async function assignMovementLineIds(client: PostgresClient, lines: CaptureLine[
 
 async function writeDeltas(client: PostgresClient, movement: MovementDocument, reversal: boolean) {
   const stock = byWarehouse(movement.lines).flatMap(({ warehouse, deltas }) =>
-    [...deltas].map(([productId, quantity]) => ({ warehouse, productId, quantity: reversal ? -quantity : quantity })),
+    [...deltas].filter(([, quantity]) => quantity !== 0)
+      .map(([productId, quantity]) => ({ warehouse, productId, quantity: reversal ? -quantity : quantity })),
   );
+  if (!stock.length) return;
   await client.query(
     `INSERT INTO tuvansa.inventory_adjustment_stock (adjustment_id,product_id,warehouse,quantity,reversal)
      SELECT $1,product_id,warehouse,quantity,$2 FROM unnest($3::bigint[],$4::varchar[],$5::numeric[]) stock(product_id,warehouse,quantity)`,
@@ -176,24 +179,25 @@ async function writeDeltas(client: PostgresClient, movement: MovementDocument, r
   );
 }
 
-export async function recordInvoiceTransferInventory(
+async function recordDerivedInventory(
   client: PostgresClient,
+  documentNumber: (id: number) => string,
   header: Omit<MovementDocument['header'], 'id' | 'document'>,
   lines: CaptureLine[],
-  invoiceTransfer: NonNullable<MovementDocument['invoiceTransfer']>,
   requestKey: string,
   fingerprint: string,
+  details: Pick<MovementDocument, 'invoiceTransfer' | 'truckSettlement'>,
 ) {
   const { rows: [allocation] } = await client.query<{ id: string }>("SELECT nextval('tuvansa.inventory_adjustment_ids') AS id");
   const id = Number(allocation!.id);
-  const number = 'TAW' + String(id - idStart + 1).padStart(8, '0');
+  const number = documentNumber(id);
   const movement: MovementDocument = {
     header: { ...header, id, document: number },
     lines: await assignMovementLineIds(client, lines),
-    invoiceTransfer,
+    ...details,
     totals: {
       quantity: scaledStock(lines.reduce((total, line) => total + line.quantity, 0)),
-      cost: movementCost(lines, 1),
+      cost: details.truckSettlement ? lines.reduce((total, line) => total + line.quantity * line.cost, 0) : movementCost(lines, 1),
     },
   };
   await client.query(
@@ -202,6 +206,29 @@ export async function recordInvoiceTransferInventory(
   );
   await writeDeltas(client, movement, false);
   return movement;
+}
+
+export function recordInvoiceTransferInventory(
+  client: PostgresClient,
+  header: Omit<MovementDocument['header'], 'id' | 'document'>,
+  lines: CaptureLine[],
+  invoiceTransfer: NonNullable<MovementDocument['invoiceTransfer']>,
+  requestKey: string,
+  fingerprint: string,
+) {
+  return recordDerivedInventory(client, (id) => 'TAW' + String(id - idStart + 1).padStart(8, '0'), header,
+    lines, requestKey, fingerprint, { invoiceTransfer });
+}
+
+export function recordTruckReturnInventory(
+  client: PostgresClient,
+  documentNumber: string,
+  header: Omit<MovementDocument['header'], 'id' | 'document'>,
+  lines: CaptureLine[],
+  requestKey: string,
+  fingerprint: string,
+) {
+  return recordDerivedInventory(client, () => documentNumber, header, lines, requestKey, fingerprint, { truckSettlement: true });
 }
 
 export class PostgresInventoryAdjustmentsDataSource implements InventoryAdjustmentsRepository, MovementCancellationDataSource {
@@ -377,6 +404,7 @@ export class PostgresInventoryAdjustmentsDataSource implements InventoryAdjustme
   }
 
   async canCancel(document: MovementDocument): Promise<string | null> {
+    if (document.truckSettlement) return linkedTruckReturn;
     if (document.header.type === 'TA') return 'La entrada TA está vinculada a un traspaso de Facturación.';
     if (document.header.type !== 'EI' && document.header.type !== 'TR') return null;
     try {
@@ -483,6 +511,7 @@ export class PostgresInventoryAdjustmentsDataSource implements InventoryAdjustme
       if (!saved) throw new NotFoundError('Movimiento de inventario');
       if (saved.canceled) return;
       const { original } = saved;
+      if (original.truckSettlement) throw unsupported(linkedTruckReturn);
       if (original.header.type === 'TA') {
         throw unsupported('La entrada TA está vinculada a un traspaso de Facturación.');
       }

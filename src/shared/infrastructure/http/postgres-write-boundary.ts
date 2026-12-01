@@ -26,7 +26,9 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
   const behavior = req.method === 'PATCH' && /^\/general-data\/behaviors\/(5|68|109)$/.test(path);
   if (webSession || webUsers || movementTypes || company || catalog || behavior) { next(); return; }
   const readOnlyCalculation = req.method==='POST' && (path==='/sales/reports/collection-commissions/preview' ||
-    /^\/sales\/invoices\/[1-9]\d*\/summaries\/truck-settlement\/(returns\/preview|calculate)$/.test(path));
+    /^\/sales\/invoices\/[1-9]\d*\/summaries\/truck-settlement\/(returns\/preview|calculate|posting\/preview)$/.test(path));
+  const truckSettlement = req.method === 'POST' && env.NEON_DATABASE_URL !== '' &&
+    /^\/sales\/invoices\/[1-9]\d*\/summaries\/truck-settlement\/posting$/.test(path);
   const create = req.method==='POST' && (path==='/sales/orders' || path==='/sales/orders/capture');
   const orderAction = req.method==='POST' && /^\/sales\/orders\/[1-9]\d*\/actions\/(quote-conversion|authorization|assignment|duplicate)$/.test(path);
   const orderComments = req.method==='PATCH' && /^\/sales\/orders\/[1-9]\d*\/actions\/comments$/.test(path);
@@ -101,6 +103,6 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
        /^\/accounting\/policies\/[1-9]\d*\/actions\/(apply|unapply|duplicate|duplicate-liability)$/.test(path))) ||
      (['PATCH','DELETE'].includes(req.method) && /^\/accounting\/policies\/[1-9]\d*$/.test(path)) ||
      (req.method === 'PATCH' && /^\/accounting\/policies\/[1-9]\d*\/actions\/(comments|classifications)$/.test(path)));
-  if (readOnlyCalculation || create || orderAction || orderComments || modify || cancelInventory || writeInventory || classifyProduct || editOtherData || writeProduct || purchaseOrderAction || changePurchaseOrder || createPurchaseOrder || createPurchaseReception || writeReceptionPiece || editReception || documentReception || writeSupplier || createSupplierPayment || reversePurchasePosting || createSalesRemission || editInvoicePieces || convertSalesTicket || cancelSalesRemission || simulateSalesStamping || writeClient || createCustomerCollection || reverseCustomerCollection || writeBankReconciliation || bankCatalogMutations || bankActions || writeManualPolicy) { next(); return; }
+  if (readOnlyCalculation || truckSettlement || create || orderAction || orderComments || modify || cancelInventory || writeInventory || classifyProduct || editOtherData || writeProduct || purchaseOrderAction || changePurchaseOrder || createPurchaseOrder || createPurchaseReception || writeReceptionPiece || editReception || documentReception || writeSupplier || createSupplierPayment || reversePurchasePosting || createSalesRemission || editInvoicePieces || convertSalesTicket || cancelSalesRemission || simulateSalesStamping || writeClient || createCustomerCollection || reverseCustomerCollection || writeBankReconciliation || bankCatalogMutations || bankActions || writeManualPolicy) { next(); return; }
   next(new ApplicationError('Las escrituras de este módulo todavía no están migradas a PostgreSQL; MySQL permanece en sólo lectura.', 'MODULE_WRITES_NOT_MIGRATED',503));
 };

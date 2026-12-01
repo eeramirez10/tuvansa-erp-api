@@ -1,5 +1,6 @@
 import type { PostgresClient } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { invoiceTransfersOn } from '../../../../sales/invoicing/infrastructure/datasources/invoice-transfer-reads.js';
+import { truckSettlementsOn, type TruckSettlementPosting } from '../../../../sales/invoicing/infrastructure/datasources/postgres-truck-settlements.js';
 import {
   historicalSalesRemissionCancellationsOn, remissionCancellationSql, salesRemissionCancellationsAvailable,
 } from '../../../../sales/invoicing/infrastructure/datasources/sales-remission-cancellation-reads.js';
@@ -38,6 +39,10 @@ export async function remissionCollectionStatus(client: PostgresClient, { id, cu
   return row!;
 }
 
+export function truckSettlementCustomerBalance({ result }: TruckSettlementPosting) {
+  return result.credits.reduce((balance, credit) => balance + credit.amount, 0);
+}
+
 export async function salesRemissionsOutstanding(client: PostgresClient, companyId: number, customerId: number): Promise<number> {
   const join = joinRemissionCollections(await customerCollectionsAvailable(client), await customerCollectionReversalsAvailable(client));
   const hasCancellations = await salesRemissionCancellationsAvailable(client);
@@ -50,5 +55,7 @@ export async function salesRemissionsOutstanding(client: PostgresClient, company
   const historical = hasCancellations && companyId === 1
     ? await historicalSalesRemissionCancellationsOn(client, { customerIds: [customerId] }) : [];
   const transfers = companyId === 1 ? await invoiceTransfersOn(client, { customerIds: [customerId] }) : [];
-  return [...historical, ...transfers].reduce((balance, { amount }) => balance - amount, row?.amount ?? 0);
+  const settlements = companyId === 1 ? await truckSettlementsOn(client, { customerIds: [customerId] }) : [];
+  const outstanding = [...historical, ...transfers].reduce((balance, { amount }) => balance - amount, row?.amount ?? 0);
+  return settlements.reduce((balance, settlement) => balance + truckSettlementCustomerBalance(settlement), outstanding);
 }

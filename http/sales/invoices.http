@@ -194,3 +194,29 @@ Content-Type: application/json
   "content": "A\r\n01202300,1\r\n",
   "undeliveredBranchIds": []
 }
+
+### Revisar el caso de QA. Elegir un folio con chofer y ayudante para obtener una revisión habilitada.
+# @name truckSettlementReview
+POST {{baseUrl}}/sales/invoices/{{truckSettlementInvoiceId}}/summaries/truck-settlement/posting/preview
+Cookie: {{webSessionCookie}}
+Origin: {{webOrigin}}
+Content-Type: application/json
+
+{
+  "content": "A\r\n01202300,1\r\nB\r\n01202300,2\r\n",
+  "undeliveredBranchIds": []
+}
+
+### Confirmar en PostgreSQL aislado de pruebas. Reusar el UUID del mismo envío.
+POST {{baseUrl}}/sales/invoices/{{truckSettlementInvoiceId}}/summaries/truck-settlement/posting
+Cookie: {{webSessionCookie}}
+Origin: {{webOrigin}}
+Content-Type: application/json
+
+{
+  "content": "A\r\n01202300,1\r\nB\r\n01202300,2\r\n",
+  "undeliveredBranchIds": [],
+  "revision": "{{truckSettlementReview.response.body.$.data.confirmation.revision}}",
+  "requestKey": "{{truckSettlementRequestKey}}",
+  "confirmed": true
+}

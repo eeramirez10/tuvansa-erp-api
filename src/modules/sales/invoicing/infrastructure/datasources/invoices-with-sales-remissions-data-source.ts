@@ -9,6 +9,7 @@ import { isLocalSalesRemissionId, readSalesRemissions } from './postgres-sales-r
 import { remissionCancellationSql, salesRemissionCancellationsAvailable } from './sales-remission-cancellation-reads.js';
 import { readHistoricalSalesRemissionCancellations } from './historical-sales-remission-cancellation-reads.js';
 import { readInvoiceTransfers } from './invoice-transfer-reads.js';
+import { readTruckSettlements } from './postgres-truck-settlements.js';
 import { customerCollectionReversalsAvailable } from '../../../../accounts-receivable/clients/infrastructure/datasources/customer-collection-reversal-reads.js';
 import { salesTicketConversionSql } from './sales-ticket-conversion-reads.js';
 
@@ -88,13 +89,24 @@ export class InvoicesWithSalesRemissionsDataSource implements InvoicesDataSource
     const configured = postgresConfigured();
     const candidates = items.map((item) => item.toPrimitives());
     const invoiceIds = candidates.filter(({ cancellationAvailable }) => cancellationAvailable).map(({ id }) => id);
-    if (!invoiceIds.length) return items;
-    const [adjustments, transfers] = configured ? await Promise.all([
+    const settlementIds = candidates.map(({ id }) => id);
+    if (!settlementIds.length) return items;
+    const [adjustments, transfers, settlements] = configured ? await Promise.all([
       readHistoricalSalesRemissionCancellations({ invoiceIds }), readInvoiceTransfers({ invoiceIds }),
-    ]) : [[], []];
+      readTruckSettlements({ invoiceIds: settlementIds }),
+    ]) : [[], [], []];
     const results = new Map(adjustments.map(({ invoiceId, result }) => [invoiceId, result]));
     const postedTransfers = new Map(transfers.map(({ invoiceId, result }) => [invoiceId, result]));
+    const postedSettlements = new Map(settlements.map(({ invoiceId, result }) => [invoiceId, result]));
     return candidates.map((invoice, index) => {
+      const settlement = postedSettlements.get(invoice.id);
+      if (settlement) {
+        const delta = settlement.credits.reduce((sum, item) => sum + item.amount, 0);
+        return Invoice.create({
+          ...invoice, initial: true, cancellationAvailable: false,
+          totals: { ...invoice.totals, balance: Number((invoice.totals.balance + delta).toFixed(2)) },
+        });
+      }
       if (!invoice.cancellationAvailable) return items[index]!;
       const cancellation = results.get(invoice.id);
       const transfer = postedTransfers.get(invoice.id);

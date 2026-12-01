@@ -245,6 +245,8 @@ y queda fuera de la regeneración automática.
 | Sumarios | Liquidación camión | `/:invoiceId/summaries/truck-settlement` | Encabezado, partidas, sucursales de entrega y estado de la liquidación |
 | Sumarios | Liquidación camión → Lee archivo | `POST /:invoiceId/summaries/truck-settlement/returns/preview` | Previsualiza el archivo de devoluciones de una factura histórica de México |
 | Sumarios | Liquidación camión → Calcula | `POST /:invoiceId/summaries/truck-settlement/calculate` | Calcula entregas, devoluciones A/B/C y bono para el folio histórico vigente de México |
+| Sumarios | Liquidación camión → Revisar liquidación | `POST /:invoiceId/summaries/truck-settlement/posting/preview` | Folios derivados, almacenes, partidas, tipos de movimiento, proveedores y revisión de los datos antes de confirmar |
+| Sumarios | Liquidación camión → Genera liquidación | `POST /:invoiceId/summaries/truck-settlement/posting` | Guarda la liquidación y devuelve el mismo recibo en un reintento del envío |
 
 ### Edita pzas y sumarios en German de pruebas
 
@@ -413,17 +415,52 @@ La validación HTTP con la copia local devolvió 584 y 1,168 MXN, 100% de
 entregas, precio de devolución 14.26 y comisión de 50 MXN con el tramo
 temporal. Las dos acciones web son de lectura.
 
-Queda pendiente la prueba de **Genera liquidación** para cotejar inventario,
-cuentas por cobrar y cuentas por pagar. En la copia revisada, `CB` es de
-la compañía 2 y `CC` de la compañía 3. En **Datos generales → Catálogos →
-Tipos de movimiento**, seleccionar Facturación y Multicía 1 en **Alta**
-produjo **El Indice esta duplicado** con ambos códigos. Los borradores de
-alta se cerraron sin guardar. Evidencia en
-`captures/ui/closure-native-settlement-type-cb-validation.png` y
-`captures/ui/closure-native-settlement-type-cc-validation.png`.
-La devolución B usa el almacén `DALMACEN + A`. Para este folio sería
-`01A`, ausente en la copia. El folio tampoco tiene proveedores válidos
-asignados a chofer y ayudante en `DPAR1` y `DPAR2`.
+### Confirmación de Liquidación camión
+
+**Genera liquidación** llama a `EFACT#23/109–112` y `/115`. El código marca
+el folio de origen como liquidado, crea A, B y C con el tipo del primer
+carácter del folio y aplica al original los movimientos `CA`, `CB` y
+`CC` con importe distinto de cero. La devolución B usa `DALMACEN + A`.
+En `MBASE/30`, la llamada a `MSQL/261` busca la clave en el catálogo
+global. Por eso la titularidad de `CB` y `CC` en las compañías 2 y 3
+no impide su lectura al confirmar. `MBASE/52` puede crear la existencia
+por producto y almacén, incluso cuando `01A` no figura en el catálogo.
+
+Para la comisión, `EFACT#23/115` usa el bono del chofer y el 40% para cada
+ayudante. El segundo ayudante es opcional. `MBASE/34` usa el tipo
+vigente al terminar la devolución C. En el catálogo local `CC` tiene
+efecto −1, por lo que los importes firmados son negativos en el ensayo
+de PostgreSQL. El importe nominal de la revisión muestra el bono antes
+de aplicar dicho efecto. La API requiere proveedores registrados con
+códigos distintos para el chofer y sus ayudantes.
+
+La confirmación web relee los datos de origen y la revisión antes de guardar.
+Registra los folios y las existencias y conserva los importes de ambos
+auxiliares en una transacción PostgreSQL. Las consultas de inventario,
+la factura original y los auxiliares muestran los resultados registrados.
+La clave de envío conserva el recibo en los reintentos. Las partidas
+con capas requieren un tratamiento de inventario adicional.
+
+| Vista | Acción | Evidencia REA | Tablas | Procedencia |
+| --- | --- | --- | --- | --- |
+| Liquidación camión | Revisar liquidación | `EFACT#23/110–115`, `MBASE/26, /30, /52`, `MSQL/261` | `FDOC`, `FPRV`, `FTIPMV`, `FALMCAT` | Lectura derivada |
+| Liquidación camión | Genera liquidación | `EFACT#23/109–112, /115`, `MBASE/33–35, /41, /83`, `INICIO/51` | `tuvansa.truck_settlements`, `tuvansa.inventory_adjustments`, `tuvansa.inventory_adjustment_stock` | Escritura PostgreSQL derivada del código nativo |
+
+En HTTP se revisó el folio real `FA25677` con A de una pieza y B de dos.
+La revisión muestra `01A`, las tres claves de movimiento y los códigos
+vacíos del chofer y el ayudante. La prueba con PostgreSQL aislado cubrió
+la confirmación con beneficiarios de prueba, los signos de ambos
+auxiliares, la reversión ante un fallo y el reintento.
+
+El cotejo de la confirmación nativa sigue pendiente. OMNIS salió con el
+evento Windows 1000, excepción `0xc0000005`, al guardar el proveedor
+de prueba. La verificación posterior confirmó que el alta no se guardó
+y `FA25677` conserva su cargo original sin liquidar. Los PDF de
+`MBASE26-41`, `MBASE83`, `MSQL261`, `INICIO51` y `MBASE52` están
+bajo `captures/ui/omnis7-developer-check/` con fecha 20261201.
+El subtotal usa la conversión a entero en cada paso de la acumulación;
+el modo exacto de redondear una fracción en ese campo de OMNIS 7 está
+pendiente de cotejar con una devolución nativa.
 
 ### Traspaso de remisión en México
 

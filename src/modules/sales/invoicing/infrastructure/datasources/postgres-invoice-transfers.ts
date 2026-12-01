@@ -16,6 +16,7 @@ import { mexicoInvoiceTransferConfiguration } from './mysql-invoice-transfer-ref
 import { MysqlHistoricalSalesRemissionCancellationSource } from './mysql-historical-sales-remission-cancellation-source.js';
 import { invoiceHasPieceEditsOn } from './postgres-invoice-pieces.js';
 import { ensureSalesRemissionSchema } from './postgres-sales-remissions.js';
+import { truckSettlementsOn } from './postgres-truck-settlements.js';
 
 const migrations = [{ id: 'mexico_invoice_transfer', sql: `
   CREATE TABLE tuvansa.invoice_transfers (
@@ -84,6 +85,7 @@ export class PostgresInvoiceTransfers {
     const configuration = await this.configuration();
     const [recorded] = client ? await invoiceTransfersOn(client, { invoiceIds: [id] }) : [];
     const cancellation = client && !recorded ? await historicalSalesRemissionCancellationsOn(client, { invoiceIds: [id] }) : [];
+    const settlement = client && !recorded ? await truckSettlementsOn(client, { invoiceIds: [id] }) : [];
     const editedPieces = client && !recorded && !cancellation.length ? await invoiceHasPieceEditsOn(client, id) : false;
     const warehouses = configuration.warehouses.filter(({ code }) => code !== from);
     const receipt = recorded?.result ?? null;
@@ -96,6 +98,7 @@ export class PostgresInvoiceTransfers {
       ? 'Se requiere una remisión FA activa en pesos, con su cargo original pendiente y partidas ordinarias de inventario.' : null;
     if (receipt) reason = 'La remisión ya se traspasó.';
     else if (cancellation.length) reason = 'La remisión está cancelada en la web.';
+    else if (settlement.length) reason = 'La remisión ya se liquidó.';
     else if (!historical || !/^FA\d+$/.test(source.number)) reason = 'Selecciona una remisión FA de México registrada en German.';
     else if (editedPieces || movement.lines.some(({ lotId }) => lotId !== 0)) reason = 'La remisión usa piezas o capas de inventario.';
     else if (!configuration.enabled || !configuration.warehouses.some(({ code }) => code === from)) {

@@ -89,6 +89,7 @@ export class LegacyMysqlClientBalanceDataSource implements ClientBalanceDataSour
   async searchByClient(
     criteria: ClientBalanceSearchCriteria,
     canceledDocumentIds: readonly number[] = [],
+    documentAdjustments: ReadonlyMap<number, number> = new Map(),
   ): Promise<ClientBalanceResult | null> {
     const [clientRows] = await legacyMysqlPool.execute<ClientRow[]>(`
       SELECT
@@ -104,21 +105,29 @@ export class LegacyMysqlClientBalanceDataSource implements ClientBalanceDataSour
     const client = clientRows[0];
     if (client === undefined) return null;
 
+    // Derivada. Cada ajuste local se aplica al saldo del folio MySQL, antes de los totales y la paginación.
+    // MySQL 5.1 no conserva el alias de un parámetro sin conversión en una tabla derivada.
+    const join = !documentAdjustments.size ? '' : `LEFT JOIN (
+      ${Array.from(documentAdjustments, () => 'SELECT CAST(? AS UNSIGNED) AS id, CAST(? AS DECIMAL(20,2)) AS amount').join(' UNION ALL ')}
+    ) AS adjustments ON adjustments.id = d.DSEQ`;
+    const balance = documentAdjustments.size ? '(d.DCANT + COALESCE(adjustments.amount, 0))' : 'd.DCANT';
+    const adjustmentParameters = Array.from(documentAdjustments).flat();
+    const outstanding = documentAdjustments.size ? ` AND (adjustments.id IS NULL OR ${balance} <> 0)` : '';
     const activeDocuments = `d.CLISEQ = ?
       AND d.DEST = 0
       AND d.DMULTICIA = 1
-      AND d.DESCXC = 1${canceledDocumentIds.length ? ` AND d.DSEQ NOT IN (${canceledDocumentIds.map(() => '?').join(', ')})` : ''}`;
-    const activeParameters = [criteria.clientId, ...canceledDocumentIds];
+      AND d.DESCXC = 1${canceledDocumentIds.length ? ` AND d.DSEQ NOT IN (${canceledDocumentIds.map(() => '?').join(', ')})` : ''}${outstanding}`;
+    const activeParameters = [...adjustmentParameters, criteria.clientId, ...canceledDocumentIds];
 
     const [summaryRows] = await legacyMysqlPool.execute<BalanceSummaryRow[]>(`
       SELECT
-        COALESCE(SUM(DCANT), 0) AS totalBalance,
-        COALESCE(SUM(CASE WHEN DVENCE < CURDATE() THEN DCANT ELSE 0 END), 0) AS overdueBalance,
-        COALESCE(SUM(CASE WHEN DVENCE >= CURDATE() THEN DCANT ELSE 0 END), 0) AS notDueBalance,
+        COALESCE(SUM(${balance}), 0) AS totalBalance,
+        COALESCE(SUM(CASE WHEN DVENCE < CURDATE() THEN ${balance} ELSE 0 END), 0) AS overdueBalance,
+        COALESCE(SUM(CASE WHEN DVENCE >= CURDATE() THEN ${balance} ELSE 0 END), 0) AS notDueBalance,
         COUNT(*) AS documentCount,
         COALESCE(SUM(DVENCE < CURDATE()), 0) AS overdueDocumentCount,
         COALESCE(SUM(DVENCE >= CURDATE()), 0) AS notDueDocumentCount
-      FROM fdoc d
+      FROM fdoc d ${join}
       WHERE ${activeDocuments}
     `, activeParameters);
 
@@ -138,7 +147,7 @@ export class LegacyMysqlClientBalanceDataSource implements ClientBalanceDataSour
         d.DFECHA AS documentDate,
         d.DVENCE AS dueDate,
         GREATEST(DATEDIFF(CURDATE(), d.DVENCE), 0) AS daysOverdue,
-        d.DCANT AS balance,
+        ${balance} AS balance,
         d.DCANTF AS amount,
         d.DMONEDA AS currencyId,
         CASE
@@ -158,7 +167,7 @@ export class LegacyMysqlClientBalanceDataSource implements ClientBalanceDataSour
         d.DSTATUS AS documentStatus,
         d.DEST AS canceled,
         d.DPAR0 AS appliesToClientCode
-      FROM fdoc d
+      FROM fdoc d ${join}
       WHERE ${where}
       ORDER BY d.DSEQ
       LIMIT ? OFFSET ?
@@ -166,7 +175,7 @@ export class LegacyMysqlClientBalanceDataSource implements ClientBalanceDataSour
 
     const [countRows] = await legacyMysqlPool.execute<CountRow[]>(`
       SELECT COUNT(*) AS total
-      FROM fdoc d
+      FROM fdoc d ${join}
       WHERE ${where}
     `, parameters);
 

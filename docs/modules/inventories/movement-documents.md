@@ -145,6 +145,13 @@ como biblioteca de diseño, **Documentos → Imprimir** volvió a mostrar
 obtener la salida nativa de `EI1981`, `SI1148` y `TR0004` directamente de
 German.
 
+El 1 de diciembre se repitió **Shift + Imprimir** para `TR0004`. La
+biblioteca activa era una copia de `C:\PROSCAI\FORMATOS.LBR` verificada
+por SHA256 y contenía `QTUVANSA007`. La ejecución se detuvo de nuevo en
+`MFACT/21`, en **Set report name**, con `E101201`. La copia de formatos
+estaba abierta y la ejecución terminó sin salida. Evidencia en
+`captures/ui/closure-truck-ac-print-tr-native-state.png`.
+
 ### Evidencia histórica de CT
 
 La consulta por color y talla queda fuera del alcance vigente de TUVANSA

@@ -11,6 +11,9 @@ import type { OrderAuthorizationCost, OrderReferenceDataSource } from '../../dom
 import type { CaptureCustomerSearchCriteria, CaptureProductSearchCriteria } from '../../domain/repositories/order-capture-repository.js';
 import { LegacyMysqlOrderCaptureDataSource } from './legacy-mysql-order-capture-data-source.js';
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
+import {
+  assertOmnisSeriesCode, readOmnisSeries, validateOmnisSeries,
+} from '../../../../general-data/movement-types/infrastructure/datasources/mysql-omnis-series.js';
 
 // Read-only reference port. No capture/create/update/delete method is exposed here.
 export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSource {
@@ -30,9 +33,7 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     const pilotCode = companyId === 1 ? this.pilotCode : '';
     const omnisCode = companyId === 1 ? this.omnisSeries.code : '';
     const orderType = pilotCode || (await readDocumentBranch(companyId)).orderType;
-    if (omnisCode && orderType.toUpperCase() !== omnisCode) {
-      throw new ConflictError('La serie de Ventas web ya no coincide con el tipo de pedido de OMNIS México.', 'ORDER_OMNIS_SERIES_CHANGED');
-    }
+    if (omnisCode) assertOmnisSeriesCode('sales', orderType, omnisCode);
     if (companyId !== 1 && orderType && [this.pilotCode, this.omnisSeries.code].includes(orderType.toUpperCase())) throw this.seriesInUse();
     const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
       code: string; description: string; counter: number; width: number; taxPercentage: number;
@@ -71,7 +72,7 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       return { ...series, lastNumber: counter, webOnly: true };
     }
     if (omnisCode) {
-      const legacyNumber = await this.omnisHandoffNumber(companyId, code);
+      const legacyNumber = validateOmnisSeries('sales', await readOmnisSeries('sales', code), this.omnisSeries.lastNumber);
       return { ...series, lastNumber: Math.max(counter, legacyNumber), webOnly: true };
     }
 
@@ -82,27 +83,6 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     );
     const lastNumber = Math.max(counter, historical ? Number(historical.number.slice(code.length)) : 0);
     return { ...series, lastNumber };
-  }
-
-  private async omnisHandoffNumber(companyId: number, code: string) {
-    // Derivada. Lee el contador original y el historial de todos los anchos de la serie.
-    const [[native]] = await legacyMysqlPool.execute<(RowDataPacket & {
-      counter: number | null; lastFolio: number | string | null; shared: number;
-    })[]>(
-      `SELECT TINUM AS counter,
-         (SELECT MAX(CAST(SUBSTRING(PENUM,?) AS UNSIGNED)) FROM FPENC WHERE PENUM LIKE ? AND PENUM REGEXP ?) AS lastFolio,
-         EXISTS(SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND UPPER(TRIM(CATMCIATMP))=?
-           AND CATKEY<>CONCAT('CIA',?)) AS shared
-       FROM FTIPMV WHERE TIMULTICIA IN (0,?) AND TIMODULO=3 AND TICLA=?
-       ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`,
-      [code.length + 1, `${code}%`, `^${code}[0-9]+$`, code, companyId, companyId, code],
-    );
-    if (native?.shared) throw new ConflictError('Otra multicía utiliza la serie de pedidos de OMNIS.', 'ORDER_OMNIS_SERIES_SHARED');
-    const lastNumber = native?.counter == null ? undefined : Math.max(Number(native.counter), Number(native.lastFolio ?? 0));
-    if (lastNumber === undefined || lastNumber !== this.omnisSeries.lastNumber) {
-      throw new ConflictError('El consecutivo de OMNIS difiere del último folio confirmado para Ventas web.', 'ORDER_OMNIS_SERIES_MOVED');
-    }
-    return lastNumber;
   }
 
   private seriesInUse() {

@@ -84,7 +84,7 @@ export function blankSupplierCatalog(accountingAccount: string): SupplierCatalog
   };
 }
 
-export const newSupplier = (id: number, fields: SupplierCatalogFields, createdAt: string): SupplierProps => ({
+export const newSupplier = (id: number, fields: SupplierCatalogFields, createdAt: SupplierProps['createdAt']): SupplierProps => ({
   ...fields, id, createdAt, isActive: true, deactivatedAt: null, indicators: { hasEvents: false },
   totals: {
     actualPaymentTermDays: 0, previousBalance: 0, currentBalance: 0, accumulatedPurchases: 0,

@@ -11,6 +11,10 @@ type ProductRow = RowDataPacket & {
   service: number; noLayers: number;
 };
 
+// Prefer the exact FPRV key and preserve the identity if the catalog has a case variant.
+const supplierIdByCode = `SELECT COALESCE(MIN(CASE WHEN PRVCOD=? THEN PRVSEQ END),MIN(PRVSEQ),0)
+  FROM FPRV WHERE UPPER(TRIM(PRVCOD))=UPPER(?) AND TRIM(PRVCOD)<>''`;
+
 export async function readTruckSettlementCustomer(invoiceId: number): Promise<number | null> {
   const [[row]] = await legacyMysqlPool.execute<Array<RowDataPacket & { customerId: number }>>(
     'SELECT CLISEQ AS customerId FROM FDOC WHERE DSEQ=? AND DMULTICIA=1 LIMIT 1', [invoiceId],
@@ -31,12 +35,10 @@ export async function readTruckSettlementAccountingSource(
             (SUBSTRING(f.CIACOMPORTA,67,1)<>'1' AND
               (SUBSTRING(f.CIACOMPORTA,46,1)='1' OR SUBSTRING(f.CIACOMPORTA,24,1)='1'
               OR SUBSTRING(f.CIACOMPORTA,51,1)='1')) AS layers,
-            COALESCE((SELECT MIN(PRVSEQ) FROM FPRV WHERE PRVCOD=? AND TRIM(PRVCOD)<>''),0) AS driver,
-            COALESCE((SELECT MIN(PRVSEQ) FROM FPRV WHERE PRVCOD=? AND TRIM(PRVCOD)<>''),0) AS helper,
-            COALESCE((SELECT MIN(PRVSEQ) FROM FPRV WHERE PRVCOD=? AND TRIM(PRVCOD)<>''),0) AS secondHelper
+            (${supplierIdByCode}) AS driver,(${supplierIdByCode}) AS helper,(${supplierIdByCode}) AS secondHelper
        FROM FDOC d LEFT JOIN FCLI c ON c.CLISEQ=d.CLISEQ JOIN FCIA f ON f.CIASEQ=d.DMULTICIA
       WHERE d.DSEQ=? AND d.DMULTICIA=1 AND d.DNUM=? AND d.DEST=0 AND d.DESFACT=1 AND d.DINICIAL<>1 LIMIT 1`,
-    [driver.code, helper.code, secondHelper.code, invoiceId, posting.number],
+    [driver.code, driver.code, helper.code, helper.code, secondHelper.code, secondHelper.code, invoiceId, posting.number],
   );
   const origin = rows[0];
   if (!origin) return null;

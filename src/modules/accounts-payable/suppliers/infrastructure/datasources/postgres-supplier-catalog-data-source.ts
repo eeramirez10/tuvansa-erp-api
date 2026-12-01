@@ -1,9 +1,10 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { connectPostgres, postgresConfigured, postgresUnavailable, type PostgresClient } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { migratePostgres } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
 import type { SupplierCatalogReadSession, SupplierCatalogStorage, SupplierCatalogWriteSession } from '../../domain/datasources/supplier-catalog-data-source.js';
-import type { SupplierCatalogRecord } from '../../domain/entities/supplier-catalog.js';
+import { blankSupplierCatalog, nativeSupplierParameters, newSupplier, type SupplierCatalogRecord } from '../../domain/entities/supplier-catalog.js';
 
 const firstId = 1500000000;
 const lastId = firstId + 99999999;
@@ -30,6 +31,10 @@ const migrations = [{ id: 'supplier_catalog', sql: `
   CREATE UNIQUE INDEX supplier_catalog_code ON tuvansa.supplier_catalog(lower(code));
 ` }];
 
+export function ensureSupplierCatalogSchema(client: PostgresClient) {
+  return migratePostgres(client, migrations);
+}
+
 const columns = `id::float8 AS id,supplier,legacy,original_code AS "originalCode",revision,deleted_at IS NOT NULL AS deleted,
   (parameters->>'tolerancePercent')::float8 AS "tolerancePercent",(parameters->>'vatCode')::float8 AS "vatCode",
   (parameters->>'withheldVat')::float8 AS "withheldVat",(parameters->>'withheldIncomeTax')::float8 AS "withheldIncomeTax",
@@ -46,6 +51,10 @@ async function available(client: PostgresClient) {
 
 export async function lockSupplierCatalog(client: PostgresClient, id: number): Promise<void> {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('supplier-catalog:' || $1::text,0))", [id]);
+}
+
+export async function lockSupplierCatalogWrites(client: PostgresClient): Promise<void> {
+  await client.query('SELECT pg_advisory_xact_lock(715003)');
 }
 
 async function connection<T>(work: (client: PostgresClient) => Promise<T>): Promise<T> {
@@ -76,12 +85,15 @@ export async function supplierCatalogRecord(id: number, client?: PostgresClient)
   return (await supplierCatalogRecordsById([id], client)).get(id) ?? null;
 }
 
+const supplierCatalogBlocked = (id: number, record: SupplierCatalogRecord | null) =>
+  record?.deleted === true || (isLocalSupplierCatalogId(id) && !record?.supplier.isActive);
+const unavailableSupplier = () =>
+  new ConflictError('El proveedor ya no está disponible en el catálogo.', 'SUPPLIER_CATALOG_UNAVAILABLE');
+
 export async function assertActiveSupplierCatalog(client: PostgresClient, id: number): Promise<void> {
   await lockSupplierCatalog(client, id);
   const record = await supplierCatalogRecord(id, client);
-  if (record?.deleted || (isLocalSupplierCatalogId(id) && !record?.supplier.isActive)) {
-    throw new ConflictError('El proveedor ya no está disponible en el catálogo.', 'SUPPLIER_CATALOG_UNAVAILABLE');
-  }
+  if (supplierCatalogBlocked(id, record)) throw unavailableSupplier();
 }
 
 export function searchSupplierCatalogRecords(query: string, exact: boolean, client?: PostgresClient): Promise<SupplierCatalogRecord[]> {
@@ -99,6 +111,24 @@ export function searchSupplierCatalogRecords(query: string, exact: boolean, clie
   return client ? find(client) : postgresConfigured() ? connection(find) : Promise.resolve([]);
 }
 
+export async function findTruckSettlementSupplier(code: string, legacyId: number, client?: PostgresClient): Promise<{ id: number; blocked: boolean }> {
+  const query = code.trim();
+  if (!query) return { id: 0, blocked: false };
+  const find = async (connection: PostgresClient) => {
+    const records = await searchSupplierCatalogRecords(query, true, connection);
+    const byCode = records.find(({ supplier }) => supplier.code.toUpperCase() === query.toUpperCase());
+    if (byCode && legacyId && byCode.supplier.id !== legacyId) return { id: byCode.supplier.id, blocked: true };
+    // Un código de un folio histórico puede conservar el vínculo después de editar el código del proveedor.
+    const record = byCode ?? (legacyId
+      ? records.find(({ supplier }) => supplier.id === legacyId) ?? await supplierCatalogRecord(legacyId, connection)
+      : records[0]);
+    if (!legacyId && !byCode && records.length > 1) return { id: 0, blocked: true };
+    const id = record?.supplier.id ?? legacyId;
+    return { id, blocked: supplierCatalogBlocked(id, record ?? null) };
+  };
+  return client ? find(client) : postgresConfigured() ? connection(find) : { id: legacyId, blocked: false };
+}
+
 const dependencies = [
   ['purchase_receptions', "dep.result#>>'{reception,supplier,id}'=target.id::text", 'El proveedor tiene recepciones de compra registradas.'],
   ['purchase_expense_documents', 'dep.supplier_id=target.id', 'El proveedor tiene gastos GA registrados.'],
@@ -106,6 +136,8 @@ const dependencies = [
   ['purchase_reception_supplier_changes', 'dep.supplier_id=target.id OR dep.original_supplier_id=target.id',
     'El proveedor tiene cambios registrados en recepciones.'],
   ['supplier_payments', 'dep.supplier_id=target.id', 'El proveedor tiene pagos PP registrados.'],
+  ['truck_settlements', `EXISTS (SELECT 1 FROM jsonb_to_recordset(dep.result->'commissions') AS commission("supplierId" bigint)
+     WHERE commission."supplierId"=target.id)`, 'El proveedor tiene comisiones de liquidación registradas.'],
   ['purchase_orders', "dep.header#>>'{supplier,id}'=target.id::text", 'El proveedor tiene órdenes o cotizaciones web.'],
   ['purchase_order_supplier_changes', "dep.previous_supplier_id=target.id OR dep.supplier->>'id'=target.id::text", 'El proveedor aparece en el historial de órdenes.'],
   ['supplier_catalog', "dep.id<>target.id AND dep.deleted_at IS NULL AND target.code<>'' AND lower(dep.supplier#>>'{terms,applyToSupplierCode}')=lower(target.code)", 'Otro proveedor aplica movimientos a este código.'],
@@ -171,6 +203,27 @@ function session(client: PostgresClient): SupplierCatalogWriteSession {
   };
 }
 
+// El llamador conserva el bloqueo global y guarda el alta dentro de la transacción de la liquidación.
+export async function createTruckSettlementSupplier(client: PostgresClient, code: string): Promise<number> {
+  const normalized = code.trim();
+  if (!normalized || normalized.length > 6 || normalized.includes('\0')) {
+    throw new ApplicationError('El código del proveedor de liquidación debe tener de uno a seis caracteres.', 'TRUCK_SETTLEMENT_SUPPLIER_CODE_INVALID', 422);
+  }
+  const catalog = session(client);
+  const existing = await catalog.findByCode(normalized);
+  if (existing) {
+    if (supplierCatalogBlocked(existing.supplier.id, existing)) throw unavailableSupplier();
+    return existing.supplier.id;
+  }
+  const defaults = blankSupplierCatalog('');
+  const fields = { ...defaults, code: normalized, name: 'ALTA EN CALCULO', terms: { ...defaults.terms, priceList: 0 } };
+  const supplier = newSupplier(await catalog.newId(), fields, null);
+  const fingerprint = createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+  await catalog.save({ ...nativeSupplierParameters, tolerancePercent: 0, supplier, legacy: false,
+    deleted: false, revision: 1, originalCode: null }, { key: randomUUID(), fingerprint });
+  return supplier.id;
+}
+
 export class PostgresSupplierCatalogDataSource implements SupplierCatalogStorage {
   private prepared?: Promise<void>;
 
@@ -187,7 +240,7 @@ export class PostgresSupplierCatalogDataSource implements SupplierCatalogStorage
 
   async write<T>(operation: (session: SupplierCatalogWriteSession) => Promise<T>): Promise<T> {
     if (!this.writable()) throw postgresUnavailable();
-    this.prepared ??= connection((client) => migratePostgres(client, migrations)).catch((error: unknown) => {
+    this.prepared ??= connection(ensureSupplierCatalogSchema).catch((error: unknown) => {
       delete this.prepared;
       throw error;
     });
@@ -195,7 +248,7 @@ export class PostgresSupplierCatalogDataSource implements SupplierCatalogStorage
     return connection(async (client) => {
       await client.query('BEGIN');
       try {
-        await client.query('SELECT pg_advisory_xact_lock(715003)');
+        await lockSupplierCatalogWrites(client);
         const result = await operation(session(client));
         await client.query('COMMIT');
         return result;

@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { expect, it } from 'vitest';
+import {
+  createTruckSettlementSupplier, lockSupplierCatalogWrites,
+} from '../src/modules/accounts-payable/suppliers/infrastructure/datasources/postgres-supplier-catalog-data-source.js';
 import type { MovementDocument, MovementLine } from '../src/modules/inventories/movements/domain/entities/inventory-movement.js';
 import {
   PostgresInventoryAdjustmentsDataSource, recordTruckReturnInventory,
@@ -53,23 +56,26 @@ it('registra los folios, existencias y auxiliares una vez en una sola transacci√
     }
     const [creditId, commissionId] = await allocateTruckSettlementEntryIds(client, 2);
     await client.query('INSERT INTO test_settlement_ledger (id,amount) VALUES ($1,$2),($3,$4)', [creditId, -33.52, commissionId, -50]);
+    await lockSupplierCatalogWrites(client);
+    const supplierId = await createTruckSettlementSupplier(client, 'QAD');
     if (fail) throw new Error('Fallo simulado despu√©s de escribir los auxiliares');
     return {
       invoiceId: input.invoiceId, number: header.reference, date: header.date, userId: header.userId,
       origin: { issuedAt: '2025-12-31', dueAt: null, orderNumber: '' },
       documents, credits: [{ id: creditId!, movement: 'CA', amount: -33.52 }],
-      commissions: [{ id: commissionId!, supplierId: 51, code: 'QAD', role: 'driver', movement: 'CC', amount: -50 }],
+      commissions: [{ id: commissionId!, supplierId, code: 'QAD', role: 'driver', movement: 'CC', amount: -50, createdSupplier: true }],
     };
   };
   const counts = `SELECT (SELECT count(*)::int FROM tuvansa.truck_settlements) AS settlements,
     (SELECT count(*)::int FROM tuvansa.inventory_adjustments) AS documents,
     (SELECT count(*)::int FROM tuvansa.inventory_adjustment_stock) AS stock,
-    (SELECT count(*)::int FROM test_settlement_ledger) AS ledger`;
+    (SELECT count(*)::int FROM test_settlement_ledger) AS ledger,
+    (SELECT count(*)::int FROM tuvansa.supplier_catalog) AS suppliers`;
 
   try {
     await db.exec('CREATE TABLE test_settlement_ledger (id bigint PRIMARY KEY, amount numeric NOT NULL)');
     await expect(action.confirm(input, post)).rejects.toMatchObject({ code: 'TRUCK_SETTLEMENT_UNAVAILABLE' });
-    expect((await db.query(counts)).rows).toEqual([{ settlements: 0, documents: 0, stock: 0, ledger: 0 }]);
+    expect((await db.query(counts)).rows).toEqual([{ settlements: 0, documents: 0, stock: 0, ledger: 0, suppliers: 0 }]);
 
     fail = false;
     const [receipt, replay] = await Promise.all([action.confirm(input, post), action.confirm(input, post)]);
@@ -78,7 +84,7 @@ it('registra los folios, existencias y auxiliares una vez en una sola transacci√
     await expect(action.confirm({ ...input, actorId: 'other-user' }, post)).rejects.toMatchObject({ code: 'TRUCK_SETTLEMENT_REQUEST_REUSED' });
     await expect(action.confirm({ ...input, fingerprint: 'b'.repeat(64) }, post)).rejects.toMatchObject({ code: 'TRUCK_SETTLEMENT_REQUEST_REUSED' });
     await expect(action.confirm({ ...input, requestKey: randomUUID() }, post)).rejects.toMatchObject({ code: 'TRUCK_SETTLEMENT_ALREADY_SETTLED' });
-    expect((await db.query(counts)).rows).toEqual([{ settlements: 1, documents: 3, stock: 1, ledger: 2 }]);
+    expect((await db.query(counts)).rows).toEqual([{ settlements: 1, documents: 3, stock: 1, ledger: 2, suppliers: 1 }]);
     expect(receipt.documents.map(({ number, warehouse }) => [number, warehouse])).toEqual([
       ['FA25677A', '01'], ['FA25677B', '01A'], ['FA25677C', '01'],
     ]);
@@ -97,7 +103,7 @@ it('registra los folios, existencias y auxiliares una vez en una sola transacci√
       const posting = [{ invoiceId: input.invoiceId, customerId: input.customerId, result: receipt }];
       await expect(truckSettlementsOn(client, { invoiceIds: [input.invoiceId] })).resolves.toEqual(posting);
       await expect(truckSettlementsOn(client, { customerIds: [input.customerId] })).resolves.toEqual(posting);
-      await expect(truckSettlementsOn(client, { supplierIds: [51] })).resolves.toEqual(posting);
+      await expect(truckSettlementsOn(client, { supplierIds: [receipt.commissions[0]!.supplierId] })).resolves.toEqual(posting);
       await expect(truckSettlementsOn(client, { supplierIds: [52] })).resolves.toEqual([]);
     } finally { client.release(); }
   } finally { await db.close(); }

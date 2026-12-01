@@ -1,6 +1,8 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
-import type { TruckSettlementLine, TruckSettlementProduct, TruckSettlementReferences } from '../../domain/truck-settlement.js';
+import {
+  roundTruckPesos, type TruckSettlementLine, type TruckSettlementProduct, type TruckSettlementReferences,
+} from '../../domain/truck-settlement.js';
 
 type InvoiceLineRow = RowDataPacket & {
   lineId: number; code: string | null; description: string | null;
@@ -18,7 +20,8 @@ export async function readTruckSettlementLines(invoiceId: number): Promise<Truck
   return rows.map((row) => ({
     lineId: Number(row.lineId), code: row.code ?? '', description: row.description ?? '',
     branch: row.branch, agent: row.agent?.trim() || '0', quantity: row.quantity, price: row.price,
-    amount: row.quantity * row.price, returnA: 0, returnB: 0, returnC: 0,
+    // EFACT#23/28 assigns each extension to ZGE04 before the list is totaled.
+    amount: roundTruckPesos(row.quantity * row.price), returnA: 0, returnB: 0, returnC: 0,
   }));
 }
 

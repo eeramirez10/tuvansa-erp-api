@@ -42,6 +42,8 @@ export interface TruckSettlementReferences {
   bonusTiers(): Promise<TruckBonusTier[]>;
 }
 
+export const roundTruckPesos = (amount: number): number => Math.sign(amount) * Math.round(Math.abs(amount));
+
 export function truckDeliveryBranches(lines: readonly TruckSettlementLine[]): TruckSettlementBranch[] {
   const branches: TruckSettlementBranch[] = [];
   for (const [index, line] of lines.entries()) {

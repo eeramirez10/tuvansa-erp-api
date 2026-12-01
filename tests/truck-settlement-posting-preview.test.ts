@@ -6,9 +6,9 @@ import type { TruckPostingSource } from '../src/modules/sales/invoicing/domain/t
 const calculation: TruckSettlementCalculation = {
   lines: [{
     lineId: null, code: '01202300', description: 'CODO DE ACERO', branch: 999999, agent: '0',
-    quantity: 0, price: 14.26, amount: 583.86714, returnA: 1, returnB: 2, returnC: 0,
+    quantity: 0, price: 14.26, amount: 584, returnA: 1, returnB: 2, returnC: 0,
   }],
-  branches: [], returns: [], subtotal: 1167.73428, deliveredPercentage: 100, tablePercentage: 100, commission: 50,
+  branches: [], returns: [], subtotal: 1168, deliveredPercentage: 100, tablePercentage: 100, commission: 50,
 };
 
 const source: TruckPostingSource = {

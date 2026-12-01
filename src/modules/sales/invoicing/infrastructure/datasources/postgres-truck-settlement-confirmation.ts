@@ -4,6 +4,9 @@ import { NotFoundError } from '../../../../../shared/domain/errors/not-found-err
 import { postgresConfigured, type PostgresClient } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { lockWarehouseStock } from '../../../orders/infrastructure/datasources/sales-order-inventory-stock.js';
 import { recordTruckReturnInventory } from '../../../../inventories/movements/infrastructure/datasources/postgres-inventory-adjustments.js';
+import {
+  createTruckSettlementSupplier, findTruckSettlementSupplier, lockSupplierCatalogWrites,
+} from '../../../../accounts-payable/suppliers/infrastructure/datasources/postgres-supplier-catalog-data-source.js';
 import { planTruckSettlementAccounting, type TruckSettlementAccountingPlan } from '../../application/use-cases/plan-truck-settlement-accounting.js';
 import type { TruckSettlementPostingPreview, TruckPostingSource } from '../../domain/truck-settlement-posting.js';
 import type { TruckSettlementReceipt } from '../../domain/truck-settlement-receipt.js';
@@ -45,10 +48,13 @@ export class PostgresTruckSettlementConfirmation {
     private readonly customer = readTruckSettlementCustomer,
     private readonly configured = postgresConfigured,
     private readonly today = () => mexicoDate.format(),
+    private readonly findSupplier = findTruckSettlementSupplier,
   ) {}
 
   private async prepare(invoiceId: number, actor: TruckSettlementActor, load: LoadPosting, client?: PostgresClient): Promise<Prepared> {
-    const { source, preview } = await load();
+    const loaded = await load();
+    const { source } = loaded;
+    let { preview } = loaded;
     const date = this.today();
     const stop = (reason: string) => ({ preview, confirmation: { date, revision: null, reason }, plan: null });
     if ((actor.captureFrom && date < actor.captureFrom) || (actor.captureUntil && date > actor.captureUntil)) {
@@ -69,7 +75,19 @@ export class PostgresTruckSettlementConfirmation {
     const codes = [...new Set(preview.documents.flatMap(({ lines }) => lines.map(({ code }) => code)))];
     const accounting = await this.accounting(invoiceId, source, codes);
     if (!accounting) return stop('El folio de origen cambió.');
-    const { plan, reason } = planTruckSettlementAccounting(preview, accounting);
+    const suppliers = { ...accounting.suppliers };
+    const payees = await Promise.all(preview.payees.map(async payee => ({
+      payee, resolved: await this.findSupplier(payee.code, suppliers[payee.role], client),
+    })));
+    preview = {
+      ...preview, payees: payees.map(({ payee, resolved }) => ({
+        ...payee, exists: resolved.id > 0 || resolved.blocked,
+      })),
+    };
+    const unavailable = payees.find(({ resolved }) => resolved.blocked);
+    if (unavailable) return stop(`El proveedor ${unavailable.payee.code} no está disponible. Revisa su registro en el catálogo.`);
+    for (const { payee, resolved } of payees) suppliers[payee.role] = resolved.id;
+    const { plan, reason } = planTruckSettlementAccounting(preview, { ...accounting, suppliers });
     if (!plan) return stop(reason);
     if (!this.configured()) return stop('Configura PostgreSQL para registrar la liquidación.');
     return { preview, plan, confirmation: { date, revision: hash([date, plan]), reason: null } };
@@ -85,6 +103,7 @@ export class PostgresTruckSettlementConfirmation {
     if (customerId === null) throw new NotFoundError('Factura');
     const fingerprint = hash([invoiceId, actor.id, input.content, [...input.undeliveredBranchIds].sort((a, b) => a - b), input.revision]);
     return this.store.confirm({ invoiceId, customerId, actorId: actor.id, requestKey: input.requestKey, fingerprint }, async client => {
+      await lockSupplierCatalogWrites(client);
       const { plan, confirmation } = await this.prepare(invoiceId, actor, load, client);
       if (!plan || confirmation.revision !== input.revision || plan.origin.customerId !== customerId) throw stale();
       return recordPosting(client, actor, plan, confirmation.date, fingerprint);
@@ -117,8 +136,14 @@ async function recordPosting(client: PostgresClient, actor: TruckSettlementActor
   const amounts = plan.documents.filter(({ credit }) => credit !== 0);
   const ids = await allocateTruckSettlementEntryIds(client, amounts.length + plan.commissions.length);
   const credits = amounts.map(({ movement, credit }, index) => ({ id: ids[index]!, movement, amount: credit }));
-  const commissions = plan.commissions.map(({ supplierId, code, role, movement, amount }, index) =>
-    ({ id: ids[amounts.length + index]!, supplierId, code, role, movement, amount }));
+  const commissions: TruckSettlementReceipt['commissions'] = [];
+  for (const [index, { supplierId, code, role, movement, amount }] of plan.commissions.entries()) {
+    const supplier = supplierId || await createTruckSettlementSupplier(client, code);
+    commissions.push({
+      id: ids[amounts.length + index]!, supplierId: supplier, code, role, movement, amount,
+      ...(supplierId ? {} : { createdSupplier: true }),
+    });
+  }
   return { invoiceId: origin.invoiceId, number: origin.number, date, userId: actor.legacyId,
     origin: { issuedAt: origin.issuedAt, dueAt: origin.dueAt, orderNumber: origin.orderNumber }, documents, credits, commissions };
 }

@@ -7,6 +7,7 @@ import {
 import { migratePostgres } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
 import { requireCustomer } from '../../../../../shared/infrastructure/http/customer-scope.js';
 import { ensureInventoryAdjustmentSchema } from '../../../../inventories/movements/infrastructure/datasources/postgres-inventory-adjustments.js';
+import { ensureSupplierCatalogSchema } from '../../../../accounts-payable/suppliers/infrastructure/datasources/postgres-supplier-catalog-data-source.js';
 import type { TruckSettlementReceipt } from '../../domain/truck-settlement-receipt.js';
 import { lockInvoiceTransfer } from './invoice-transfer-reads.js';
 
@@ -100,6 +101,7 @@ export class PostgresTruckSettlements {
     requireCustomer(input.customerId);
     this.migration ??= this.withClient(async (client) => {
       await ensureInventoryAdjustmentSchema(client);
+      await ensureSupplierCatalogSchema(client);
       await migratePostgres(client, migrations);
     }).catch((error: unknown) => { delete this.migration; throw error; });
     await this.migration;

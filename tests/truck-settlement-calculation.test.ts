@@ -6,7 +6,7 @@ import type { TruckSettlementLine, TruckSettlementLoad, TruckSettlementReference
 const product = '01202300';
 const invoiceLine: TruckSettlementLine = {
   lineId: 1, code: product, description: 'CODO DE ACERO', branch: 10001, agent: '0',
-  quantity: 2, price: 291.93357, amount: 583.86714, returnA: 0, returnB: 0, returnC: 0,
+  quantity: 2, price: 291.93357, amount: 584, returnA: 0, returnB: 0, returnC: 0,
 };
 
 function load(lines = [invoiceLine]): TruckSettlementLoad {
@@ -22,16 +22,16 @@ describe('Calcula en Liquidación camión', () => {
   it('reproduce el subtotal base y el importe que OMNIS arrastra a la devolución de FA25677', async () => {
     const source = load();
     const withoutReturn = await calculateTruckSettlement(source, [], [], references);
-    expect(withoutReturn).toMatchObject({ subtotal: 583.86714, deliveredPercentage: 100, tablePercentage: 100, commission: 0 });
+    expect(withoutReturn).toMatchObject({ subtotal: 584, deliveredPercentage: 100, tablePercentage: 100, commission: 0 });
 
     const withReturn = await calculateTruckSettlement(source, [{ code: product, type: 'A', quantity: 1, previousReturns: 0 }], [], references);
-    expect(withReturn).toMatchObject({ subtotal: 1167.73428, deliveredPercentage: 100, tablePercentage: 100, commission: 50 });
+    expect(withReturn).toMatchObject({ subtotal: 1168, deliveredPercentage: 100, tablePercentage: 100, commission: 50 });
     expect(withReturn.lines[1]).toMatchObject({
-      lineId: null, branch: 999999, price: 14.26, amount: 583.86714, returnA: 1, returnB: 0, returnC: 0,
+      lineId: null, branch: 999999, price: 14.26, amount: 584, returnA: 1, returnB: 0, returnC: 0,
     });
 
     const undelivered = await calculateTruckSettlement(source, withReturn.returns, [1], references);
-    expect(undelivered).toMatchObject({ subtotal: 1167.73428, deliveredPercentage: 0, tablePercentage: 0, commission: 0 });
+    expect(undelivered).toMatchObject({ subtotal: 1168, deliveredPercentage: 0, tablePercentage: 0, commission: 0 });
     expect(undelivered.returns[0]?.previousReturns).toBe(2);
     expect(undelivered.lines.map(({ returnA }) => returnA)).toEqual([2, -1]);
     expect(source.lines).toEqual([invoiceLine]);

@@ -195,7 +195,7 @@ Content-Type: application/json
   "undeliveredBranchIds": []
 }
 
-### Revisar el caso de QA. Elegir un folio con chofer y ayudante para obtener una revisión habilitada.
+### Revisar un folio de QA con códigos distintos de chofer y ayudante. La revisión indica cuáles se crearán al confirmar.
 # @name truckSettlementReview
 POST {{baseUrl}}/sales/invoices/{{truckSettlementInvoiceId}}/summaries/truck-settlement/posting/preview
 Cookie: {{webSessionCookie}}

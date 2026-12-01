@@ -431,20 +431,27 @@ ayudante. El segundo ayudante es opcional. `MBASE/34` usa el tipo
 vigente al terminar la devolución C. En el catálogo local `CC` tiene
 efecto −1, por lo que los importes firmados son negativos en el ensayo
 de PostgreSQL. El importe nominal de la revisión muestra el bono antes
-de aplicar dicho efecto. La API requiere proveedores registrados con
-códigos distintos para el chofer y sus ayudantes.
+de aplicar dicho efecto. La API requiere códigos distintos para el chofer
+y sus ayudantes. Reutiliza el proveedor con el código del folio, incluido
+el registro efectivo en PostgreSQL. Para un código válido sin proveedor en
+el catálogo, la revisión avisa del alta y la confirmación crea el proveedor en
+pesos con el nombre `ALTA EN CALCULO`. El alta replica los campos
+observados de `MBASE/26`: lista y plazo cero, tipo 0 y datos fiscales vacíos.
+La revisión permanece bloqueada si falta el código de un puesto obligatorio,
+si su registro fue dado de baja o si su proveedor local está inactivo.
 
 La confirmación web relee los datos de origen y la revisión antes de guardar.
 Registra los folios y las existencias y conserva los importes de ambos
-auxiliares en una transacción PostgreSQL. Las consultas de inventario,
-la factura original y los auxiliares muestran los resultados registrados.
+auxiliares en una transacción PostgreSQL junto con las altas de proveedor.
+Las consultas de inventario, la factura original y los auxiliares muestran
+los resultados registrados.
 La clave de envío conserva el recibo en los reintentos. Las partidas
 con capas requieren un tratamiento de inventario adicional.
 
 | Vista | Acción | Evidencia REA | Tablas | Procedencia |
 | --- | --- | --- | --- | --- |
 | Liquidación camión | Revisar liquidación | `EFACT#23/110–115`, `MBASE/26, /30, /52`, `MSQL/261` | `FDOC`, `FPRV`, `FTIPMV`, `FALMCAT` | Lectura derivada |
-| Liquidación camión | Genera liquidación | `EFACT#23/109–112, /115`, `MBASE/33–35, /41, /83`, `INICIO/51` | `tuvansa.truck_settlements`, `tuvansa.inventory_adjustments`, `tuvansa.inventory_adjustment_stock` | Escritura PostgreSQL derivada del código nativo |
+| Liquidación camión | Genera liquidación | `EFACT#23/109–112, /115`, `MBASE/26, /33–35, /41, /83`, `INICIO/51` | `tuvansa.truck_settlements`, `tuvansa.inventory_adjustments`, `tuvansa.inventory_adjustment_stock`, `tuvansa.supplier_catalog` | Escritura PostgreSQL derivada del código nativo |
 
 En HTTP se revisó el folio real `FA25677` con A de una pieza y B de dos.
 La revisión muestra `01A`, las tres claves de movimiento y los códigos
@@ -479,8 +486,41 @@ Auditoría en `captures/truck-qa-FA25677-native-post-audit.txt`. Los PDF de
 bajo `captures/ui/omnis7-developer-check/` con fecha 20261201.
 La regresión en PostgreSQL aislado usa la misma devolución B, registra
 los tres folios y verifica los importes, la entrada de inventario y el
-recibo del reintento. En el caso web, los dos proveedores se precargan
-como registros conocidos.
+recibo del reintento. También hay una prueba de reversión que provoca un
+fallo después de insertar un proveedor automático y constata que se
+revierte junto con las existencias, los folios y los auxiliares.
+
+#### Devoluciones A y C en FA25678
+
+En una segunda prueba nativa se remisionaron cuatro piezas de `01202300`
+a la sucursal `10001` de México. El folio `FA25678` (`DSEQ=346538`)
+tenía un cargo inicial de 1,354.57 MXN. El archivo incluyó una pieza A
+y tres C con precio de lista 14.26 MXN. **Calcula** mostró 1,168 MXN en
+cada uno de los tres renglones, un total de 3,504 MXN y un bono de 50 MXN
+con el tramo temporal de 2,000 MXN. El cálculo web redondea la extensión
+de cada partida a pesos enteros antes de sumar los importes de la lista.
+Evidencia en `captures/ui/closure-truck-ac-calc-final.png` y
+`captures/ui/closure-truck-ac-genera-complete.png`.
+
+| Registro | Resultado en German de pruebas |
+| --- | --- |
+| `FA25678A` | Entrada de una pieza a `01`. Subtotal −14.00 MXN, IVA −2.28 MXN y abono `CA:A` de −16.28 MXN |
+| `FA25678B` | Folio sin partidas y con total cero |
+| `FA25678C` | Entrada de tres piezas a `01`. Subtotal −43.00 MXN, IVA −6.84 MXN y abono `CC:C` de −49.84 MXN |
+| `FA25678` | `DINICIAL=1` y saldo final de 1,288.45 MXN |
+| Existencias | `01` pasó de 14 a 18 piezas y `01A` conservó sus dos piezas |
+| Comisión | Movimientos `CC` por −50 y −20 MXN a los proveedores de prueba existentes |
+
+Se restauró el crédito original del cliente y se retiraron el agente 00
+y el tramo temporal. El cotejo queda en
+`captures/truck-qa-FA25678-native-before-audit.txt` y
+`captures/truck-qa-FA25678-native-post-audit.txt`.
+
+La prueba HTTP usó la remisión y el catálogo de la copia local para
+preparar la devolución, y PostgreSQL aislado para registrar los folios y
+la comisión. Con dos códigos de proveedor sin registro, verificó ambas
+altas automáticas y un reintento del mismo recibo. La regresión reproduce
+el subtotal de 3,504 MXN, los abonos y la entrada de cuatro piezas.
 
 ### Traspaso de remisión en México
 

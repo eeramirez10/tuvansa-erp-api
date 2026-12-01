@@ -66,9 +66,8 @@ export async function calculateTruckSettlement(
   const deliveryPercentage = branches.length ? delivered / branches.length * 100 : null;
   const tablePercentage = commissionTablePercentage(deliveryPercentage);
   // EFACT#23/103–104 use a strict threshold and a nominal bonus, plus 1.75 per delivery above 100.
-  const salesVolume = Math.round(subtotal);
   const bonus = [...tiers].sort((left, right) => left.threshold - right.threshold)
-    .findLast((tier) => tier.threshold < salesVolume)?.bonus ?? 0;
+    .findLast((tier) => tier.threshold < subtotal)?.bonus ?? 0;
   const commission = Number((bonus * tablePercentage / 100 + Math.max(0, delivered - 100) * 1.75).toFixed(2));
 
   return { lines, branches, returns, subtotal, deliveredPercentage: deliveryPercentage, tablePercentage, commission };

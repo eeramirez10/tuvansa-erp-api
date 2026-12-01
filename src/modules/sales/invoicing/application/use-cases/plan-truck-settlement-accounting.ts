@@ -1,5 +1,6 @@
 import type { TruckSettlementAccountingSource } from '../../domain/truck-settlement-accounting.js';
 import type { TruckSettlementPostingPreview } from '../../domain/truck-settlement-posting.js';
+import { roundTruckPesos } from '../../domain/truck-settlement.js';
 
 type Document = TruckSettlementPostingPreview['documents'][number];
 type Product = TruckSettlementAccountingSource['products'][number];
@@ -21,7 +22,6 @@ export interface TruckSettlementAccountingPlan {
 }
 
 const money = (value: number) => Number(value.toFixed(2));
-const integer = (value: number) => Math.sign(value) * Math.round(Math.abs(value));
 
 export function planTruckSettlementAccounting(
   preview: TruckSettlementPostingPreview,
@@ -41,10 +41,14 @@ export function planTruckSettlementAccounting(
     return stop('El folio de origen o su almacén no permite generar los documentos derivados.');
   }
   const payees = preview.payees.map((payee) => ({ ...payee, supplierId: source.suppliers[payee.role] }));
-  if (payees.some(({ supplierId, code }) => !supplierId || !code)) {
-    return stop('Asigna proveedores registrados al chofer y a los ayudantes del folio.');
+  if (payees.some(({ code }) => !code.trim())) {
+    return stop('Asigna un código al chofer y a los ayudantes del folio.');
   }
-  if (new Set(payees.map(({ supplierId }) => supplierId)).size !== payees.length) {
+  const invalidCode = payees.find(({ supplierId, code }) => !supplierId && (code.trim().length > 6 || code.includes('\0')));
+  if (invalidCode) return stop('La clave de un proveedor nuevo debe tener de uno a seis caracteres válidos.');
+  const codes = new Set(payees.map(({ code }) => code.trim().toUpperCase()));
+  const supplierIds = payees.map(({ supplierId }) => supplierId).filter(Boolean);
+  if (codes.size !== payees.length || new Set(supplierIds).size !== supplierIds.length) {
     return stop('Cada puesto necesita un proveedor distinto para guardar sus documentos con el mismo folio.');
   }
   if (payees.some(({ nominalAmount }) => nominalAmount === null)) return stop('Calcula el bono antes de confirmar.');
@@ -65,7 +69,7 @@ export function planTruckSettlementAccounting(
       const product = catalog.get(line.code)!;
       const extension = -line.quantity * line.price;
       // EFACT#23/110–112 keep a Long integer subtotal and a two-decimal VAT accumulator.
-      subtotal = integer(subtotal + extension);
+      subtotal = roundTruckPesos(subtotal + extension);
       if (product.taxCategory === 0) tax = money(tax + extension * childType.vat / 100);
       return { ...line, product };
     });

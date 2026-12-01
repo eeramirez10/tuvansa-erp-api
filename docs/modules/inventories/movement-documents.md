@@ -211,6 +211,34 @@ renombrado y las llamadas dirigidas a `FE`, sin identificar un receptor
 equivalente. La salida de `FORMATOS` aún requiere resolver ese enlace de
 datos para poder cotejar el PDF nativo del folio con el web.
 
+La función **Library File Tools → Copy** de OMNIS 7 permite copiar
+formatos. Las copias de `FORMATOS.LBR`, sus dos variantes locales y
+la biblioteca con el formato integrado solicitaron la contraseña de
+biblioteca al abrirlas para esta operación. Ninguna clase se copió.
+Evidencia en `captures/ui/closure-tr-copy-formatos-no-startup.png`,
+`closure-tr-copy-alternate-a-state.png`,
+`closure-tr-copy-alternate-b-state.png` y
+`closure-tr-copy-bundle-no-startup.png`.
+
+En otra copia de German, `MSQLREP/156` conservó el `SELECT` y probó
+calificar los destinos de los 18 campos host con `FORMATOS`. El
+depurador confirmó `TICLA=TR` y los campos de cabecera y partida,
+incluido `AICANT`, pero la biblioteca de formatos abierta en ejecución
+expuso cero objetos de archivo. Los destinos quedaron sin calificar y
+la vista previa mantuvo los cuatro renglones con valores vacíos o en
+cero. Evidencia en `captures/ui/closure-tr-map-target-formats-tail-result.png`
+y `closure-tr-map-runtime-verdict.png`.
+
+En el primer renglón, después de `Fetch` y antes de `Print record`,
+German tenía `DNUM=TR0004`, `ICOD=01301070` y `AICANT=-12.380`.
+La lectura de `FORMATOS.FAXINV.AICANT` quedó vacía incluso después de
+un `Calculate` explícito hacia ese campo. Evidencia en
+`captures/ui/closure-tr-map-fetched-local-values.png` y
+`captures/ui/closure-tr-map-buffer-after-qualified-calculate.png`.
+Para cotejar los valores del PDF se requiere una copia de QA con el
+formato integrado o acceso de diseño para copiarlo al contexto que
+alimenta sus campos.
+
 Chromium generó `captures/ui/closure-tr0004-web-preview-code-width.pdf`
 con los datos del endpoint local de solo lectura para `DSEQ=115003`.
 La extracción del PDF mostró los dos códigos `01301070` completos

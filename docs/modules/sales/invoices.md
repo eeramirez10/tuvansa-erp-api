@@ -348,8 +348,35 @@ ningún folio derivado. En la copia local había 5,866 facturas vigentes de
 México con ruta asignada, todas con sucursal cero en el encabezado.
 Tampoco se encontró una sucursal de entrega distinta de cero y de
 `999999` en sus partidas.
-Para habilitar la confirmación hace falta un caso de México con una
-sucursal de entrega válida y una liquidación que cuadre con la tabla de comisión.
+
+El 1 de diciembre se creó en German de pruebas la remisión `FA25677` en
+México, con ruta `3118.001` y dos piezas de `01202300` en la sucursal
+`10001`. La remisión quedó fechada el 31 de diciembre de 2025, dentro del
+ejercicio abierto. El cotejo derivado de `FDOC`, `FAXINV` y `FAX` confirmó
+583.87 MXN de subtotal, 93.42 MXN de IVA y un cargo de 677.29 MXN.
+
+| Prueba en Liquidación de camiones | Importe en la lista | Pedidos | % tabla | Comisión |
+| --- | ---: | ---: | ---: | ---: |
+| **Calcula** sin devolución | 584 MXN | 100% | 100% | 0.00 MXN |
+| **Lee archivo** con una pieza A y **Calcula** | 1,168 MXN | 100% | 100% | 0.00 MXN |
+
+La fila A quedó en la sucursal `999999` y mostró un precio de 14.26 MXN
+con un importe de 584 MXN. El procedimiento `EFACT#23/102` asigna el
+precio de lista y agrega la fila sin recalcular `ZGE04`. Las dos pruebas
+usaron un tramo de volumen temporal de 900 MXN con un bono de 50 MXN.
+La pantalla mantuvo la comisión en cero en ambos casos. La selección de
+un tramo con bono efectivo queda sin verificar. Evidencia en
+`captures/ui/closure-truck-threshold-without-return.png` y
+`captures/ui/closure-truck-threshold-with-return.png`.
+
+La prueba terminó en **Calcula**. Esta remisión no tenía chofer ni
+ayudante y la configuración de México no incluía los tipos `CB` y `CC`.
+`EFACT#23/109` marca el folio como liquidado antes de generar los
+documentos de devolución y comisión. El cotejo final confirmó
+`DINICIAL=0`, el cargo original y cero folios A/B/C o movimientos
+adicionales de la liquidación. La remisión de prueba y su salida de dos
+piezas quedaron en la copia local. Se restituyó el crédito original del
+cliente y se dieron de baja el agente y el tramo de volumen de la prueba.
 
 En el ERP web, **Lee archivo** carga la tabla Devolución para una factura
 histórica de México. El grupo requiere `EFACT#13/76`. La vista previa
@@ -365,10 +392,13 @@ el renglón que requiere corrección.
 | Vista | Acción | Evidencia REA | Tablas | Procedencia |
 | --- | --- | --- | --- | --- |
 | Liquidación camión | Lee archivo | `EFACT#23/405, /407, /408`, prueba A/B/C del 26 de noviembre | `FINV`, `FSKUS` | SELECT derivado |
+| Liquidación camión | Calcula | `EFACT#23/100–104`, comparación de `FA25677` con y sin devolución | `FDOC`, `FAXINV`, `FINV`, `FDESCTOS` | Observación de pantalla y cotejo derivado |
 
-La vista previa sólo consulta el catálogo. El cálculo, la generación de
-folios A/B/C y la actualización de `FDOC.DINICIAL` dependen del caso de
-liquidación que falta conciliar.
+La vista previa web consulta el catálogo en
+`POST /:invoiceId/summaries/truck-settlement/returns/preview`. Queda
+pendiente conciliar el importe de las devoluciones y el bono para
+implementar **Calcula**, así como verificar los efectos de **Genera
+liquidación** en inventario, cuentas por cobrar y cuentas por pagar.
 
 ### Traspaso de remisión en México
 

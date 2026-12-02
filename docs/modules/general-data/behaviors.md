@@ -26,12 +26,21 @@ devuelve `[]`.
 
 ## Edición del catálogo web
 
+La [matriz por posición](behavior-parity.md) registra la evidencia nativa, los casos de comparación y el estado de paridad de las 121 opciones.
+
 Las 121 posiciones se pueden guardar con `revision` y `override`.
 **Activar en la web** envía `true`, **Desactivar en la web** envía `false`
 y **Usar valor de OMNIS** envía `null`. Cada fila devuelve `setting`
 con su revisión, el valor nativo y el permiso efectivo de edición. PostgreSQL
-audita los cambios en `tuvansa.behavior_catalog_audit`. Las posiciones
+audita los cambios en `tuvansa.behavior_catalog_audit`. El PATCH acepta
+`requestKey` UUID. Repetir la misma solicitud con el mismo actor y posición
+devuelve la revisión original. Reusar la clave con otro contenido devuelve
+`409 BEHAVIOR_REQUEST_REUSED`. Las posiciones
 5, 68 y 109 conservan su auditoría y consumidores anteriores.
+
+En PostgreSQL aislado se verificó el reintento en 5, 68, 71 y 109. En
+Chrome se perdió la primera respuesta de guardado de 71 y **Reintentar**
+recuperó el recibo sin crear otra revisión.
 
 La consulta efectiva de Empresa entrega los valores de la web a los flujos
 migrados que leen esas posiciones, como el comportamiento 71 al consultar

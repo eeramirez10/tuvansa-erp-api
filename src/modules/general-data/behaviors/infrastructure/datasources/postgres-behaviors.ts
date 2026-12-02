@@ -7,6 +7,31 @@ import {
 } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import type { BehaviorCatalogStore, WebBehaviorSetting, WebBehaviorStore } from '../../domain/behavior.js';
 
+const stale = (message = 'El comportamiento cambió. Vuelve a consultarlo antes de guardar.') =>
+  new ConflictError(message, 'BEHAVIOR_REVISION_CONFLICT');
+const behaviorAuditTable = 'tuvansa.behavior_catalog_audit';
+
+function requestKeyMigration(id: string, table: string, perPosition = false) {
+  return {
+    id: id + '_requests',
+    sql: `ALTER TABLE ${table} ADD COLUMN request_key uuid;
+      CREATE UNIQUE INDEX ON ${table}(${perPosition ? 'position,' : ''}changed_by,request_key) WHERE request_key IS NOT NULL;`,
+  };
+}
+
+async function replaySetting(client: PostgresClient, table: string, actor: string, revision: number,
+  override: boolean | null, requestKey: string | undefined, position?: number) {
+  if (!requestKey) return undefined;
+  const params = position === undefined ? [actor, requestKey] : [actor, requestKey, position];
+  const { rows: [saved] } = await client.query<WebBehaviorSetting>(
+    `SELECT revision,enabled AS override FROM ${table} WHERE changed_by=$1 AND request_key=$2
+      ${position === undefined ? '' : 'AND position=$3'}`, params);
+  if (saved && (saved.revision !== revision + 1 || saved.override !== override)) {
+    throw new ConflictError('La solicitud ya corresponde a otro cambio.', 'BEHAVIOR_REQUEST_REUSED');
+  }
+  return saved;
+}
+
 const settings = {
   salesDiscount: {
     migration: 'mexico_web_sales_discount_behavior',
@@ -54,7 +79,7 @@ class PostgresWebBehavior implements WebBehaviorStore {
         changed_by text NOT NULL,
         changed_at timestamptz NOT NULL DEFAULT now()
       );`,
-    }])).catch(error => {
+    }, requestKeyMigration(migration, table)])).catch(error => {
       delete this.initialization;
       throw error;
     });
@@ -76,22 +101,26 @@ class PostgresWebBehavior implements WebBehaviorStore {
     staleMessage = 'El comportamiento cambió. Vuelve a consultarlo antes de guardar.') {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [this.setting.lock]);
     if ((await this.read(client)).revision !== revision) {
-      throw new ConflictError(staleMessage, 'BEHAVIOR_REVISION_CONFLICT');
+      throw stale(staleMessage);
     }
   }
 
-  async save(actor: string, revision: number, override: boolean | null) {
+  async save(actor: string, revision: number, override: boolean | null, requestKey?: string) {
     if (!this.configured()) throw postgresUnavailable();
     await this.initialize();
     return this.using(async client => {
       await client.query('BEGIN');
       try {
-        await this.assertRevision(client, revision);
-        const next = { revision: revision + 1, override };
-        await client.query(
-          `INSERT INTO ${this.setting.table}(revision,enabled,changed_by) VALUES ($1,$2,$3)`,
-          [next.revision, override, actor],
-        );
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [this.setting.lock]);
+        let next = await replaySetting(client, this.setting.table, actor, revision, override, requestKey);
+        if (!next) {
+          if ((await this.read(client)).revision !== revision) throw stale();
+          next = { revision: revision + 1, override };
+          await client.query(
+            `INSERT INTO ${this.setting.table}(revision,enabled,changed_by,request_key) VALUES ($1,$2,$3,$4)`,
+            [next.revision, override, actor, requestKey ?? null],
+          );
+        }
         await client.query('COMMIT');
         return next;
       } catch (error) {
@@ -138,7 +167,7 @@ export class PostgresBehaviorCatalog implements BehaviorCatalogStore {
     });
   }
 
-  async save(position: number, actor: string, revision: number, override: boolean | null) {
+  async save(position: number, actor: string, revision: number, override: boolean | null, requestKey?: string) {
     if (!this.configured()) throw postgresUnavailable();
     this.initialization ??= this.useClient(client => migratePostgres(client, [{
       id: 'general_data_behavior_catalog',
@@ -150,20 +179,32 @@ export class PostgresBehaviorCatalog implements BehaviorCatalogStore {
         changed_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (position,revision)
       );`,
-    }])).catch(error => {
+    }, requestKeyMigration('general_data_behavior_catalog', behaviorAuditTable, true)])).catch(error => {
       this.initialization = undefined;
       throw error;
     });
     await this.initialization;
     return this.useClient(async client => {
-      const { rows: [saved] } = await client.query<WebBehaviorSetting>(
-        `INSERT INTO tuvansa.behavior_catalog_audit(position,revision,enabled,changed_by)
-         SELECT $1,$2::integer+1,$3,$4
-         WHERE $2::integer=COALESCE((SELECT max(revision) FROM tuvansa.behavior_catalog_audit WHERE position=$1),0)
-         ON CONFLICT DO NOTHING RETURNING revision,enabled AS override`, [position, revision, override, actor],
-      );
-      if (!saved) throw new ConflictError('El comportamiento cambió. Vuelve a consultarlo antes de guardar.', 'BEHAVIOR_REVISION_CONFLICT');
-      return saved;
+      await client.query('BEGIN');
+      try {
+        await client.query('SELECT pg_advisory_xact_lock(715015,$1)', [position]);
+        let saved = await replaySetting(client, behaviorAuditTable, actor, revision, override, requestKey, position);
+        if (!saved) {
+          const { rows } = await client.query<WebBehaviorSetting>(
+            `INSERT INTO tuvansa.behavior_catalog_audit(position,revision,enabled,changed_by,request_key)
+             SELECT $1,$2::integer+1,$3,$4,$5
+             WHERE $2::integer=COALESCE((SELECT max(revision) FROM tuvansa.behavior_catalog_audit WHERE position=$1),0)
+             ON CONFLICT DO NOTHING RETURNING revision,enabled AS override`, [position, revision, override, actor, requestKey ?? null],
+          );
+          saved = rows[0];
+          if (!saved) throw stale();
+        }
+        await client.query('COMMIT');
+        return saved;
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      }
     });
   }
 }

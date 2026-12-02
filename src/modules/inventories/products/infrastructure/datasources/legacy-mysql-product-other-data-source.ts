@@ -1,6 +1,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { effectiveFalmcatOptions } from '../../../../general-data/catalogs/infrastructure/datasources/effective-falmcat-options.js';
+import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type { ProductOtherDataCatalogSource } from '../../domain/datasources/product-other-data-source.js';
 import { productOtherDataFields, type ProductOtherDataValue } from '../../domain/entities/product-other-data.js';
 import type { ProductOtherDataCatalog } from '../../domain/repositories/product-other-data-repository.js';
@@ -39,11 +40,10 @@ const fields = {
 } satisfies Record<string, string>;
 
 // Aliases and identifiers above are fixed, so only product IDs come from a request.
-const productOtherDataProjection = Object.entries(fields).map(([key, column]) => `${column} AS ${key}`).join(', ');
+const productOtherDataProjection = Object.entries(fields).map(([key, column]) => `${column} AS "${key}"`).join(', ');
 const miscLabelColumns = Array.from({ length: 17 }, (_, i) => `CIAVAR${i + 1}`);
 
 type ProductRow = RowDataPacket & { id: number; code: string; description: string } & Record<string, ProductOtherDataValue>;
-interface TariffRow extends RowDataPacket { code: string; description: string }
 
 const tariffPercentage = (description: string) => {
   const amount = /\*\s*([+-]?\d+(?:[.,]\d+)?)\s*%/.exec(description)?.[1];
@@ -56,26 +56,26 @@ export class LegacyMysqlProductOtherDataSource implements ProductOtherDataCatalo
     const reference = (await catalogProductsById([productId])).get(productId);
     if (reference?.deleted) return null;
     const product = reference?.document;
-    const [products] = isNewCatalogProduct(productId) ? [[]] : await legacyMysqlPool.execute<ProductRow[]>(
+    const products = isNewCatalogProduct(productId) ? [] : await readHistory<ProductRow>(
       `SELECT ISEQ AS id, ICOD AS code, IDESCR AS description, ${productOtherDataProjection}
        FROM finv WHERE ISEQ = ? LIMIT 1`, [productId],
     );
     const row = products[0];
     if (!row && !product) return null;
 
-    const [[companies], [tariffs]] = await Promise.all([
+    const [[companies], tariffs] = await Promise.all([
       queryEffectiveCompany<RowDataPacket[]>(
-        `SELECT SUBSTRING(CIACOMPORTA,56,1) AS derivesList6, ${miscLabelColumns.join(', ')}
-         FROM {{FCIA}} WHERE CIASEQ = 1 LIMIT 1`,
+        `SELECT SUBSTRING(CIACOMPORTA,56,1) AS "derivesList6", ${miscLabelColumns.map(column => column + ' AS "' + column + '"').join(', ')}
+         FROM {{FCIA}} WHERE CIASEQ = 1 LIMIT 1`, [], true,
       ),
-      legacyMysqlPool.execute<TariffRow[]>(
-        `SELECT CATCOD AS code, CATDESCR AS description FROM falmcat WHERE CATTIPO = 'ARA' ORDER BY CATSEQ`,
-      ),
+      effectiveFalmcatOptions('tariffs', 1),
     ]);
     const company = companies[0];
     const values = Object.fromEntries(Object.keys(fields).map((key) => {
       const value = row?.[key] ?? null;
-      return [key, productOtherDataFields[key]?.kind === 'boolean' ? Boolean(value) : value];
+      const kind = productOtherDataFields[key]?.kind;
+      return [key, kind === 'boolean' ? Boolean(value && Number(value))
+        : kind === 'number' && value !== null && usePostgresHistory() ? Number(value) : value];
     }));
     return {
       product: { id: productId, code: product?.code ?? row!.code.trim(), description: product?.description ?? row!.description.trim() },

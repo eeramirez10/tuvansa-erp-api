@@ -154,7 +154,7 @@ describe('Usuarios y permisos con PostgreSQL aislado', () => {
     const session = await request(app).get('/api/session').set('Cookie', adminCookie).expect(200);
     expect(session.body.data.capabilities).toMatchObject({
       generalData: true, companyDetails: false, behaviors: true, movementTypes: false, users: true, authorizeOrders: false,
-      movementActions: { next: false, previous: false, search: false, create: false, edit: false },
+      movementActions: { next: false, previous: false, search: false, create: false, edit: false, remove: false },
       userActions: { create: true, edit: true, remove: true, activation: true, fingerprints: true },
     });
     const raw = await db.query<{ digest: string }>('SELECT digest FROM tuvansa.web_sessions');

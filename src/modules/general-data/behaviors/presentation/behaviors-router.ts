@@ -17,7 +17,7 @@ interface BehaviorAccess {
 }
 
 const queryParameters = z.strictObject({ module: z.enum(behaviorModules).optional() });
-const change = z.strictObject({ revision: z.int().nonnegative(), override: z.boolean().nullable() });
+const change = z.strictObject({ revision: z.int().nonnegative(), override: z.boolean().nullable(), requestKey: z.uuid().optional() });
 
 export function createBehaviorsRouter(
   access: BehaviorAccess,
@@ -80,7 +80,7 @@ export function createBehaviorsRouter(
       requireSessionOrigin(req);
       const user = await requireEditor(sessionToken(req));
       const input = change.parse(req.body);
-      res.json({ data: await store.save(user.id, input.revision, input.override) });
+      res.json({ data: await store.save(user.id, input.revision, input.override, input.requestKey) });
     });
   }
   if (salesDiscount) registerSetting(lineDiscountBehaviorPosition, salesDiscount);
@@ -92,8 +92,8 @@ export function createBehaviorsRouter(
     const position = z.string().regex(/^[1-9]\d{0,2}$/).transform(Number)
       .refine(value => !dedicatedBehaviorPositions.includes(value) && behaviorOptions.some(option => option[0] === value))
       .parse(req.params.position);
-    const { revision, override } = change.parse(req.body);
-    res.json({ data: await behaviorCatalog.save(position, user.id, revision, override) });
+    const { revision, override, requestKey } = change.parse(req.body);
+    res.json({ data: await behaviorCatalog.save(position, user.id, revision, override, requestKey) });
   });
   return router;
 }

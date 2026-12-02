@@ -44,7 +44,9 @@ Aplicar filtros a una ficha o a la navegación exige permiso de Encuentra.
   El export de `ECIA#4` de German - pruebas del 27 de noviembre de 2026
   acredita Alta, Cambio y Duplica. La lista de procedimientos revisada
   carece de una acción de Baja de esta ficha.
-- La baja web guarda un registro auditable para los tipos creados en México
+- La baja web está disponible en ensayos aislados con
+  `QA_MOVEMENT_TYPE_REMOVAL=true` y fuera de `NODE_ENV=production`. La API
+  exige además el permiso de Cambio. Guarda un registro auditable para los tipos creados en México
   que carecen de asignaciones, destinos de conversión o folios registrados.
   La clave queda reservada en su módulo. Una referencia activa devuelve
   `409 MOVEMENT_TYPE_IN_USE` y una ficha nativa devuelve

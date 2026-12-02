@@ -7,6 +7,8 @@
 @editKey = 48a1e321-0152-4c16-ab73-e6db85da49b3
 @duplicateKey = 56c7ba05-9cd4-4ba6-9c8b-4d652a08d78f
 @removeKey = 5b9c03e7-e7a8-457f-b741-b1f37bf52d12
+@falmcatKind = cost-centers
+@centerId = 5000000001
 
 ### Iniciar sesión en el mismo origen
 POST {{base}}/session
@@ -28,6 +30,35 @@ GET {{catalog}}/parameters?group=2&module=0&limit=10
 GET {{catalog}}/families/first?group=1
 ###
 GET {{catalog}}/warehouses?companyId=1
+
+### FALMCAT, consulta con el permiso de entrada de la ficha
+GET {{catalog}}/{{falmcatKind}}/schema?companyId=1
+###
+GET {{catalog}}/{{falmcatKind}}/first?companyId=1
+###
+GET {{catalog}}/{{falmcatKind}}?companyId=1&search=QA&limit=10
+
+### Alta ficticia de centro de costos en PostgreSQL aislado
+POST {{catalog}}/cost-centers?companyId=1
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "requestKey": "dcc94718-9435-4673-b0cb-b85d753a10a9",
+  "code": "900001",
+  "fields": { "CATDESCR": "QA centro de costos", "CATPRORRA1": 20 }
+}
+
+### Cambio de centro de costos. Usa el ID y la revisión del alta.
+PATCH {{catalog}}/cost-centers/{{centerId}}?companyId=1
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "requestKey": "293499bb-958a-4eb6-827d-b3e4d6673f9c",
+  "revision": {{revision}},
+  "fields": { "CATPRORRA1": 25 }
+}
 
 ### Alta de una unidad ficticia en PostgreSQL aislado
 POST {{catalog}}/units

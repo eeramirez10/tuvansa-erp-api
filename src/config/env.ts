@@ -61,6 +61,7 @@ const envSchema = z.object({
   SALES_ORDER_WAREHOUSES: warehouseCodes.refine((codes) => codes.every((code) => code.length <= 6),
     'Los códigos de almacén de pedidos no pueden exceder seis caracteres.').default(['01']),
   ERP_HISTORY_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
+  QA_MOVEMENT_TYPE_REMOVAL: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   FACTURAMA_SANDBOX_INVOICES: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   FACTURAMA_SANDBOX_USER: z.string().trim().default(''),
   FACTURAMA_SANDBOX_PASSWORD: z.string().default(''),

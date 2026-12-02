@@ -1,11 +1,12 @@
 import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
+import { effectiveCostCenters } from '../../../../general-data/catalogs/infrastructure/datasources/effective-falmcat-options.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import {
   searchSupplierCatalogRecords, supplierCatalogRecord,
 } from '../../../../accounts-payable/suppliers/infrastructure/datasources/postgres-supplier-catalog-data-source.js';
 import type {
-  ExpenseAccount, ExpenseCatalogEntry, ExpenseProduct, ExpenseReferences, ExpenseSettings, ExpenseSupplier, ExpenseTax,
+  ExpenseAccount, ExpenseProduct, ExpenseReferences, ExpenseSettings, ExpenseSupplier, ExpenseTax,
 } from '../../domain/datasources/purchase-expense-data-source.js';
 
 interface SettingsRow extends RowDataPacket {
@@ -20,7 +21,6 @@ interface SettingsRow extends RowDataPacket {
 }
 
 interface AccountRow extends RowDataPacket, ExpenseAccount {}
-interface CatalogRow extends RowDataPacket, ExpenseCatalogEntry {}
 interface SupplierRow extends RowDataPacket, ExpenseSupplier {}
 interface ProductRow extends RowDataPacket, Omit<ExpenseProduct, 'vatExempt' | 'retentionsEligible'> {
   vatExempt: number;
@@ -51,12 +51,8 @@ export class MysqlPurchaseExpenseReferences implements ExpenseReferences {
     if (!row || row.fiscalStart < '1901-01-01' || row.fiscalEnd < row.fiscalStart) return null;
 
     const roles = Object.keys(observedTaxAccounts) as ExpenseTax[];
-    const [[costCenters], accounts] = await Promise.all([
-      legacyMysqlPool.execute<CatalogRow[]>(
-        `SELECT TRIM(CATCOD) AS code,TRIM(CATDESCR) AS name FROM FALMCAT
-         WHERE CATKEY=CONCAT('CEN',TRIM(CATCOD)) AND CATCOD REGEXP '^[1-9][0-9]* *$'
-           AND CATCIA IN (0,?) ORDER BY CAST(CATCOD AS UNSIGNED),CATSEQ`, [companyId],
-      ),
+    const [costCenters, accounts] = await Promise.all([
+      effectiveCostCenters(companyId),
       this.accounts(companyId, roles.flatMap((role) => [row[role], observedTaxAccounts[role]])),
     ]);
     const defaultTaxAccounts = { vat: null, vatWithholding: null, incomeWithholding: null } as ExpenseSettings['defaultTaxAccounts'];

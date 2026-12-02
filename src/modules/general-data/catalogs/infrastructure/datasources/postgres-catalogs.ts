@@ -4,6 +4,7 @@ import { ConflictError } from '../../../../../shared/domain/errors/conflict-erro
 import { connectPostgres, postgresConfigured, type PostgresClient, type PostgresConnectionFactory } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { migratePostgres } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
 import type { CatalogCommand, CatalogKind, CatalogOverlay, CatalogRecord, CatalogStore } from '../../domain/catalog.js';
+import { catalogKinds } from '../../domain/catalog.js';
 
 // Derivada. Las bajas se conservan como marcas para proteger las referencias históricas.
 export const catalogMigrations = [{ id: 'general_data_catalogs', sql: `
@@ -42,6 +43,10 @@ CREATE TABLE tuvansa.catalog_record_requests (
   receipt jsonb NOT NULL,
   PRIMARY KEY (actor,request_key)
 );
+` }, { id: 'general_data_falmcat_catalogs', sql: `
+ALTER TABLE tuvansa.catalog_records DROP CONSTRAINT catalog_records_kind_check;
+ALTER TABLE tuvansa.catalog_records ADD CONSTRAINT catalog_records_kind_check
+  CHECK (kind IN (${catalogKinds.map(kind => "'" + kind + "'").join(',')}));
 ` }];
 
 const unavailable = (cause?: unknown) => Object.assign(new ApplicationError(

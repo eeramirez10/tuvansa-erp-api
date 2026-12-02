@@ -65,7 +65,7 @@ const nativeUsers: LegacyUserDirectory = {
   permissions: async (_group, filter) => keys.filter(key => !filter || filter.includes(key)).map(key =>
     ({ key, label: key, module: 'General', allowed: !denied.has(key), requiresSupervisor: false })),
 };
-const access = new PostgresWebAccess(nativeUsers, connect);
+const access = new PostgresWebAccess(nativeUsers, connect, true);
 const type = (id: number, company: number, module: number, code: string, description: string): MovementType => ({
   id, company, module, code, lastFolio: 876, revision: 0, updatedAt: null, updatedBy: null,
   settings: { ...movementDefaults, description, convertTo: 'FE', number: 123 },
@@ -116,6 +116,15 @@ let cookie = '';
 const read = (path: string) => request(app).get(path).set('Cookie', cookie);
 const change = (verb: 'post' | 'patch', path: string) => request(app)[verb](path)
   .set('Host', 'localhost:5173').set('Origin', origin).set('Cookie', cookie);
+
+it('deniega la baja fuera del ensayo aun con permiso de Cambio', async () => {
+  const regularAccess = new PostgresWebAccess(nativeUsers, connect, false);
+  const regularApp = express().use(express.json())
+    .use('/api/general-data', createMovementCatalogRouter(regularAccess, new MovementCatalog(native, new PostgresMovementTypes(connect, true))))
+    .use(errorHandler);
+  await request(regularApp).post(root + '/20/actions/remove').set('Host', 'localhost:5173').set('Origin', origin)
+    .set('Cookie', cookie).send({ requestKey: randomUUID(), revision: 0 }).expect(403);
+});
 
 beforeAll(async () => {
   const { token } = await access.bootstrapAdministrator(100, 'configuracion-web');

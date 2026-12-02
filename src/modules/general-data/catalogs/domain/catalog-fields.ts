@@ -22,6 +22,7 @@ const warehouse = 'Almacén';
 const distribution = 'Distribución';
 const pointOfSale = 'Punto de venta';
 const digit = (index: number) => index + 11;
+const description = text('CATDESCR', 'Descripción', 'Identificación', 120);
 
 export const catalogFields: Record<CatalogKind, CatalogField[]> = {
   units: [
@@ -143,12 +144,34 @@ export const catalogFields: Record<CatalogKind, CatalogField[]> = {
     number('CATNUMSURT', 'Consecutivo de surtido', pointOfSale, 1, 0, 2147483647),
     date('CATVENCEAPART', 'Vencimiento apartados', pointOfSale),
   ],
+  'price-lists': [description],
+  tariffs: [description],
+  policies: [description],
+  'cost-centers': [
+    description,
+    number('CATPRORRA1', 'Venta', 'Prorrateo', 0.01),
+    number('CATPRORRA2', 'Inventario', 'Prorrateo', 0.01),
+    number('CATPRORRA3', 'Distancia', 'Prorrateo', 0.01),
+    number('CATPRORRA4', 'Antigüedad', 'Prorrateo', 0.01),
+  ],
+  locations: [description],
+  tailoring: [description],
+  titles: [description],
 };
+
+const typedCatalog = { table: 'FALMCAT', id: 'CATSEQ', code: 'CATCOD', description: 'CATDESCR', maxLength: 6 } as const;
 
 export const catalogIdentity = {
   units: { table: 'FUNIDAD', id: 'USEQ', code: 'UCOD', description: 'UDESCR', maxLength: 3 },
   parameters: { table: 'FAG', id: 'AGSEQ', code: 'AGNUM', description: 'AGDESCR', maxLength: 4 },
   families: { table: 'FFAM', id: 'FAMSEQ', code: 'FAMNUM', description: 'FAMDESCR', maxLength: 4 },
   warehouses: { table: 'FALMCAT', id: 'CATSEQ', code: 'CATALM', description: 'CATDESCR', maxLength: 6 },
+  'price-lists': { ...typedCatalog, maxLength: 2 },
+  tariffs: typedCatalog,
+  policies: typedCatalog,
+  'cost-centers': typedCatalog,
+  locations: typedCatalog,
+  tailoring: { ...typedCatalog, maxLength: 2 },
+  titles: typedCatalog,
 } as const;
 

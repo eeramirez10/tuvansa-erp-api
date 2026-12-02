@@ -1,5 +1,6 @@
 import { readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
-import { familyGroups, type CatalogField, type CatalogGroup, type CatalogRecord, type CatalogValue, type NativeCatalogs } from '../../domain/catalog.js';
+import { falmcatKinds, familyGroups, isFalmcatKind, type CatalogField, type CatalogGroup,
+  type CatalogRecord, type CatalogValue, type NativeCatalogs } from '../../domain/catalog.js';
 import { catalogFields, catalogIdentity } from '../../domain/catalog-fields.js';
 
 const numberedGroups = Array.from({ length: 9 }, (_, index) => String(index + 1));
@@ -35,6 +36,9 @@ function projection(field: CatalogField) {
 
 export const mysqlCatalogs: NativeCatalogs = {
   async scope(kind, company) {
+    if (kind === 'units' || isFalmcatKind(kind)) {
+      return { company, defaultGroup: '', groups: [], warehousesEnabled: true };
+    }
     // Derivada. Lee los grupos y el indicador que usan MCATALOGOS/4-6.
     const [row] = await readHistory<Record<string, unknown>>(
       `SELECT CIACODN AS "CIACODN", CIAFAMCODN AS "CIAFAMCODN", SUBSTRING(CIAPLUGS,22,1) AS "MULTIWAREHOUSE",
@@ -63,12 +67,16 @@ export const mysqlCatalogs: NativeCatalogs = {
     const { table, id, code } = catalogIdentity[kind];
     const fields = catalogFields[kind];
     const group = kind === 'families' ? 'FAMT' : kind === 'parameters' ? 'AGT' : "''";
-    const branch = kind === 'warehouses' ? 'CATMULTICIA' : '0';
+    const typed = isFalmcatKind(kind);
+    const branch = kind === 'warehouses' ? 'CATMULTICIA' : typed ? 'CATCIA' : '0';
+    const centerKey = kind === 'cost-centers' ? ' AND TRIM(CATKEY)=CONCAT(TRIM(CATTIPO),TRIM(CATCOD))' : '';
     const where = kind === 'warehouses' ? "WHERE TRIM(CATTIPO)='' AND CATMULTICIA IN (0,?)"
+      : typed ? 'WHERE TRIM(CATTIPO)=? AND CATCIA IN (0,?)' + centerKey
       : kind === 'parameters' ? "WHERE AGT IN ('1','2','3','4','5','6','7','8','9')" : '';
+    const parameters = kind === 'warehouses' ? [company] : typed ? [falmcatKinds[kind], company] : [];
     const rows = await readHistory<Record<string, unknown>>(
       `SELECT ${id} AS id, ${code} AS code, ${group} AS catalog_group, ${branch} AS company,
-       ${fields.map(projection).join(',')} FROM ${table} ${where}`, kind === 'warehouses' ? [company] : []);
+       ${fields.map(projection).join(',')} FROM ${table} ${where}`, parameters);
     return rows.map((row): CatalogRecord => ({
       id: Number(row.id), code: clean(row.code), group: clean(row.catalog_group), company: Number(row.company),
       fields: Object.fromEntries(fields.map(field => [field.key, fieldValue(field, row)])),

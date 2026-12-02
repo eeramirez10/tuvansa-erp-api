@@ -23,7 +23,7 @@ Las entradas se observaron en el runtime. La columna de código identifica el pr
 | Entrada de Datos generales | Código y efecto | Cobertura web |
 | --- | --- | --- |
 | Datos de la empresa | `MCIA/1` exige `MCIA1`, carga `FCIA` con `INICIO/22` y abre `ECIA#1`. | La ruta `/datos-generales` abre una tarjeta de navegación. Los módulos leen parte de la configuración. |
-| Catalogos | `MCIA/2` instala `MCATALOGOS`. Despliega 18 opciones. | El submenú web enlaza Usuarios. |
+| Catalogos | `MCIA/2` instala `MCATALOGOS`. Despliega 18 opciones. | 13 fichas web con mantenimiento. Ver [Catálogos](catalogs.md). |
 | Comportamientos | `MCIA/4` instala `MCOMPORTA`. Despliega 12 opciones. | [Consulta web de las opciones verificadas](behaviors.md). |
 | Impresoras de etiquetas | `MCIA/5` exige `MCIA6` y llama a `ECPAEDIETI/100`. | Pendiente. |
 | Precierre | `MCIA/6` exige `MCIA8`. Tras confirmar, llama a `MSQL/326` para borrar en `FAXINV` filas con `AIMES=0`, `DESCXC=0` y `DESFACT=0`. | Pendiente. |
@@ -47,14 +47,14 @@ Las entradas se observaron en el runtime. La columna de código identifica el pr
 | Familias | `MCATALOGOS/5`, permiso `MCATALOGOS5`. Llama a `MBASE/74` sobre `FCIA.CIAFAMCODN` al entrar, abre `ECIA#2F` y lee `FFAM`. | Inventarios y reportes consumen familias. |
 | Almacenes | `MCATALOGOS/6`, permiso `MCATALOGOS6`. Requiere multialmacenes en `CIAPLUGS[22]` y abre `ECIA#16`. | Consultas y selectores por módulo. |
 | Usuarios | `MCATALOGOS/7`, permiso `MCATALOGOS8`. Comprueba `CIACLAVES` para la sesión, carga compañía y abre `EMAIL#1`. El atajo es Ctrl+U. | Directorio, ficha, altas, cambios, bajas y permisos por grupo. |
-| Listas de precios | `MCATALOGOS/9`, permiso `MCAT1`. Abre `ECIA#25` con `LIS`. | Pedidos e Inventarios consumen precios. |
-| Aranceles | `MCATALOGOS/10`, permiso `MCAT2`. Abre `ECIA#25` con `ARA`. | Consumo en Compras. |
-| Politicas | `MCATALOGOS/11`, permiso `MCAT3`. Abre `ECIA#25` con `POL`. | Pendiente. |
-| Centros de costos | `MCATALOGOS/12`, permiso `MCAT4`. Abre `ECIA#25A` con `CEN`. | Consumo por módulo. |
+| Listas de precios | `MCATALOGOS/9`, permiso `MCAT1`. Abre `ECIA#25` con `LIS`. | Consulta, alta y cambio de descripción. Consumo de la ficha pendiente. |
+| Aranceles | `MCATALOGOS/10`, permiso `MCAT2`. Abre `ECIA#25` con `ARA`. | Consulta, alta y cambio. Inventarios lee la configuración efectiva. |
+| Politicas | `MCATALOGOS/11`, permiso `MCAT3`. Abre `ECIA#25` con `POL`. | Consulta, alta y cambio. |
+| Centros de costos | `MCATALOGOS/12`, permiso `MCAT4`. Abre `ECIA#25A` con `CEN`. | Consulta, alta y cambio. Contabilidad lee la configuración efectiva. |
 | Cias. | `MCATALOGOS/13` requiere `CIACOMPORTA[120]='1'` y permiso `MCATALOGOS6`. Abre `ECIA#33`. La selección usa `FALMCAT` con `CATTIPO='CIA'`. | Selector y contexto en `GET /api/companies` y `GET /api/companies/:id/context`. |
-| Localizaciones | `MCATALOGOS/14`, permiso `MCAT4`. Abre `ECIA#25` con `LOC`. | Pendiente. |
-| Sastreria | `MCATALOGOS/15`, permiso `MCAT4`. Abre `ECIA#25` con `SAS`. | Pendiente. |
-| Titulos | `MCATALOGOS/16`, permiso `MCAT16`. Abre `ECIA#25` con `TIT` para títulos de contactos. | Pendiente. |
+| Localizaciones | `MCATALOGOS/14`, permiso `MCAT4`. Abre `ECIA#25` con `LOC`. | Consulta, alta y cambio. |
+| Sastreria | `MCATALOGOS/15`, permiso `MCAT4`. Abre `ECIA#25` con `SAS`. | Consulta, alta y cambio de la ficha común. Asociación de servicios pendiente. |
+| Titulos | `MCATALOGOS/16`, permiso `MCAT16`. Abre `ECIA#25` con `TIT` para títulos de contactos. | Consulta, alta y cambio. Selector de títulos en Contactos pendiente. |
 | Tallas EDI | `MCATALOGOS/17`, permiso `MCIA19`. Llama a `ECPAEDITTT/100`. | Pendiente. |
 | Colores EDI | `MCATALOGOS/18`, permiso `MCIA20`. Llama a `ECPAEDITTC/100`. | Pendiente. |
 | Mapeo SIP | `MCATALOGOS/19`, permiso `MCAT17`. Abre el editor de `FYG` para `UBI_TIPMOV_SIP`. | El perfil web conserva datos de SIP. |

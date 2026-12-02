@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { env } from '../../../../config/env.js';
 import { ApplicationError } from '../../../../shared/domain/errors/application-error.js';
 import { connectPostgres, type PostgresClient, type PostgresConnectionFactory } from '../../../../shared/infrastructure/database/postgres-pool.js';
 import { migratePostgres, webAccessMigrations } from '../../../../shared/infrastructure/datasources/postgres-schema.js';
@@ -52,7 +53,8 @@ function directoryUser(row?: UserRow, native?: NativeUser): DirectoryUser {
 export class PostgresWebAccess {
   private initialization: Promise<void> | undefined;
 
-  constructor(private readonly native: LegacyUserDirectory, private readonly connect: PostgresConnectionFactory = connectPostgres) {}
+  constructor(private readonly native: LegacyUserDirectory, private readonly connect: PostgresConnectionFactory = connectPostgres,
+    private readonly qaMovementTypeRemoval = env.NODE_ENV !== 'production' && env.QA_MOVEMENT_TYPE_REMOVAL) {}
 
   private async useClient<T>(work: (client: PostgresClient) => Promise<T>): Promise<T> {
     let client: PostgresClient | undefined;
@@ -154,6 +156,7 @@ export class PostgresWebAccess {
         search: movementTypes && allowed(movementPermissions.search),
         create: movementTypes && allowed(movementPermissions.create),
         edit: movementTypes && allowed(movementPermissions.edit),
+        remove: this.qaMovementTypeRemoval && movementTypes && allowed(movementPermissions.edit),
       },
       captureMexicoSales: allowed(mexicoSalesCapturePermission),
       captureMexicoPurchaseOrders: allowed(mexicoPurchaseCapturePermissions.order),

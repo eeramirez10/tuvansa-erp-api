@@ -1,4 +1,16 @@
-export const catalogKinds = ['units', 'parameters', 'families', 'warehouses'] as const;
+export const falmcatKinds = {
+  'price-lists': 'LIS',
+  tariffs: 'ARA',
+  policies: 'POL',
+  'cost-centers': 'CEN',
+  locations: 'LOC',
+  tailoring: 'SAS',
+  titles: 'TIT',
+} as const;
+export type FalmcatKind = keyof typeof falmcatKinds;
+export const isFalmcatKind = (kind: string): kind is FalmcatKind => Object.hasOwn(falmcatKinds, kind);
+export const catalogKinds = ['units', 'parameters', 'families', 'warehouses',
+  'price-lists', 'tariffs', 'policies', 'cost-centers', 'locations', 'tailoring', 'titles'] as const;
 export type CatalogKind = typeof catalogKinds[number];
 export type CatalogAction = 'next' | 'previous' | 'search' | 'create' | 'edit' | 'remove' | 'duplicate';
 
@@ -6,6 +18,13 @@ export interface CatalogDefinition {
   label: string;
   entry: string;
   actions: Partial<Record<CatalogAction, string>>;
+}
+
+function falmcatDefinition(label: string, entry: string): CatalogDefinition {
+  return {
+    label, entry,
+    actions: { next: entry, previous: entry, search: entry, create: entry, edit: entry },
+  };
 }
 
 export const catalogDefinitions: Record<CatalogKind, CatalogDefinition> = {
@@ -29,6 +48,13 @@ export const catalogDefinitions: Record<CatalogKind, CatalogDefinition> = {
     actions: { next: 'ECIA#16/3', previous: 'ECIA#16/13', search: 'ECIA#16/5',
       create: 'ECIA#16/6', edit: 'ECIA#16/7' },
   },
+  'price-lists': falmcatDefinition('Listas de precios', 'MCAT1'),
+  tariffs: falmcatDefinition('Aranceles', 'MCAT2'),
+  policies: falmcatDefinition('Políticas', 'MCAT3'),
+  'cost-centers': falmcatDefinition('Centros de costos', 'MCAT4'),
+  locations: falmcatDefinition('Localizaciones', 'MCAT4'),
+  tailoring: falmcatDefinition('Sastrería', 'MCAT4'),
+  titles: falmcatDefinition('Títulos', 'MCAT16'),
 };
 
 export const parameterGroupPermission = (group: string) => `ECIA#2/${19 + Number(group)}`;

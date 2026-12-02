@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import express from 'express';
 import request from 'supertest';
@@ -18,9 +19,11 @@ const base = '/api/general-data/behaviors';
 it('permite modificar y restablecer una opción del catálogo sin corregir la base de OMNIS', async () => {
   const db = new PGlite();
   const connect: PostgresConnectionFactory = async () => ({
-    query: (sql, values) => db.query(sql, values as unknown[]),
+    async query<T extends object>(sql: string, values?: unknown[]) {
+      return values ? db.query<T>(sql, values) : { rows: (await db.exec(sql)).at(-1)?.rows as T[] ?? [] };
+    },
     release() {},
-  }) as Awaited<ReturnType<PostgresConnectionFactory>>;
+  });
   try {
     const catalog = new PostgresBehaviorCatalog(connect, () => true);
     const actor = { id: 'behavior-admin', identification: 'qa', name: 'QA', group: 0, legacyId: null, administrator: true };
@@ -34,12 +37,13 @@ it('permite modificar y restablecer una opción del catálogo sin corregir la ba
       }, async () => native, undefined, undefined, undefined, catalog)).use(errorHandler);
     const read = async () => (await request(app).get(base + '?module=OCOM').set('Cookie', `${cookieName}=${token}`).expect(200))
       .body.data.items.find((item: { position: number }) => item.position === 71);
-    const change = (revision: number, override: boolean | null, session = token) => request(app).patch(base + '/71')
+    const change = (revision: number, override: boolean | null, session = token, requestKey?: string) => request(app).patch(base + '/71')
       .set('Host', 'localhost:5173').set('Origin', 'http://localhost:5173').set('Cookie', `${cookieName}=${session}`)
-      .send({ revision, override });
+      .send({ revision, override, requestKey });
     expect(await read()).toMatchObject({ appliesInWeb: true, setting: { revision: 0, override: null, nativeEnabled: true, canEdit: true } });
     await change(0, false, readerToken).expect(403);
-    await change(0, false).expect(200);
+    const retryKey = randomUUID();
+    const first = await change(0, false, token, retryKey).expect(200);
     await change(0, true).expect(409);
     expect((await read()).setting).toMatchObject({ revision: 1, override: false, nativeEnabled: true });
     const override = (await catalog.load()).get(71)?.override ? '1' : '0';
@@ -48,6 +52,11 @@ it('permite modificar y restablecer una opción del catálogo sin corregir la ba
       emptyCompanyOverlay, true, native.slice(0, 70) + override);
     expect((await db.query(query.sql.replace('?', '$1'), query.values)).rows).toEqual([{ flags: '0'.repeat(71) }, { flags: '1' }]);
     await change(1, null).expect(200);
+    await change(0, false, token, retryKey).expect(200, first.body);
+    await change(0, true, token, retryKey).expect(409).expect(response => {
+      expect(response.body.error.code).toBe('BEHAVIOR_REQUEST_REUSED');
+    });
+    expect((await db.query('SELECT revision FROM tuvansa.behavior_catalog_audit WHERE position=71')).rows).toHaveLength(2);
     expect((await read()).setting).toMatchObject({ revision: 2, override: null, nativeEnabled: true });
   } finally { await db.close(); }
 }, 30_000);
@@ -65,7 +74,7 @@ it('permite guardar el comportamiento 109 por la ruta pública habilitada para P
     }, async () => '0'.repeat(108) + '1', undefined, store)).use(errorHandler);
   await request(app).patch(base + '/109').set('Host', 'localhost:5173').set('Origin', 'http://localhost:5173')
     .set('Cookie', `${cookieName}=${token}`).send({ revision: 0, override: false }).expect(200);
-  expect(store.save).toHaveBeenCalledWith(actor.id, 0, false);
+  expect(store.save).toHaveBeenCalledWith(actor.id, 0, false, undefined);
 });
 
 function fixture(flags: string | null | undefined, capabilities = { generalData: true, behaviors: true }) {
@@ -110,7 +119,7 @@ it('expone el 68 en O.C. y Todos, y guarda las tres opciones con la revisión y 
     const { body } = await patch(token).send({ revision, override }).expect(200);
     expect(body.data).toEqual({ revision: revision + 1, override });
   }
-  expect(store.save.mock.calls).toEqual(overrides.map((override, revision) => [admin.id, revision, override]));
+  expect(store.save.mock.calls).toEqual(overrides.map((override, revision) => [admin.id, revision, override, undefined]));
 });
 
 describe('Comportamientos en consulta', () => {

@@ -1,6 +1,6 @@
 import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { effectiveCostCenters } from '../../../../general-data/catalogs/infrastructure/datasources/effective-falmcat-options.js';
 import type { BankAccountProps } from '../../../../treasury/banking/domain/entities/bank-account.js';
 import { BankAccountsWithCatalogDataSource } from '../../../../treasury/banking/infrastructure/datasources/bank-accounts-with-catalog-data-source.js';
 import type { ManualPolicyAccount, ManualPolicyReferences, ManualPolicySettings } from '../../domain/datasources/manual-policy-data-source.js';
@@ -10,7 +10,6 @@ interface SettingsRow extends RowDataPacket {
   fiscalEnd: string;
   periodYear: number | string;
 }
-interface CenterRow extends RowDataPacket { code: number; name: string }
 
 const chartAccount = (data: BankAccountProps): ManualPolicyAccount => ({
   id: data.id, code: data.code, name: data.name, type: data.systemType === 'bank' ? 0 : data.systemType === 'expense' ? 1 : 2,
@@ -24,16 +23,15 @@ export class MysqlManualPolicyReferences implements ManualPolicyReferences {
   constructor(private readonly chart = new BankAccountsWithCatalogDataSource()) {}
 
   async settings(): Promise<ManualPolicySettings | null> {
-    const [[companies], [centers]] = await Promise.all([
-      queryEffectiveCompanyMovement<SettingsRow[]>(`SELECT c.CIAFI AS fiscalStart,c.CIAFF AS fiscalEnd,c.CIAPERIODO AS periodYear,
-        c.CIACONNIV1,c.CIACONNIV2,c.CIACONNIV3,c.CIACONNIV4,c.CIACONNIV5,c.CIACONNIV6,c.CIACONNIV7,c.CIACONNIV8
+    const [[companies], centers] = await Promise.all([
+      queryEffectiveCompanyMovement<SettingsRow[]>(`SELECT c.CIAFI AS "fiscalStart",c.CIAFF AS "fiscalEnd",c.CIAPERIODO AS "periodYear",
+        c.CIACONNIV1 AS "CIACONNIV1",c.CIACONNIV2 AS "CIACONNIV2",c.CIACONNIV3 AS "CIACONNIV3",c.CIACONNIV4 AS "CIACONNIV4",
+        c.CIACONNIV5 AS "CIACONNIV5",c.CIACONNIV6 AS "CIACONNIV6",c.CIACONNIV7 AS "CIACONNIV7",c.CIACONNIV8 AS "CIACONNIV8"
         FROM {{FCIA!}} c WHERE c.CIASEQ=1 AND c.CIAALIAS='TUVANSA' AND SUBSTRING(c.CIAPLUGS,4,1)='X'
         AND TRIM(c.CIAPOLIZACONT)='3' AND EXISTS (SELECT 1 FROM {{FTIPMV}} t
           WHERE t.TICLA='3' AND t.TIMULTICIA IN (0,1) AND t.TIMODULO=9
-            AND t.TIFISCAL=0 AND TRIM(t.TIUSUARIOS)='') LIMIT 1`, [], { company: 1, modules: [9], codes: ['3'] }),
-      legacyMysqlPool.query<CenterRow[]>(`SELECT CAST(CATCOD AS UNSIGNED) AS code,TRIM(CATDESCR) AS name FROM FALMCAT
-        WHERE CATKEY=CONCAT('CEN',TRIM(CATCOD)) AND CATCOD REGEXP '^[1-9][0-9]* *$' AND CATCIA IN (0,1)
-        ORDER BY CAST(CATCOD AS UNSIGNED),CATSEQ`),
+            AND t.TIFISCAL=0 AND TRIM(t.TIUSUARIOS)='') LIMIT 1`, [], { company: 1, modules: [9], codes: ['3'] }, true),
+      effectiveCostCenters(1),
     ]);
     const row = companies[0];
     if (!row || row.fiscalStart < '1901-01-01' || row.fiscalEnd < row.fiscalStart) return null;
@@ -41,7 +39,7 @@ export class MysqlManualPolicyReferences implements ManualPolicyReferences {
     const levels = Array.from({ length: 8 }, (_, index) => Number(row[`CIACONNIV${index + 1}`])).filter((length) => length > 0);
     if (!Number.isInteger(periodYear) || levels.length < 2) return null;
     return { fiscalStart: row.fiscalStart, fiscalEnd: row.fiscalEnd, periodYear, levels,
-      costCenters: [{ code: 0, name: 'Sin centro de costo' }, ...centers] };
+      costCenters: [{ code: 0, name: 'Sin centro de costo' }, ...centers.map(center => ({ ...center, code: Number(center.code) }))] };
   }
 
   async search(query: string) {

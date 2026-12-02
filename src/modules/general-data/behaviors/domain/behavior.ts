@@ -10,12 +10,12 @@ export interface WebBehaviorSetting {
 
 export interface WebBehaviorStore {
   load(): Promise<WebBehaviorSetting>;
-  save(actor: string, revision: number, override: boolean | null): Promise<WebBehaviorSetting>;
+  save(actor: string, revision: number, override: boolean | null, requestKey?: string): Promise<WebBehaviorSetting>;
 }
 
 export interface BehaviorCatalogStore {
   load(): Promise<Map<number, WebBehaviorSetting>>;
-  save(position: number, actor: string, revision: number, override: boolean | null): Promise<WebBehaviorSetting>;
+  save(position: number, actor: string, revision: number, override: boolean | null, requestKey?: string): Promise<WebBehaviorSetting>;
 }
 
 export const dedicatedBehaviorPositions: readonly number[] = [

@@ -1,6 +1,9 @@
 import type { RequestHandler } from 'express';
 import { env } from '../../../config/env.js';
 import { ApplicationError } from '../../domain/errors/application-error.js';
+import { catalogKinds } from '../../../modules/general-data/catalogs/domain/catalog.js';
+
+const catalogRoute = new RegExp(`^/general-data/catalogs/(${catalogKinds.join('|')})(/.*)?$`);
 
 // Explicit allowlist: only modules wired to PostgreSQL can receive mutations.
 // Legacy GET endpoints and the explicit, non-persistent report calculation remain
@@ -18,8 +21,8 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
     (req.method === 'PATCH' && /^\/general-data\/movement-types\/[1-9]\d*$/.test(path));
   const company = req.method === 'PATCH' &&
     /^\/general-data\/company\/(general|currencies|accounts|address|special-parameters|commission-volume|inventory-specifications)$/.test(path);
-  const generalCatalog = /^\/general-data\/catalogs\/(units|parameters|families|warehouses)(.*)$/.exec(path);
-  const catalogPath = generalCatalog?.[2];
+  const generalCatalog = catalogRoute.exec(path);
+  const catalogPath = generalCatalog ? generalCatalog[2] ?? '' : undefined;
   const catalog = (req.method === 'POST' && (catalogPath === '' ||
     /^\/[1-9]\d*\/actions\/(duplicate|remove)$/.test(catalogPath ?? ''))) ||
     (req.method === 'PATCH' && /^\/[1-9]\d*$/.test(catalogPath ?? ''));

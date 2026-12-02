@@ -29,11 +29,12 @@ Content-Type: application/json
 { "revision": {{revision}}, "override": true }
 
 ### Ajustar una posición del catálogo en QA. Usa la revisión de data.items[].setting.
+### Repite el mismo requestKey para recuperar el recibo original.
 PATCH {{baseUrl}}/general-data/behaviors/{{position}}
 Origin: {{origin}}
 Content-Type: application/json
 
-{ "revision": {{revision}}, "override": false }
+{ "revision": {{revision}}, "override": false, "requestKey": "3f221646-b87f-49ae-9a2f-a791218719ec" }
 
 ### Comportamiento 68 con una sesión de administrador en QA.
 ### Usa la revisión de data.receiveConfirmedPurchaseOrder. Envía true, false o null para heredar OMNIS.

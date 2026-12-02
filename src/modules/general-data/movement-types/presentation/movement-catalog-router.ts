@@ -11,7 +11,7 @@ export interface GeneralDataAccess {
   authenticate(token?: string): Promise<WebIdentity | null>;
   session(user: WebIdentity): Promise<{ capabilities: {
     movementTypes: boolean;
-    movementActions: Record<'next' | 'previous' | 'search' | 'create' | 'edit', boolean>;
+    movementActions: Record<'next' | 'previous' | 'search' | 'create' | 'edit' | 'remove', boolean>;
   } }>;
 }
 
@@ -115,7 +115,7 @@ export function createMovementCatalogRouter(access: GeneralDataAccess, catalog: 
     res.status(201).json({ data: await catalog.save(res.locals.actor, key, { action: 'duplicate', id: id.parse(req.params.id), ...input }) });
   });
   movements.post('/:id/actions/remove', async (req, res) => {
-    ensure(res.locals.actions.edit);
+    ensure(res.locals.actions.remove);
     const { requestKey: key, ...input } = edit.omit({ settings: true }).parse(req.body);
     res.json({ data: await catalog.save(res.locals.actor, key, { action: 'remove', id: id.parse(req.params.id), ...input }) });
   });

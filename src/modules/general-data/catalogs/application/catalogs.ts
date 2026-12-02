@@ -2,7 +2,7 @@ import { ApplicationError } from '../../../../shared/domain/errors/application-e
 import { ConflictError } from '../../../../shared/domain/errors/conflict-error.js';
 import { NotFoundError } from '../../../../shared/domain/errors/not-found-error.js';
 import { catalogFields, catalogIdentity } from '../domain/catalog-fields.js';
-import { catalogDefinitions, comparable, effectiveCatalog, sameIdentity,
+import { catalogDefinitions, comparable, effectiveCatalog, falmcatKinds, isFalmcatKind, sameIdentity,
   type CatalogCapabilities, type CatalogCommand, type CatalogFields, type CatalogFilter, type CatalogKind,
   type CatalogRecord, type CatalogScope, type CatalogStore, type NativeCatalogs } from '../domain/catalog.js';
 
@@ -86,14 +86,15 @@ export class Catalogs {
       if (!isCreate && source?.revision !== command.revision) {
         throw new ConflictError('La ficha cambió. Consulta la revisión actual antes de guardar.', 'CATALOG_REVISION_CONFLICT');
       }
-      const company = kind === 'warehouses' ? scope.company : 0;
+      const typed = isFalmcatKind(kind);
+      const company = kind === 'warehouses' ? scope.company : typed ? source?.company ?? 0 : 0;
       if (source && source.company !== company && !isDuplicate) throw catalogDenied();
       const group = isCreate ? command.group : source!.group;
       const module = isCreate ? command.module : kind === 'parameters' ? Number(source!.fields.AGTIPO) : undefined;
       this.filter(kind, scope, { search: '', group, module }, permissions);
       const id = isCreate || isDuplicate ? null : source!.id;
       const code = isCreate || isDuplicate ? normalizeCode(kind, command.code, group) : source!.code;
-      if (id === null && records.some(row => row.company === company && row.group === group && comparable(row.code) === comparable(code))) {
+      if (id === null && records.some(row => (typed || row.company === company) && row.group === group && comparable(row.code) === comparable(code))) {
         throw new ConflictError('La clave ya existe en este catálogo. Se conserva la referencia de los documentos.', 'CATALOG_CODE_EXISTS');
       }
       const previous = id === null ? undefined : overlays.find(row => row.id === id);
@@ -134,6 +135,15 @@ function normalizeCode(kind: CatalogKind, raw: string, group: string) {
   if (!code || code.length > maxLength || !/^[\p{L}\p{N}_.-]+$/u.test(code)) {
     throw invalid(`Captura una clave de hasta ${maxLength} caracteres.`);
   }
+  if (kind === 'cost-centers' && !/^[1-9][0-9]*$/.test(code)) {
+    throw invalid('Captura un número de centro de costos mayor que cero.');
+  }
+  if (kind === 'price-lists' && !/^(?:[1-9]|1[0-3])$/.test(code)) {
+    throw invalid('Captura un número de lista entre 1 y 13.');
+  }
+  if (kind === 'tailoring' && !/^(?:0[1-9]|[12][1-9])$/.test(code)) {
+    throw invalid('Captura una clave entre 01 y 09, 11 y 19 o 21 y 29.');
+  }
   return code;
 }
 
@@ -146,7 +156,8 @@ function newFields(kind: CatalogKind, source: CatalogRecord | undefined, code: s
   const keys: CatalogFields = kind === 'families' ? { FAMTNUM: group + code, FAMT: group }
     : kind === 'parameters' ? { AGTNUM: group + code, AGT: group, AGTIPO: module ?? 0 }
     : kind === 'warehouses' ? { CATMULTICIA: company, CATTIPO: '', CATKEY: '',
-      CATALTA: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Mexico_City' }).format(new Date()) } : {};
+      CATALTA: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Mexico_City' }).format(new Date()) }
+      : isFalmcatKind(kind) ? { CATTIPO: falmcatKinds[kind], CATKEY: falmcatKinds[kind] + code, CATCIA: company } : {};
   return { ...fields, ...changes, ...keys, [catalogIdentity[kind].code]: code };
 }
 

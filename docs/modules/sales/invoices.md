@@ -651,3 +651,64 @@ Las lecturas `/121`, `/190` y `/191` consultan `FYG` con
 **Generar** requiere `EFACTEMP/131`, pide la distribución en
 `EFACTEMPGENM/100` y toma partidas positivas. La copia histórica carece de
 registros `EMP_LTD_`. El panel web consulta `FCAJAS` como contexto.
+
+### Prueba de Facturama Multiemisor v4
+
+El adaptador de ensayo está en `facturama-sandbox.ts` y apunta a
+`https://apisandbox.facturama.mx`. Usa autenticación HTTP Basic desde el
+backend. Multiemisor permite configurar el RFC de demostración
+`EKU9003173C9` por API. Los documentos de esta modalidad se consultan por
+API. [Autenticación](https://facturama.mx/docs/es/guias/autenticacion) ·
+[CSD de demostración](https://facturama.mx/docs/es/catalogos/csds-pruebas)
+
+En el `.env` local del backend, configura estas variables con las credenciales
+del sandbox y la contraseña pública del CSD de prueba indicada en la guía.
+
+```dotenv
+FACTURAMA_SANDBOX_USER=
+FACTURAMA_SANDBOX_PASSWORD=
+FACTURAMA_SANDBOX_CSD_PASSWORD=
+```
+
+Ejecuta el recorrido con los archivos `.cer` y `.key` de prueba de
+`EKU9003173C9` y usa el mismo nombre de prueba en cada comando.
+
+```powershell
+pnpm facturama:sandbox check
+pnpm facturama:sandbox csd captures/facturama-sandbox/EKU9003173C9.cer captures/facturama-sandbox/EKU9003173C9.key
+pnpm facturama:sandbox prepare primera-factura
+pnpm facturama:sandbox issue primera-factura
+pnpm facturama:sandbox issue primera-factura
+pnpm facturama:sandbox status primera-factura
+pnpm facturama:sandbox cancel primera-factura
+pnpm facturama:sandbox status primera-factura
+```
+
+| Operación | Contrato externo | Comprobación |
+| --- | --- | --- |
+| `prepare` | Local | Persiste el JSON de un ingreso de demostración por $116 MXN con fecha y folio fijos. |
+| `issue` | `GET /cfdi?type=issuedLite&folio=…` y `POST /api-lite/4/cfdis` | Consulta el folio antes de emitir. Si se pierde la respuesta, consulta otra vez y recupera el XML disponible. Otro intento conserva la solicitud original. |
+| `status` | `GET /cfdi?type=issuedLite&folio=…`, `GET /api-lite/4/cfdis/xml/{id}` | Verifica el UUID y la identidad del CFDI con el XML. |
+| `cancel` | `DELETE /api-lite/cfdis/{id}?motive=02` | Distingue vigente, pendiente y cancelado. Guarda el acuse XML de la respuesta o descarga el PDF del acuse de una baja concluida. |
+
+El JSON, el XML y el acuse se guardan en `captures/facturama-sandbox/`.
+Cada intento informa el ID de Facturama y el UUID cuando el comprobante está
+disponible. La emisión también informa el RFC del certificador leído del
+timbre de prueba. Ante un resultado incierto, consulta `status` con el mismo
+nombre de prueba. [Reintentos](https://facturama.mx/docs/es/cfdi40/idempotencia)
+· [Emisión Multiemisor](https://facturama.mx/docs/es/api-lite/crear-cfdi) ·
+[Cancelación Multiemisor](https://facturama.mx/docs/es/api-lite/cancelar-cfdi)
+
+Para conectar **Acciones → Sellar** a FEW, hace falta mapear la configuración
+fiscal del emisor, la ficha fiscal del cliente y las claves SAT de las partidas.
+La copia restaurada contiene `FCLI.CLIREGIMEN`, `FINV.ICODSAT` y
+`FUNIDAD.UCODSAT`. De 49,157 productos activos, 47,314 tienen clave de producto
+de ocho dígitos y 49,154 tienen una clave de unidad informada. La validación de
+las partidas debe comprobar que sus claves correspondan al catálogo SAT.
+La solicitud de emisión se debe persistir antes de contactar al proveedor.
+El timbre, el XML y los estados del proveedor se vincularán al ID de la
+factura, con evidencia de sandbox diferenciada de la emisión fiscal. La
+cobranza PPD requiere ensayar además el complemento de pagos 2.0. En
+Multiemisor, Facturama recibe los archivos y la contraseña del CSD al darlo
+de alta. [Carga de CSD](https://facturama.mx/docs/es/api-lite/cargar-csds) ·
+[Complemento de pago](https://facturama.mx/docs/es/complementos/complemento-pago)

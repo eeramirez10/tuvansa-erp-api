@@ -35,6 +35,7 @@
     "db:neon:check": "tsx scripts/check-neon-db.ts",
     "db:neon:migrate": "tsx scripts/check-neon-db.ts",
     "history:xml": "tsx src/scripts/import-omnis-fiscal-xml.ts",
+    "facturama:sandbox": "tsx src/scripts/facturama-sandbox.ts",
     "history:import": "tsx src/scripts/import-omnis-history.ts",
     "pilot:cut-check": "tsx src/scripts/pilot-cut-check.ts",
     "users:admin": "tsx scripts/provision-web-admin.ts"

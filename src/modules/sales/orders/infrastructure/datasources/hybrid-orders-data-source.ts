@@ -100,10 +100,14 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
     const [options, series] = await Promise.all([
       this.references.options(companyId), this.references.orderNumberSeries(companyId),
     ]);
-    const { code, description, taxPercentage } = series;
+    const alternatives = await this.references.alternativeOrderNumberSeries?.(companyId, series.code) ?? [];
+    const types = await Promise.all([series, ...alternatives].map(async candidate => ({
+      code: candidate.code, description: candidate.description, taxPercentage: candidate.taxPercentage,
+      nextNumber: await this.local.previewNumber(candidate),
+    })));
     return { ...options, ...(series.webOnly && {
       webSalesPilot: true as const, blockLineDiscount: await this.pilot?.discountsLocked() ?? false,
-    }), types: [{ code, description, taxPercentage, nextNumber: await this.local.previewNumber(series) }] };
+    }), types };
   }
   customer(code: string) { return this.references.customer(code); }
   searchCustomers(criteria: Parameters<OrderReferenceDataSource['searchCustomers']>[0], limit: number) { return this.references.searchCustomers(criteria, limit); }
@@ -213,7 +217,7 @@ export class HybridOrdersDataSource implements OrdersDataSource, OrderCaptureDat
       const saved = await this.local.findCapture(receipt);
       if (saved) return this.created(saved);
     }
-    const series = await this.references.orderNumberSeries(companyId);
+    const series = await this.references.orderNumberSeries(companyId, 'customerCode' in values ? input.typeCode : undefined);
     if ('customerCode' in values && input.typeCode !== series.code) {
       throw new ConflictError('El tipo de pedido cambió para esta multicía. Vuelve a abrir la captura.', 'ORDER_MOVEMENT_CHANGED');
     }

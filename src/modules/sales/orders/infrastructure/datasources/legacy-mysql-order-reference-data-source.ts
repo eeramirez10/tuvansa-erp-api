@@ -11,6 +11,7 @@ import type { OrderAuthorizationCost, OrderReferenceDataSource } from '../../dom
 import type { CaptureCustomerSearchCriteria, CaptureProductSearchCriteria } from '../../domain/repositories/order-capture-repository.js';
 import { LegacyMysqlOrderCaptureDataSource } from './legacy-mysql-order-capture-data-source.js';
 import { readDocumentBranch } from '../../../../companies/infrastructure/datasources/mysql-document-branch.js';
+import { postgresMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/postgres-movement-types.js';
 import {
   assertOmnisSeriesCode, readOmnisSeries, validateOmnisSeries,
 } from '../../../../general-data/movement-types/infrastructure/datasources/mysql-omnis-series.js';
@@ -28,11 +29,32 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     return this.source.referenceOptions(warehouseCodes, companyId, companyId === 1 && Boolean(this.pilotCode || this.omnisSeries.code));
   }
 
-  async orderNumberSeries(companyId: number): Promise<OrderNumberSeries> {
+  async alternativeOrderNumberSeries(companyId: number, defaultCode: string) {
+    if (companyId !== 1 || !env.MEXICO_WEB_SALES_TEST_FLOW || !this.pilotCode) return [];
+    const overlays = await postgresMovementTypes.all({ company: companyId, modules: [3] });
+    const codes = overlays.filter(row => !row.legacy && row.company === companyId && row.code !== defaultCode && row.changes.convertTo)
+      .map(row => row.code).sort();
+    const series = await Promise.all(codes.map(async code => {
+      try { return await this.orderNumberSeries(companyId, code); }
+      catch (error) { if (error instanceof ConflictError) return null; throw error; }
+    }));
+    return series.filter((value): value is OrderNumberSeries => value !== null);
+  }
+
+  async orderNumberSeries(companyId: number, requestedCode?: string): Promise<OrderNumberSeries> {
     // Alta nativa MPED/31 y contexto de MMULTICIAS/21. La multicía aporta la clave de pedido.
-    const pilotCode = companyId === 1 ? this.pilotCode : '';
+    const testFlow = companyId === 1 && env.MEXICO_WEB_SALES_TEST_FLOW && Boolean(this.pilotCode);
+    const pilotCode = companyId === 1 ? (testFlow && requestedCode ? requestedCode : this.pilotCode) : '';
     const omnisCode = companyId === 1 ? this.omnisSeries.code : '';
     const orderType = pilotCode || (await readDocumentBranch(companyId)).orderType;
+    if (testFlow) {
+      const overlays = await postgresMovementTypes.all({ codes: [pilotCode] });
+      const selected = overlays.filter(row => !row.legacy);
+      if (!/^[A-Z]{1,2}$/.test(pilotCode) || selected.length !== 1 || selected[0]?.company !== 1
+        || selected[0]?.module !== 3 || !selected[0]?.changes.convertTo) {
+        throw new ConflictError('Selecciona un tipo de pedido de prueba con una remisión en Convertir a.', 'ORDER_TEST_MOVEMENT_REQUIRED');
+      }
+    }
     if (omnisCode) assertOmnisSeriesCode('sales', orderType, omnisCode);
     if (companyId !== 1 && orderType && [this.pilotCode, this.omnisSeries.code].includes(orderType.toUpperCase())) throw this.seriesInUse();
     const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
@@ -63,11 +85,14 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     const regexOperator = usePostgresHistory() ? '~' : 'REGEXP';
     if (pilotCode) {
       // Derivada: la serie del piloto se crea en el catálogo web y debe ser exclusiva.
+      const prefix = `${code}%`;
+      const pattern = `^${code}[0-9]+$`;
+      const historicalInvoices = testFlow ? ` UNION ALL SELECT 1 FROM FDOC WHERE DNUM LIKE ? AND DNUM ${regexOperator} ?` : '';
       const [collision] = await readHistory<RowDataPacket>(
         `SELECT 1 FROM FTIPMV WHERE UPPER(TRIM(TICLA))=?
          UNION ALL SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND UPPER(TRIM(CATMCIATMP))=?
-         UNION ALL SELECT 1 FROM FPENC WHERE PENUM LIKE ? AND PENUM ${regexOperator} ? LIMIT 1`,
-        [code, code, `${code}%`, `^${code}[0-9]+$`],
+         UNION ALL SELECT 1 FROM FPENC WHERE PENUM LIKE ? AND PENUM ${regexOperator} ?${historicalInvoices} LIMIT 1`,
+        [code, code, prefix, pattern, ...(testFlow ? [prefix, pattern] : [])],
       );
       if (collision) throw this.seriesInUse();
       return { ...series, lastNumber: counter, webOnly: true };

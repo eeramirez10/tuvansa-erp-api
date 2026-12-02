@@ -2,11 +2,12 @@ import { queryEffectiveCompanyMovement } from '../../../../general-data/company/
 import type { RowDataPacket } from 'mysql2/promise';
 import { env } from '../../../../../config/env.js';
 import type { SalesTicketConversionSettings } from '../../domain/datasources/sales-ticket-conversion-data-source.js';
-import { resolveSalesDocumentSeries } from './mysql-sales-document-series.js';
+import { findWebTestMovement, resolveSalesDocumentSeries } from './mysql-sales-document-series.js';
 
 export async function mexicoSalesTicketConversionSettings(code = 'FA'): Promise<SalesTicketConversionSettings | null> {
   // Derivada de MFACT/86 y /322. La remisión web estándar usa IVA de 16% y un cargo en pesos.
-  const catalogSeries = env.MEXICO_WEB_BILLING_CATALOG_SERIES;
+  const testRemission = Boolean(await findWebTestMovement(4, code));
+  const catalogSeries = testRemission || env.MEXICO_WEB_BILLING_CATALOG_SERIES;
   const [rows] = await queryEffectiveCompanyMovement<Array<RowDataPacket & SalesTicketConversionSettings & {
     targetCode: string; folioWidth: number | null; folioCounter: number | null;
   }>>(
@@ -27,6 +28,6 @@ export async function mexicoSalesTicketConversionSettings(code = 'FA'): Promise<
   const { fiscalStart, fiscalEnd, targetCode, folioWidth, folioCounter } = row;
   return {
     fiscalStart, fiscalEnd,
-    ...(catalogSeries ? { series: await resolveSalesDocumentSeries('invoice', targetCode, folioWidth, folioCounter) } : {}),
+    ...(catalogSeries ? { series: await resolveSalesDocumentSeries('invoice', targetCode, folioWidth, folioCounter, testRemission) } : {}),
   };
 }

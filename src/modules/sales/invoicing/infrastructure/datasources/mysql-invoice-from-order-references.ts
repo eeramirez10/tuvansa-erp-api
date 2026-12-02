@@ -13,7 +13,7 @@ import type { OrderProps } from '../../../orders/domain/entities/order.js';
 import type {
   InvoiceFromOrderContext, InvoiceFromOrderProduct, InvoiceFromOrderReferences,
 } from '../../domain/datasources/invoice-from-order-data-source.js';
-import { resolveSalesDocumentSeries } from './mysql-sales-document-series.js';
+import { findWebTestMovement, resolveSalesDocumentSeries } from './mysql-sales-document-series.js';
 
 interface ReferencesRow extends RowDataPacket {
   fiscalStart: string | null;
@@ -53,11 +53,20 @@ interface ProductRow extends RowDataPacket {
 }
 
 const noReferences = 'El tipo de factura predeterminado de México no permite remitir este pedido.';
+const noTestReferences = 'Configura Convertir a en el tipo de pedido para apuntar a una remisión de prueba compatible.';
+const unavailableContext = (reason: string): InvoiceFromOrderContext => ({
+  reason, fiscalStart: '', fiscalEnd: '', customerTermsDays: 0, creditLimit: 0, creditBalance: 0, vat: 0, products: new Map(),
+});
 
 export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferences {
   async context(companyId: number, order: OrderProps): Promise<InvoiceFromOrderContext> {
     const warehouse = normalizeOrderWarehouse(order.warehouse);
     const ids = [...new Set(order.lines.filter(({ assigned }) => assigned > 0).map(({ productId }) => productId))];
+    const testOrder = companyId === 1 && order.webSalesPilot
+      ? await findWebTestMovement(3, order.movementType) : undefined;
+    const target = testOrder?.changes.convertTo;
+    if (testOrder && !target) return unavailableContext(noTestReferences);
+    const billingFromCatalog = Boolean(testOrder) || env.MEXICO_WEB_BILLING_CATALOG_SERIES;
     const client = await clientCatalogRecord(order.customer.id);
     const postgres = usePostgresHistory();
     const fiscalStart = "NULLIF(c.CIAFI,'1900-12-31')";
@@ -65,7 +74,7 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
     const query = await prepareEffectiveCatalogQuery(
       `SELECT ${postgres ? fiscalStart : `CAST(${fiscalStart} AS DATE)`} AS "fiscalStart",
          ${postgres ? `CASE WHEN NULLIF(c.CIAFF,'1900-12-31') IS NOT NULL THEN ${fiscalEnd} END` : `CAST(${fiscalEnd} AS DATE)`} AS "fiscalEnd",
-         TRIM(c.CIATMFACT) AS "invoiceType",TRIM(c.CIATMNC) AS "creditNoteType",TRIM(cl.CLICOD) AS "customerCode",
+         TRIM(m.TICLA) AS "invoiceType",TRIM(c.CIATMNC) AS "creditNoteType",TRIM(cl.CLICOD) AS "customerCode",
          m.TICEROS AS "folioWidth",m.TINUM AS "folioCounter",
          COALESCE(cl.CLIMONEDA,1) AS "customerCurrency",
          NULLIF(cl.CLIBAJA,'1900-12-31') IS NOT NULL AS blocked, COALESCE(cl.CLISOLOPOS,0)=2 AS "posRestricted",
@@ -75,24 +84,24 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
          CASE COALESCE(cl.CLITIPOIVA,0) WHEN 0 THEN m.TIIVA0 WHEN 1 THEN m.TIIVA1 WHEN 2 THEN m.TIIVA2 END AS vat,
          (${mexicoGlobalPepsCondition}) AS "automaticPeps"
        FROM {{FCIA!}} c
-       JOIN {{FTIPMV}} m ON TRIM(m.TICLA)=TRIM(c.CIATMFACT) AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
+       JOIN {{FTIPMV}} m ON TRIM(m.TICLA)=${target ? '?' : 'TRIM(c.CIATMFACT)'} AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
        LEFT JOIN FCLI cl ON cl.CLISEQ=?
-       WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND TRIM(c.CIATMFACT)<>''
+       WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND TRIM(m.TICLA)<>''
          AND m.TIFISCAL=0 AND m.TIAFINV=-1 AND m.TIAFCXC=1 AND m.TIAFVTS=1
-         AND ${env.MEXICO_WEB_BILLING_CATALOG_SERIES ? "TRIM(m.TICONVERTIR)<>''" : "TRIM(m.TICONVERTIR)='FE'"}
+         AND ${billingFromCatalog ? "TRIM(m.TICONVERTIR)<>''" : "TRIM(m.TICONVERTIR)='FE'"}
          AND SUBSTRING(c.CIACOMPORTA,2,1)='1' AND SUBSTRING(c.CIACOMPORTA,10,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,12,1)='1' AND SUBSTRING(c.CIACOMPORTA,37,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,45,1)='1' AND SUBSTRING(c.CIACOMPORTA,108,1)='1'
          AND EXISTS (SELECT 1 FROM {{FALMCAT}} WHERE TRIM(CATALM)=? AND TRIM(CATTIPO)='' AND CATMULTICIA IN (0,c.CIASEQ))
        LIMIT 2`,
-      [order.customer.id, companyId, warehouse], postgres,
+      [...(target ? [target] : []), order.customer.id, companyId, warehouse], postgres,
     );
     const [rows] = await queryEffectiveCompanyMovement<ReferencesRow[]>(query.sql, query.values, { company: companyId, modules: [4] }, true);
     const base = rows[0] && historyNumbers(rows[0], [
       'customerCurrency', 'intercompany', 'withheldVat', 'customerTermsDays', 'creditLimit', 'creditBalance', 'vat',
     ]);
     if (rows.length !== 1 || !base || (!base.customerCode && (!client || client.legacy))) {
-      return { reason: noReferences, fiscalStart: '', fiscalEnd: '', customerTermsDays: 0, creditLimit: 0, creditBalance: 0, vat: 0, products: new Map() };
+      return unavailableContext(testOrder ? noTestReferences : noReferences);
     }
     const changes = client?.changes;
     const rules = {
@@ -103,7 +112,7 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
       alternateCustomer: changes?.applyToClientCode ?? base.alternateCustomer,
     };
     if (rules.customerCode !== order.customer.code) {
-      return { reason: noReferences, fiscalStart: '', fiscalEnd: '', customerTermsDays: 0, creditLimit: 0, creditBalance: 0, vat: 0, products: new Map() };
+      return unavailableContext(noReferences);
     }
     let reason: string | null = null;
     if (rules.blocked) reason = 'El cliente está bloqueado para facturación.';
@@ -115,8 +124,8 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
       || !Number.isInteger(order.termsDays) || order.termsDays < 0
     ) reason = 'El cliente requiere una moneda, cuenta, plazo o impuesto fuera de la remisión estándar.';
 
-    const series = !reason && env.MEXICO_WEB_BILLING_CATALOG_SERIES
-      ? await resolveSalesDocumentSeries('remission', rules.invoiceType, rules.folioWidth, rules.folioCounter) : undefined;
+    const series = !reason && billingFromCatalog
+      ? await resolveSalesDocumentSeries('remission', rules.invoiceType, rules.folioWidth, rules.folioCounter, Boolean(testOrder)) : undefined;
     const products = new Map<number, InvoiceFromOrderProduct>();
     if (!reason && ids.length > 0) {
       const items = await readHistory<ProductRow>(

@@ -72,6 +72,8 @@ Evidencia local en `captures/approved-plan-browser-result.txt`.
 
 Con `MEXICO_WEB_BILLING_CATALOG_SERIES=true`, **Datos de la empresa → Factura** selecciona el tipo de la remisión de México mediante `FCIA.CIATMFACT`. **Tiket → Factura** lee **Convertir a** (`FTIPMV.TICONVERTIR`) del tipo guardado en la remisión y comprueba los efectos, IVA e indicador fiscal del tipo destino. La vista previa identifica ese destino. Los folios de ambos flujos usan la clave, el consecutivo y el ancho total de Tipos de movimiento.
 
+Para un pedido de prueba con `MEXICO_WEB_SALES_TEST_FLOW=true`, la remisión se elige por **Convertir a** del tipo de pedido. La conversión elige la factura por **Convertir a** del tipo registrado en la remisión. Ambos destinos deben ser tipos web de Facturación y sus series deben estar libres en OMNIS. El ajuste **Datos de la empresa → Factura** sigue aplicando al circuito habitual de pedidos.
+
 La reserva derivada en PostgreSQL usa el mayor entre **Número** del catálogo, los folios de esa serie emitidos en la web y el último consecutivo verificado en OMNIS para una serie nativa. Al guardar, ambas operaciones serializan la reserva por clave. El reintento recupera el mismo folio aunque cambie la configuración.
 
 Si una serie nativa tiene **Ceros a la izquierda** en cero, la API toma el ancho del mayor folio nativo comprobado. En el histórico de la copia, FE tiene ancho cero y su mayor folio es `FE0086197`, con nueve caracteres. Una clave exclusiva de pruebas requiere un ancho explícito.

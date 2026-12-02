@@ -64,6 +64,8 @@ Antes de abrir una captura o guardar un folio, la API comprueba que México siga
 
 La configuración `MEXICO_WEB_SALES_SERIES` sigue disponible para una serie que se cree en el catálogo web. La API comprueba que esté libre en OMNIS. Selecciona una sola modalidad. El piloto queda desactivado con ambas claves vacías.
 
+Con `MEXICO_WEB_SALES_TEST_FLOW=true` se puede probar el circuito completo con claves exclusivas de la web. La serie de `MEXICO_WEB_SALES_SERIES` aparece primero en la captura. Los demás tipos web de Pedidos de México aparecen si tienen **Convertir a** y su clave está libre en OMNIS. En **Tipos de movimiento**, duplica un tipo de pedido local indicando la clave de la remisión en **Convertir a**. En la remisión indica allí la clave de la factura. Para cambiar las claves de futuras pruebas crea los tipos con la clave nueva y selecciona el tipo de pedido al capturar. La remisión y la factura conservan el tipo y folio guardados. Esta ruta usa las fechas, permisos y validaciones de inventario del circuito de ventas.
+
 En **Datos Generales → Empresa**, confirma el almacén y las fechas **Del** y **Al** de captura. El inicio **Del** también corresponde al ejercicio fiscal. Usa un cliente, un agente y un producto aptos para el almacén. Da el permiso **Capturar cotizaciones y pedidos web de México** (`WEB_SALES_MX_CAPTURE`) al grupo capturista y usa `MPED5` en el grupo autorizador. El administrador del comportamiento 5 requiere el rol de administrador y acceso a **Comportamientos**.
 
 | Vista | Control | Endpoint | Procedencia y tablas |

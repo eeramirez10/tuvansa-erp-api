@@ -5,7 +5,8 @@ export type OrderAuthorizationCost = Pick<CaptureProduct, 'cost' | 'costCurrency
 
 export interface OrderReferenceDataSource {
   options(companyId?: number): Promise<Omit<CaptureOptions, 'types'>>;
-  orderNumberSeries(companyId: number): Promise<OrderNumberSeries>;
+  orderNumberSeries(companyId: number, requestedCode?: string): Promise<OrderNumberSeries>;
+  alternativeOrderNumberSeries?(companyId: number, defaultCode: string): Promise<OrderNumberSeries[]>;
   customer(code: string): Promise<CaptureCustomer>;
   searchCustomers(criteria: CaptureCustomerSearchCriteria, limit: number): Promise<CaptureCustomerMatch[]>;
   searchProducts(criteria: CaptureProductSearchCriteria, warehouse: string, limit: number): Promise<CaptureProductMatch[]>;

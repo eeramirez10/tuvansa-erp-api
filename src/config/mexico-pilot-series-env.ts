@@ -6,6 +6,7 @@ const omnisLastNumber = z.string().trim().regex(/^[0-9]{0,14}$/).default('')
 
 export const mexicoPilotSeriesEnv = z.object({
   MEXICO_WEB_SALES_SERIES: omnisSeriesCode,
+  MEXICO_WEB_SALES_TEST_FLOW: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   MEXICO_WEB_SALES_OMNIS_SERIES: omnisSeriesCode,
   MEXICO_WEB_SALES_OMNIS_LAST_NUMBER: omnisLastNumber,
   MEXICO_WEB_BILLING_CATALOG_SERIES: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),

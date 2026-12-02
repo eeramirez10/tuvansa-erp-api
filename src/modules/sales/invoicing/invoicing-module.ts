@@ -56,25 +56,27 @@ export const createInvoicingModule = (): Router => {
     () => env.NODE_ENV !== 'production' && postgresConfigured(),
   );
   const production = env.NODE_ENV === 'production';
-  const demonstrationFolio = production ? env.FACTURAMA_SANDBOX_PRODUCTION_FOLIO : '';
-  const sandboxEnabled = production ? Boolean(demonstrationFolio) : env.ERP_HISTORY_SOURCE === 'postgres';
-  const provider = env.FACTURAMA_SANDBOX_INVOICES && sandboxEnabled &&
+  const pilotFolio = env.FACTURAMA_SANDBOX_PRODUCTION_FOLIO;
+  const sandboxAvailable = production ? env.MEXICO_WEB_SALES_TEST_FLOW : env.ERP_HISTORY_SOURCE === 'postgres';
+  const provider = sandboxAvailable && env.FACTURAMA_SANDBOX_INVOICES &&
     env.FACTURAMA_SANDBOX_USER && env.FACTURAMA_SANDBOX_PASSWORD
     ? new FacturamaSandbox(env.FACTURAMA_SANDBOX_USER, env.FACTURAMA_SANDBOX_PASSWORD) : undefined;
-  const sandbox = provider && new SealSandboxInvoice(findLocal, invoice => facturamaInvoiceDraft(invoice, production), new PostgresInvoiceSandboxStamps(),
+  const sandbox = sandboxAvailable ? new SealSandboxInvoice(findLocal, facturamaInvoiceDraft, new PostgresInvoiceSandboxStamps(),
     async payload => {
       try {
+        if (!provider) return { state: 'uncertain', reason: 'El servicio de timbrado en sandbox está deshabilitado.' };
         const result = await provider.issue(payload);
         return result.status === 'active' ? result : {
           state: 'rejected', reason: 'El folio recuperado existe en Facturama y su estado no es vigente.',
         };
       } catch (error) {
         if (error instanceof FacturamaSandboxError && error.httpStatus === 400 && !error.uncertain) {
-          return { state: 'rejected', reason: 'Facturama rechazó los datos del comprobante. Consulta el folio en el sandbox.' };
+          return { state: 'rejected', reason: error.rejectionReason ?? 'Facturama rechazó los datos del comprobante. Revisa la factura en el sandbox.' };
         }
         return { state: 'uncertain', reason: 'Facturama no confirmó el resultado. Al reintentar se buscará primero el folio guardado.' };
       }
-    }, invoice => !production || (invoice.number === demonstrationFolio && invoice.movementType === 'FQ'));
+    }, invoice => Boolean(provider) && (!production || (invoice.number === pilotFolio && invoice.movementType === 'FQ')),
+    invoice => !production || invoice.movementType === 'FQ') : undefined;
   const panels = new InvoicePanelsWithSalesRemissionsDataSource(new LegacyMysqlInvoicePanelsDataSource(), stamping, pieces, conversion, sandbox);
   const panelsRepository = new InvoicePanelsRepositoryImpl(panels);
   const getPanel = new GetInvoicePanel(panelsRepository);

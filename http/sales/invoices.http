@@ -16,14 +16,29 @@
 @piecesKey = generar-uuid-por-cambio
 @ticketConversionKey = generar-uuid-por-conversion
 @invoiceTransferKey = generar-uuid-por-traspaso
-@sandboxInvoiceId = copiar-id-de-FEW-en-QA
+@sandboxInvoiceId = copiar-id-de-factura-de-prueba
+@sandboxVersion = copiar-sandboxStamping-preview-version
+@sandboxCfdiUse = elegir-uso-disponible
 @webOrigin = http://localhost:5173
 
-### Consultar Sellar en una FEW de prueba
+### Revisar los datos del receptor, los usos y las partidas
 GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal
+Cookie: {{webSessionCookie}}
 
-### Timbrar o recuperar el mismo comprobante de prueba con la sesión web
+### Timbrar con los datos revisados y la sesión web
 POST {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama
+Cookie: {{webSessionCookie}}
+Origin: {{webOrigin}}
+Content-Type: application/json
+
+{
+  "expectedVersion": "{{sandboxVersion}}",
+  "cfdiUse": "{{sandboxCfdiUse}}"
+}
+
+### Consultar y reintentar un envío incierto
+POST {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama
+Cookie: {{webSessionCookie}}
 Origin: {{webOrigin}}
 Content-Type: application/json
 
@@ -31,6 +46,7 @@ Content-Type: application/json
 
 ### Descargar el XML de sandbox desde PostgreSQL
 GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama/xml
+Cookie: {{webSessionCookie}}
 
 ### Consultar el formato y el contexto de impresión de una FEW de sandbox
 GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/print

@@ -8,6 +8,10 @@ import { requireSessionOrigin } from '../../../../general-data/users/presentatio
 import type { SealSandboxInvoice } from '../../application/use-cases/seal-sandbox-invoice.js';
 
 const params = z.object({ invoiceId: z.coerce.number().int().positive() });
+const request = z.union([
+  z.strictObject({ expectedVersion: z.string().regex(/^[a-f0-9]{64}$/), cfdiUse: z.string().regex(/^[A-Z]{1,2}\d{2}$/) }),
+  z.strictObject({}).transform(() => undefined),
+]);
 
 function actor(res: Response, administratorOnly: boolean) {
   const user = res.locals.webIdentity as WebIdentity | undefined;
@@ -30,8 +34,8 @@ export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice, adm
     const user = actor(res, administratorOnly);
     requireSessionOrigin(req);
     const { invoiceId } = params.parse(req.params);
-    z.strictObject({}).parse(req.body ?? {});
-    res.set('Cache-Control', 'no-store').json({ data: await configured().execute(invoiceId, user.id) });
+    const review = request.parse(req.body ?? {});
+    res.set('Cache-Control', 'no-store').json({ data: await configured().execute(invoiceId, user.id, review) });
   });
 
   router.get('/:invoiceId/actions/seal/facturama/xml', async (req, res) => {

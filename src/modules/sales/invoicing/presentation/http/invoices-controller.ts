@@ -1,4 +1,6 @@
 import type { RequestHandler } from 'express';
+import { env } from '../../../../../config/env.js';
+import type { WebIdentity } from '../../../../general-data/users/domain/user-directory.js';
 import { z } from 'zod';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
@@ -155,9 +157,18 @@ export class InvoicesController {
   panel = (key: InvoicePanelKey): RequestHandler => async (request, response, next) => {
     try {
       const { invoiceId } = invoiceParamsSchema.parse(request.params);
-      if (key === 'ticket-to-invoice') response.set('Cache-Control', 'no-store');
+      if (key === 'ticket-to-invoice' || key === 'seal' || key === 'print') response.set('Cache-Control', 'no-store');
       const panel = await this.getInvoicePanel.execute(invoiceId, key);
-      if (panel.data.sandboxStamping) requireDocumentBranch(1, response);
+      if (panel.data.sandboxStamping) {
+          requireDocumentBranch(1, response);
+          const user = response.locals.webIdentity as WebIdentity | undefined;
+          if (env.NODE_ENV === 'production' && !user?.administrator) {
+            delete panel.data.sandboxStamping;
+            panel.data.available = false;
+            panel.data.readOnly = true;
+            panel.data.reason = 'El timbrado de prueba requiere una sesión de administrador.';
+          }
+        }
       response.json(panel);
     } catch (error) { next(error); }
   };

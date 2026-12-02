@@ -8,6 +8,26 @@ export interface SandboxStampResult {
 
 export type SandboxStampState = 'ready' | 'blocked' | 'sending' | 'uncertain' | 'rejected' | 'stamped';
 
+export interface SandboxStampPreview {
+  version: string;
+  receiver: { taxId: string; name: string; fiscalRegime: string; postalCode: string };
+  cfdiUses: { code: string; label: string }[];
+  items: {
+    code: string; description: string; productCode: string; unitCode: string;
+    quantity: number; unitPrice: number; subtotal: number; discount: number; tax: number; total: number;
+  }[];
+}
+
+export interface SandboxStampDraft {
+  preview: SandboxStampPreview;
+  request(cfdiUse: string): object;
+}
+
+export interface SandboxStampReview {
+  expectedVersion: string;
+  cfdiUse: string;
+}
+
 export interface SandboxStampView {
   state: SandboxStampState;
   canSubmit: boolean;
@@ -15,6 +35,7 @@ export interface SandboxStampView {
   providerId: string | null;
   uuid: string | null;
   issuedAt: string | null;
+  preview?: SandboxStampPreview;
 }
 
 export interface SandboxStampEntry {

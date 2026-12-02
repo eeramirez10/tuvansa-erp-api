@@ -77,6 +77,40 @@ describe('Facturama Multiemisor en sandbox', () => {
     expect(transport.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'GET']);
   });
 
+  it.each([
+    ['original', true],
+    ['otro receptor', false],
+    ['otra partida', false],
+    ['otro impuesto', false],
+  ])('comprueba receptor y concepto del XML con revisión: %s', async (change, accepted) => {
+    const { transport, provider } = setup();
+    const reviewed = { ...invoice, Items: [{ ...invoice.Items[0]!, IdentificationNumber: 'QA-001' }] };
+    let signed = xml.replace('Total="116.00">', 'SubTotal="100.00" Total="116.00">')
+      .replace('<cfdi:Receptor Rfc="URE180429TM6"/>',
+        '<cfdi:Receptor Rfc="URE180429TM6" Nombre="UNIVERSIDAD ROBOTICA ESPAÑOLA" DomicilioFiscalReceptor="86991" RegimenFiscalReceptor="601" UsoCFDI="G01"/>')
+      .replace('<cfdi:Complemento>', `<cfdi:Conceptos><cfdi:Concepto ClaveProdServ="81112100" NoIdentificacion="QA-001"
+        ClaveUnidad="E48" Descripcion="Servicio local de prueba" ObjetoImp="02" Cantidad="1" ValorUnitario="100.00" Importe="100.00">
+        <cfdi:Impuestos><cfdi:Traslados><cfdi:Traslado Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Base="100" Importe="16"/>
+        </cfdi:Traslados></cfdi:Impuestos></cfdi:Concepto></cfdi:Conceptos><cfdi:Complemento>`);
+    if (change === 'otro receptor') signed = signed.replace('86991', '42501');
+    if (change === 'otra partida') signed = signed.replace('QA-001', 'QA-002');
+    if (change === 'otro impuesto') signed = signed.replace('Importe="16"', 'Importe="15"');
+    transport.mockResolvedValueOnce(json([])).mockResolvedValueOnce(json({ ...stamp, XmlBase64: Buffer.from(signed).toString('base64') }));
+    const result = provider.issue(reviewed);
+    if (accepted) await expect(result).resolves.toMatchObject({ uuid, recovered: false });
+    else await expect(result).rejects.toThrow('no corresponde');
+  });
+
+  it('muestra el campo rechazado por el PAC sin copiar los datos del proveedor', async () => {
+    const { transport, provider } = setup();
+    transport.mockResolvedValueOnce(json([])).mockResolvedValueOnce(json({
+      ModelState: { 'cfdi.Receiver.TaxZipCode': ['Código postal de un cliente'] },
+    }, 400)).mockResolvedValueOnce(json([]));
+    await expect(provider.issue(invoice)).rejects.toMatchObject({
+      httpStatus: 400, rejectionReason: 'Facturama rechazó la solicitud. Revisa el código postal fiscal del cliente.',
+    });
+  });
+
   it('rechaza un UUID diferente en la envoltura JSON de descarga', async () => {
     const { transport, provider } = setup();
     transport.mockResolvedValueOnce(json([found])).mockResolvedValueOnce(json({

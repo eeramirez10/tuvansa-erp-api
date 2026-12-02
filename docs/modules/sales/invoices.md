@@ -724,32 +724,37 @@ acuse que devolvió el sandbox contenía un UUID de ejemplo de 2021.
 El conector lo identifica como discrepante. Para la aceptación fiscal en
 producción se requiere un acuse correspondiente al UUID solicitado.
 
-### Sellar una FEW en el sandbox
+### Sellar una factura web en Facturama Sandbox
 
-Activa `FACTURAMA_SANDBOX_INVOICES=true` en el ambiente de QA con
-`ERP_HISTORY_SOURCE=postgres` y las credenciales de Facturama sandbox.
-El flujo está disponible en ambiente de desarrollo o prueba e identifica
-en pantalla el timbrado **Sin validez fiscal**.
+En QA, activa `FACTURAMA_SANDBOX_INVOICES=true` con
+`ERP_HISTORY_SOURCE=postgres` y las credenciales de Facturama Sandbox.
+En el ERP de producción, activa el circuito PQ → RQ → FQ y configura
+`FACTURAMA_SANDBOX_PRODUCTION_FOLIO` con un único folio FQ. La vista previa,
+el envío y la descarga de prueba en producción requieren una sesión de
+administrador. Para cerrar el piloto, deshabilita el envío y vacía el folio
+designado. Los XML archivados siguen disponibles en el circuito de ensayo.
 
-La FEW debe ser a crédito, con pesos e IVA de 16%. El CFDI usa el emisor
-de demostración EKU9003173C9, el lugar de expedición 42501 y método PPD.
-Se comprueba que la ficha corresponda al receptor de demostración URE180429TM6.
-Los conceptos usan `FINV.ICODSAT` y `FUNIDAD.UCODSAT`, precios, cantidades y
-descuentos de la FEW. El cálculo debe cuadrar con el subtotal, el descuento,
-el IVA y el total registrados.
+**Sellar** valida un ingreso a crédito en pesos con IVA del 16 %. El emisor
+usa el certificado de demostración EKU9003173C9 y el código postal 42501.
+La vista previa usa los datos fiscales actuales del cliente vinculado y
+la descripción, el código interno y los importes guardados en la factura.
+El operador elige el **Uso de CFDI** de la factura. Los campos del receptor
+y las claves SAT se comprueban con los catálogos del Anexo 20.
+El resultado se muestra como **Validación del ERP** y el comprobante como
+**Sin validez fiscal**. El RFC, el nombre y el domicilio se pueden cotejar
+en el portal del SAT. [Validador del SAT](https://wwwmat.sat.gob.mx/aplicacion/79615/valida-en-linea-rfc%C2%B4s-uno-a-uno-o-de-manera-masiva-hasta-5-mil-registros)
 
-Para una demostración desde el ERP de producción, configura
-`FACTURAMA_SANDBOX_INVOICES=true` y `FACTURAMA_SANDBOX_PRODUCTION_FOLIO` con
-un único folio FQ del circuito de prueba. **Sellar** prepara ese folio con
-el emisor y receptor de demostración y una descripción genérica por partida.
-Conserva las claves SAT y los importes de las partidas de prueba. El envío y
-la descarga requieren una sesión administradora. La solicitud va al sandbox
-y se registra como timbre de prueba. Retira la habilitación al concluir.
+El catálogo incluido se extrae de `catCFDI_V_4_20261120.xls` y conserva
+las vigencias de `c_CodigoPostal` (ambas hojas), `c_ClaveProdServ`,
+`c_ClaveUnidad`, `c_UsoCFDI` y `c_RegimenFiscal`. El JSON registra la URL
+y el SHA-256 del libro. Los códigos postales y de producto consecutivos con
+la misma vigencia se guardan como rangos inclusivos. Al actualizar el
+catálogo, vuelve a extraer las mismas hojas de la revisión oficial vigente.
 
 | Control | Endpoint relativo a `/api/sales/invoices` | Datos |
 | --- | --- | --- |
-| Sellar | `GET /:invoiceId/actions/seal` | Vista con elegibilidad y estado. Lee `FCLI.CLIRFC`, `FCLI.CLINOM`, `FCLI.CLICP`, `FCLI.CLIREGIMEN`, `FINV.ICODSAT` y `FUNIDAD.UCODSAT` cuando prepara una solicitud nueva. |
-| Timbrar en sandbox o Consultar y reintentar | `POST /:invoiceId/actions/seal/facturama` con `{}` | Persiste la solicitud en PostgreSQL antes del envío. Un reintento usa la misma solicitud, busca el folio en Facturama y guarda UUID, ID del proveedor, XML y SHA-256. |
+| Sellar | `GET /:invoiceId/actions/seal` | Lectura derivada. Incluye revisión, cliente, usos compatibles y partidas. Lee RFC, nombre, CP y régimen de `FCLI`, correcciones de `tuvansa.client_catalog` y claves de `FINV.ICODSAT` y `FUNIDAD.UCODSAT`. |
+| Timbrar en sandbox o Consultar y reintentar | `POST /:invoiceId/actions/seal/facturama` | El primer envío requiere `expectedVersion` y `cfdiUse`. La consulta de un envío incierto acepta `{}` y reutiliza la solicitud persistida. El API valida el XML devuelto contra el receptor, las partidas y los importes antes de archivarlo. |
 | Descargar XML | `GET /:invoiceId/actions/seal/facturama/xml` | Entrega los bytes guardados en `tuvansa.sales_facturama_sandbox_stamps`. |
 | Facturación / Imprimir | `GET /:invoiceId/actions/print` | La FEW timbrada en sandbox devuelve el estado, el importe con letra y `printCompany` con nombre y dirección de los datos efectivos de México (`FCIA` y `tuvansa.company_settings`). La web compone el PDF con el XML guardado y el formato `QCFDG88_33`. |
 

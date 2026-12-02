@@ -32,11 +32,12 @@ export const facturamaIncome = z.strictObject({
   PaymentMethod: z.enum(['PUE', 'PPD']),
   PaymentForm: z.string().regex(/^\d{2}$/),
   Issuer: fiscalParty.extend({ Rfc: z.literal(facturamaSandboxIssuerRfc) }),
-  Receiver: fiscalParty.extend({ CfdiUse: z.string().regex(/^[A-Z]\d{2}$/), TaxZipCode: z.string().regex(/^\d{5}$/) }),
+  Receiver: fiscalParty.extend({ CfdiUse: z.string().regex(/^[A-Z]{1,2}\d{2}$/), TaxZipCode: z.string().regex(/^\d{5}$/) }),
   Items: z.array(z.strictObject({
     ProductCode: z.string().regex(/^\d{8}$/),
+    IdentificationNumber: z.string().trim().min(1).max(100).optional(),
     Description: z.string().trim().min(1),
-    UnitCode: z.string().regex(/^[A-Z0-9]{2,3}$/),
+    UnitCode: z.string().regex(/^[A-Z0-9]{1,3}$/),
     Quantity: z.number().positive(),
     UnitPrice: amount,
     Subtotal: amount,
@@ -62,14 +63,63 @@ export class FacturamaSandboxError extends Error {
     message: string,
     readonly httpStatus?: number,
     readonly uncertain = false,
+    readonly rejectionReason?: string,
   ) { super(message); }
+}
+
+const xmlText = (value: string | undefined) => value?.trim().replace(/\s+/g, ' ');
+function numberMatches(value: string | undefined, expected: number, digits = 6) {
+  return value !== undefined && /^\d+(\.\d+)?$/.test(value) &&
+    Math.abs(Number(value) - expected) < 10 ** -digits / 2;
+}
+
+type XmlField = (name: string) => string | undefined;
+type CfdiItem = FacturamaIncome['Items'][number];
+function matchesConcept(field: XmlField, item: CfdiItem) {
+  return field('ClaveProdServ') === item.ProductCode && field('NoIdentificacion') === item.IdentificationNumber
+    && field('ClaveUnidad') === item.UnitCode && xmlText(field('Descripcion')) === xmlText(item.Description)
+    && field('ObjetoImp') === item.TaxObject && numberMatches(field('Cantidad'), item.Quantity)
+    && numberMatches(field('ValorUnitario'), item.UnitPrice) && numberMatches(field('Importe'), item.Subtotal)
+    && numberMatches(field('Descuento') ?? '0', item.Discount ?? 0);
+}
+
+function matchesVat(field: XmlField, expected: CfdiItem['Taxes'][0]) {
+  return field('Impuesto') === '002' && field('TipoFactor') === 'Tasa'
+    && numberMatches(field('TasaOCuota'), expected.Rate)
+    && numberMatches(field('Importe'), expected.Total) && numberMatches(field('Base'), expected.Base);
+}
+
+function rejectionReason(error: unknown) {
+  const failure = z.object({
+    Message: z.string().optional(),
+    MessageDetail: z.string().optional(),
+    ModelState: z.record(z.string(), z.array(z.string())).optional(),
+  }).safeParse(error);
+  if (!failure.success) return undefined;
+  const { Message, MessageDetail, ModelState } = failure.data;
+  const text = [Message, MessageDetail, ...Object.keys(ModelState ?? {}), ...Object.values(ModelState ?? {}).flat()].join(' ');
+  const fields: [RegExp, string][] = [
+    [/Receiver\.Rfc\b|RFC (?:del receptor|del cliente)/i, 'Revisa el RFC del cliente.'],
+    [/Receiver\.Name\b|nombre (?:del receptor|del cliente)/i, 'Revisa el nombre o la razón social del cliente.'],
+    [/TaxZipCode|DomicilioFiscalReceptor|código postal (?:fiscal )?(?:del receptor|del cliente)/i, 'Revisa el código postal fiscal del cliente.'],
+    [/FiscalRegime|RegimenFiscalReceptor|régimen fiscal del receptor/i, 'Revisa el régimen fiscal del cliente.'],
+    [/CfdiUse|UsoCFDI|uso (?:de |del )?CFDI/i, 'Revisa el Uso de CFDI de la factura.'],
+    [/ProductCode|ClaveProdServ|UnitCode|ClaveUnidad/i, 'Revisa las claves SAT de producto y unidad de las partidas.'],
+  ];
+  const reason = fields.find(([pattern]) => pattern.test(text))?.[1];
+  return reason ? `Facturama rechazó la solicitud. ${reason}` : undefined;
 }
 
 function verifyXml(xml: Buffer, expectedUuid: string, input: FacturamaIncome) {
   if (fiscalUuid(xml) !== expectedUuid) throw new FacturamaSandboxError('El XML y el UUID devueltos por Facturama no coinciden.');
   const namespace = 'http://www.sat.gob.mx/cfd/4';
   const parser = new SaxesParser({ xmlns: true });
-  let depth = 0;
+  const path: string[] = [];
+  // Las solicitudes archivadas anteriores al piloto pueden carecer de NoIdentificacion.
+  const reviewed = input.Items.some(item => item.IdentificationNumber !== undefined);
+  let conceptCount = 0;
+  let taxCount = 0;
+  let conceptsMatch = true;
   let headerMatches = false;
   let issuerMatches = false;
   let receiverMatches = false;
@@ -77,7 +127,8 @@ function verifyXml(xml: Buffer, expectedUuid: string, input: FacturamaIncome) {
   const total = Math.round(input.Items.reduce((sum, item) => sum + item.Total, 0) * 100);
   const encoding = xml[0] === 255 && xml[1] === 254 ? 'utf-16le' : xml[0] === 254 && xml[1] === 255 ? 'utf-16be' : 'utf-8';
   parser.on('opentag', tag => {
-    depth++;
+    path.push(tag.uri === namespace ? tag.local : '');
+    const depth = path.length;
     if (depth === 3 && tag.local === 'TimbreFiscalDigital' && tag.uri === 'http://www.sat.gob.mx/TimbreFiscalDigital') {
       certifierRfc = tag.attributes.RfcProvCertif?.value ?? null;
     }
@@ -87,14 +138,42 @@ function verifyXml(xml: Buffer, expectedUuid: string, input: FacturamaIncome) {
       headerMatches = field('Version') === '4.0' && field('Folio') === input.Folio && field('Serie') === input.Serie
         && field('Fecha') === input.Date && field('TipoDeComprobante') === input.CfdiType && field('Moneda') === input.Currency
         && field('MetodoPago') === input.PaymentMethod && field('FormaPago') === input.PaymentForm
-        && Math.round(Number(field('Total')) * 100) === total;
+        && numberMatches(field('Total'), total / 100, 2);
+      if (reviewed) {
+        const subtotal = input.Items.reduce((sum, item) => sum + item.Subtotal, 0);
+        const discount = input.Items.reduce((sum, item) => sum + (item.Discount ?? 0), 0);
+        headerMatches &&= numberMatches(field('SubTotal'), subtotal, 2) && numberMatches(field('Descuento') ?? '0', discount, 2);
+      }
     }
     if (depth === 2 && tag.local === 'Emisor') issuerMatches = field('Rfc') === input.Issuer.Rfc;
-    if (depth === 2 && tag.local === 'Receptor') receiverMatches = field('Rfc') === input.Receiver.Rfc;
+    if (depth === 2 && tag.local === 'Receptor') {
+      receiverMatches = field('Rfc') === input.Receiver.Rfc && (!reviewed || (
+        xmlText(field('Nombre')) === xmlText(input.Receiver.Name)
+        && field('DomicilioFiscalReceptor') === input.Receiver.TaxZipCode
+        && field('RegimenFiscalReceptor') === input.Receiver.FiscalRegime && field('UsoCFDI') === input.Receiver.CfdiUse
+      ));
+    }
+    if (!reviewed) return;
+    const location = path.join('/');
+    if (location === 'Comprobante/Conceptos/Concepto') {
+      const item = input.Items[conceptCount++];
+      taxCount = 0;
+      conceptsMatch &&= Boolean(item && matchesConcept(field, item));
+    }
+    if (location === 'Comprobante/Conceptos/Concepto/Impuestos/Traslados/Traslado') {
+      const tax = input.Items[conceptCount - 1]?.Taxes[taxCount++];
+      conceptsMatch &&= Boolean(tax && matchesVat(field, tax));
+    }
+    if (location === 'Comprobante/Conceptos/Concepto/Impuestos/Retenciones/Retencion') conceptsMatch = false;
   });
-  parser.on('closetag', () => { depth--; });
+  parser.on('closetag', () => {
+    if (reviewed && path.join('/') === 'Comprobante/Conceptos/Concepto') {
+      conceptsMatch &&= taxCount === input.Items[conceptCount - 1]?.Taxes.length;
+    }
+    path.pop();
+  });
   parser.write(new TextDecoder(encoding, { fatal: true }).decode(xml)).close();
-  if (!headerMatches || !issuerMatches || !receiverMatches) {
+  if (!headerMatches || !issuerMatches || !receiverMatches || (reviewed && (!conceptsMatch || conceptCount !== input.Items.length))) {
     throw new FacturamaSandboxError('El CFDI devuelto no corresponde a la solicitud guardada.');
   }
   return certifierRfc;
@@ -153,9 +232,11 @@ export class FacturamaSandbox {
       throw new FacturamaSandboxError(`Facturama no completó la comunicación durante ${operation}.`, undefined, true);
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
+      const reason = method === 'POST' && path === cfdiV4 && response.status === 400
+        ? rejectionReason(await response.json().catch(() => null)) : undefined;
+      if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
       const uncertain = response.status >= 500 || [408, 409, 429].includes(response.status);
-      throw new FacturamaSandboxError(`Facturama respondió HTTP ${response.status} durante ${operation}.`, response.status, uncertain);
+      throw new FacturamaSandboxError(`Facturama respondió HTTP ${response.status} durante ${operation}.`, response.status, uncertain, reason);
     }
     return response;
   }

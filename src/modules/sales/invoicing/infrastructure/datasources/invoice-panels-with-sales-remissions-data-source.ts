@@ -1,6 +1,7 @@
 import { customerCollectionReversalSql, customerCollectionReversalsAvailable } from '../../../../accounts-receivable/clients/infrastructure/datasources/customer-collection-reversal-reads.js';
 import { readCustomerCollections } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-customer-collections.js';
 import { invoicePieceVersion, originalPieceValue, type InvoicePieceStore } from '../../application/use-cases/edit-invoice-pieces.js';
+import { amountInWords } from '../../../../../shared/domain/format/amount-in-words.js';
 import type { SimulateSalesStamping } from '../../application/use-cases/simulate-sales-stamping.js';
 import type { SealSandboxInvoice } from '../../application/use-cases/seal-sandbox-invoice.js';
 import type { ConvertSalesTicket } from '../../application/use-cases/convert-sales-ticket.js';
@@ -168,9 +169,18 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
         ...base, available: true, source: 'postgres', items,
       };
     }
-    if (key === 'seal') {
-      const { status, cfdStatus, folio, canceled } = invoice;
+    if (key === 'seal' || key === 'print') {
       const sandboxStamping = await this.sandboxStamp?.inspect(invoice);
+      if (key === 'print' && sandboxStamping) return {
+        ...base, source: 'postgres', items: [], available: sandboxStamping.state === 'stamped', sandboxStamping,
+        ...(sandboxStamping.state === 'stamped'
+          ? { summary: { format: 'QCFDG88_33', amountInWords: amountInWords(invoice.totals.total) } }
+          : { reason: 'La impresión requiere un timbre de prueba confirmado.' }),
+      };
+      const { status, cfdStatus, folio, canceled } = invoice;
+      if (key === 'print') return {
+        ...base, source: 'static', available: false, items: [], reason: 'La impresión no está habilitada para este documento.',
+      };
       if (sandboxStamping) return {
         ...base, available: true, source: 'postgres', items: [],
         readOnly: !sandboxStamping.canSubmit, sandboxStamping,

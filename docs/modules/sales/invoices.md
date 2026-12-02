@@ -727,6 +727,7 @@ el IVA y el total registrados.
 | Sellar | `GET /:invoiceId/actions/seal` | Vista con elegibilidad y estado. Lee `FCLI.CLIRFC`, `FCLI.CLINOM`, `FCLI.CLICP`, `FCLI.CLIREGIMEN`, `FINV.ICODSAT` y `FUNIDAD.UCODSAT` cuando prepara una solicitud nueva. |
 | Timbrar en sandbox o Consultar y reintentar | `POST /:invoiceId/actions/seal/facturama` con `{}` | Persiste la solicitud en PostgreSQL antes del envío. Un reintento usa la misma solicitud, busca el folio en Facturama y guarda UUID, ID del proveedor, XML y SHA-256. |
 | Descargar XML | `GET /:invoiceId/actions/seal/facturama/xml` | Entrega los bytes guardados en `tuvansa.sales_facturama_sandbox_stamps`. |
+| Facturación / Imprimir | `GET /:invoiceId/actions/print` | La FEW timbrada en sandbox devuelve el estado y el importe con letra. La web compone el PDF a partir del XML guardado, con el formato `QCFDG88_33` configurado en `FTIPMV.TIREPNAME` para FE de México. |
 
 La tabla relaciona cada solicitud con `sales_ticket_conversions` mediante el
 ID de la FEW. Un envío en curso reserva temporalmente la fila. Una respuesta
@@ -735,6 +736,13 @@ reintentar. Un rechazo de Facturama queda visible con ese estado. El timbre
 de prueba tiene su propio registro y el estado fiscal del ERP sigue pendiente.
 La cancelación fiscal y el complemento de pagos 2.0 son operaciones separadas.
 [Complemento de pago](https://facturama.mx/docs/es/complementos/complemento-pago)
+
+El procedimiento `MFACT/21` selecciona `TIREPNAME`. Los PDF de Omnis
+`FE0051471` y `FE0053541` muestran logotipo, metadatos y QR en la cabecera,
+seguidos de Emisor, Receptor, Concepto, Totales y Sellos. La impresión de
+prueba usa los datos fiscales, el QR y los sellos del CFDI archivado e
+identifica el sandbox en cada página. El pie bancario y las condiciones
+comerciales requieren configuración vigente.
 
 El 2 de diciembre de 2026 se probó **Sellar** desde Chromium con una copia
 aislada de PostgreSQL y el cliente de demostración. Para `FEW00000004`

@@ -32,6 +32,10 @@ Content-Type: application/json
 ### Descargar el XML de sandbox desde PostgreSQL
 GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama/xml
 
+### Consultar el formato y el contexto de impresión de una FEW de sandbox
+GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/print
+Cookie: {{webSessionCookie}}
+
 ### Preparar una Remisión México desde un pedido web autorizado y asignado
 GET {{baseUrl}}/sales/invoices/from-order?orderNumber={{orderNumber}}
 

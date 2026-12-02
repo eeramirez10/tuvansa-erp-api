@@ -1,5 +1,5 @@
 import type { RowDataPacket } from 'mysql2';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type { SuppliersDataSource } from '../../domain/datasources/suppliers-data-source.js';
 import { Supplier } from '../../domain/entities/supplier.js';
 import type {
@@ -45,8 +45,13 @@ interface SupplierRow extends RowDataPacket {
   createdAt: string | null;
 }
 
-interface CountRow extends RowDataPacket { total: number }
-interface IdCodeRow extends RowDataPacket { id: number; code: string }
+interface CountRow { total: number }
+interface IdCodeRow { id: number; code: string }
+
+const dateResult = (column: string) => usePostgresHistory()
+  ? `NULLIF(${column}, '1900-12-31')`
+  : `CAST(NULLIF(${column}, '1900-12-31') AS DATE)`;
+const like = usePostgresHistory() ? 'ILIKE' : 'LIKE';
 
 const selectSupplierFields = `
   FPRV.PRVSEQ AS id,
@@ -56,81 +61,87 @@ const selectSupplierFields = `
   PRVCOLONIA AS neighborhood,
   PRVCD AS city,
   PRVEDO AS state,
-  PRVCP AS postalCode,
-  PRVCONT AS contactName,
+  PRVCP AS "postalCode",
+  PRVCONT AS "contactName",
   PRVTEL AS phone,
   PRVTEL2 AS phone2,
   PRVFAX AS fax,
   PRVEMAIL AS email,
-  PRVRFC AS taxId,
+  PRVRFC AS "taxId",
   PRVCURP AS curp,
-  PRVCTA AS accountingAccount,
-  PRVLISTA AS priceList,
+  PRVCTA AS "accountingAccount",
+  PRVLISTA AS "priceList",
   PRVDESC1 AS discount1,
   PRVDESC2 AS discount2,
-  PRVPLAZO AS paymentTermDays,
-  PRVAPLICAR AS applyToSupplierCode,
-  PRVCREDIT AS creditLimit,
-  PRVMONEDA AS currencyId,
+  PRVPLAZO AS "paymentTermDays",
+  PRVAPLICAR AS "applyToSupplierCode",
+  PRVCREDIT AS "creditLimit",
+  PRVMONEDA AS "currencyId",
   PRVTIPO AS type,
-  PRVPLAZOR AS actualPaymentTermDays,
-  PRVSANT AS previousBalance,
-  PRVSACT AS currentBalance,
-  PRVACUMULADO AS accumulatedPurchases,
-  CAST(NULLIF(PRVULTCOM, '1900-12-31') AS DATE) AS lastPurchaseAt,
-  CAST(NULLIF(PRVULTPAG, '1900-12-31') AS DATE) AS lastPaymentAt,
-  CAST(NULLIF(PRVBAJA, '1900-12-31') AS DATE) AS deactivatedAt,
-  PRVEVENTOS AS eventsMarker,
+  PRVPLAZOR AS "actualPaymentTermDays",
+  PRVSANT AS "previousBalance",
+  PRVSACT AS "currentBalance",
+  PRVACUMULADO AS "accumulatedPurchases",
+  ${dateResult('PRVULTCOM')} AS "lastPurchaseAt",
+  ${dateResult('PRVULTPAG')} AS "lastPaymentAt",
+  ${dateResult('PRVBAJA')} AS "deactivatedAt",
+  PRVEVENTOS AS "eventsMarker",
   PRVOBS AS notes,
-  CAST(NULLIF(PRVALTA, '1900-12-31') AS DATE) AS createdAt
+  ${dateResult('PRVALTA')} AS "createdAt"
 `;
 
-const toSupplier = (row: SupplierRow): Supplier => Supplier.create({
-  id: row.id,
-  code: row.code,
-  name: row.name,
-  isActive: row.deactivatedAt === null,
-  deactivatedAt: row.deactivatedAt,
-  address: {
-    street: row.street,
-    neighborhood: row.neighborhood,
-    city: row.city,
-    state: row.state,
-    postalCode: row.postalCode,
-  },
-  contact: {
-    name: row.contactName,
-    phone: row.phone,
-    phone2: row.phone2,
-    fax: row.fax,
-    email: row.email,
-  },
-  fiscal: {
-    taxId: row.taxId,
-    curp: row.curp,
-    accountingAccount: row.accountingAccount,
-  },
-  terms: {
-    priceList: row.priceList,
-    discounts: [row.discount1, row.discount2],
-    paymentTermDays: row.paymentTermDays,
-    applyToSupplierCode: row.applyToSupplierCode,
-    creditLimit: row.creditLimit,
-    currencyId: row.currencyId,
-    type: row.type,
-  },
-  totals: {
-    actualPaymentTermDays: row.actualPaymentTermDays,
-    previousBalance: row.previousBalance,
-    currentBalance: row.currentBalance,
-    accumulatedPurchases: row.accumulatedPurchases,
-    lastPurchaseAt: row.lastPurchaseAt,
-    lastPaymentAt: row.lastPaymentAt,
-  },
-  indicators: { hasEvents: row.eventsMarker === '*' },
-  notes: row.notes,
-  createdAt: row.createdAt,
-});
+function toSupplier(source: SupplierRow): Supplier {
+  const row = historyNumbers(source, [
+    'id', 'priceList', 'discount1', 'discount2', 'paymentTermDays', 'creditLimit', 'currencyId', 'type',
+    'actualPaymentTermDays', 'previousBalance', 'currentBalance', 'accumulatedPurchases',
+  ]);
+  return Supplier.create({
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    isActive: row.deactivatedAt === null,
+    deactivatedAt: row.deactivatedAt,
+    address: {
+      street: row.street,
+      neighborhood: row.neighborhood,
+      city: row.city,
+      state: row.state,
+      postalCode: row.postalCode,
+    },
+    contact: {
+      name: row.contactName,
+      phone: row.phone,
+      phone2: row.phone2,
+      fax: row.fax,
+      email: row.email,
+    },
+    fiscal: {
+      taxId: row.taxId,
+      curp: row.curp,
+      accountingAccount: row.accountingAccount,
+    },
+    terms: {
+      priceList: row.priceList,
+      discounts: [row.discount1, row.discount2],
+      paymentTermDays: row.paymentTermDays,
+      applyToSupplierCode: row.applyToSupplierCode,
+      creditLimit: row.creditLimit,
+      currencyId: row.currencyId,
+      type: row.type,
+    },
+    totals: {
+      actualPaymentTermDays: row.actualPaymentTermDays,
+      previousBalance: row.previousBalance,
+      currentBalance: row.currentBalance,
+      accumulatedPurchases: row.accumulatedPurchases,
+      lastPurchaseAt: row.lastPurchaseAt,
+      lastPaymentAt: row.lastPaymentAt,
+    },
+    indicators: { hasEvents: row.eventsMarker === '*' },
+    notes: row.notes,
+    createdAt: row.createdAt,
+  });
+}
 
 const statusCondition = (status: SupplierSearchCriteria['status']): string => {
   if (status === 'active') return " AND PRVBAJA = '1900-12-31'";
@@ -143,14 +154,14 @@ const excludeIds = (ids: number[]) => ids.length ? ` AND FPRV.PRVSEQ NOT IN (${i
 export class LegacyMysqlSuppliersDataSource implements SuppliersDataSource {
   async findByIds(ids: number[]): Promise<Map<number, Supplier>> {
     if (!ids.length) return new Map();
-    const [rows] = await legacyMysqlPool.execute<SupplierRow[]>(
+    const rows = await readHistory<SupplierRow>(
       `SELECT ${selectSupplierFields} FROM FPRV WHERE PRVSEQ IN (${ids.map(() => '?').join(',')})`, ids,
     );
     return new Map(rows.map((row) => [Number(row.id), toSupplier(row)]));
   }
 
   async findById(supplierId: number): Promise<Supplier | null> {
-    const [rows] = await legacyMysqlPool.execute<SupplierRow[]>(
+    const rows = await readHistory<SupplierRow>(
       `SELECT ${selectSupplierFields} FROM FPRV WHERE PRVSEQ = ? LIMIT 1`, [supplierId],
     );
     return rows[0] === undefined ? null : toSupplier(rows[0]);
@@ -159,25 +170,25 @@ export class LegacyMysqlSuppliersDataSource implements SuppliersDataSource {
   findFirst(): Promise<Supplier | null> { return this.findFirstExcluding([]); }
 
   async findFirstExcluding(ids: number[]): Promise<Supplier | null> {
-    const [rows] = await legacyMysqlPool.execute<SupplierRow[]>(
+    const rows = await readHistory<SupplierRow>(
       `SELECT ${selectSupplierFields} FROM FPRV WHERE 1=1${excludeIds(ids)} ORDER BY PRVCOD, FPRV.PRVSEQ LIMIT 1`, ids,
     );
     return rows[0] === undefined ? null : toSupplier(rows[0]);
   }
 
   async findAdjacent(supplierId: number, direction: SupplierNavigationDirection): Promise<Supplier | null> {
-    const [currentRows] = await legacyMysqlPool.execute<IdCodeRow[]>(
+    const currentRows = await readHistory<IdCodeRow>(
       'SELECT PRVSEQ AS id, PRVCOD AS code FROM FPRV WHERE PRVSEQ = ? LIMIT 1', [supplierId],
     );
     const current = currentRows[0];
     if (current === undefined) return null;
-    return this.findAdjacentByCode(current.code, current.id, direction, []);
+    return this.findAdjacentByCode(current.code, Number(current.id), direction, []);
   }
 
   async findAdjacentByCode(code: string, id: number, direction: SupplierNavigationDirection, excluded: number[]): Promise<Supplier | null> {
     const operator = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
-    const [rows] = await legacyMysqlPool.execute<SupplierRow[]>(
+    const rows = await readHistory<SupplierRow>(
       `SELECT ${selectSupplierFields}
          FROM FPRV
         WHERE (PRVCOD ${operator} ? OR (PRVCOD = ? AND PRVSEQ ${operator} ?))${excludeIds(excluded)}
@@ -193,17 +204,17 @@ export class LegacyMysqlSuppliersDataSource implements SuppliersDataSource {
   async searchExcluding(criteria: SupplierSearchCriteria, excluded: number[]): Promise<SupplierSearchResult> {
     const searchCondition = criteria.query === undefined
       ? ''
-      : ' AND (PRVCOD LIKE ? OR PRVNOM LIKE ? OR PRVRFC LIKE ?)';
+      : ` AND (PRVCOD ${like} ? OR PRVNOM ${like} ? OR PRVRFC ${like} ?)`;
     const where = `1 = 1${statusCondition(criteria.status)}${searchCondition}${excludeIds(excluded)}`;
     const parameters = [...(criteria.query === undefined ? [] : Array<string>(3).fill(`%${criteria.query}%`)), ...excluded];
-    const [rows] = await legacyMysqlPool.execute<SupplierRow[]>(
+    const rows = await readHistory<SupplierRow>(
       `SELECT ${selectSupplierFields} FROM FPRV WHERE ${where}
        ORDER BY PRVCOD, FPRV.PRVSEQ LIMIT ? OFFSET ?`,
       [...parameters, criteria.limit, criteria.offset],
     );
-    const [counts] = await legacyMysqlPool.execute<CountRow[]>(
+    const counts = await readHistory<CountRow>(
       `SELECT COUNT(*) AS total FROM FPRV WHERE ${where}`, parameters,
     );
-    return { items: rows.map(toSupplier), total: counts[0]?.total ?? 0 };
+    return { items: rows.map(toSupplier), total: Number(counts[0]?.total ?? 0) };
   }
 }

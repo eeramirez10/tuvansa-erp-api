@@ -32,7 +32,7 @@ export class MysqlSupplierPaymentReferences implements SupplierPaymentReferences
     const settingsParams = terms ? [liability?.code ?? null, terms.accountCode, companyId] : [supplierId, liability?.code ?? null, companyId];
     const [[configuration], bankAccounts] = await Promise.all([
       queryEffectiveMovementTypes<ConfigurationRow[]>(
-        `SELECT TRIM(c.CIAPOLIZAEGR) AS policyType, TRIM(a.BCOD) AS supplierAccount, TRIM(a.BNOMBRE) AS supplierAccountName
+        `SELECT TRIM(c.CIAPOLIZAEGR) AS "policyType", TRIM(a.BCOD) AS "supplierAccount", TRIM(a.BNOMBRE) AS "supplierAccountName"
          FROM FCIA c
          ${supplierSource}
          JOIN FBENC a ON a.BCOD = coalesce(?,${supplierAccountSql}) AND a.BMOVS = 1
@@ -48,7 +48,7 @@ export class MysqlSupplierPaymentReferences implements SupplierPaymentReferences
              WHERE t.TICLA = c.CIAPOLIZAEGR AND t.TIMODULO = 9 AND t.TIMULTICIA IN (0,c.CIASEQ)
            )
          ORDER BY a.BSEQ LIMIT 2`,
-        settingsParams, { company: companyId, modules: [9], codes: ['PP', '2'] },
+        settingsParams, { company: companyId, modules: [9], codes: ['PP', '2'] }, true,
       ),
       this.banks(companyId, selectedBankId, lookup),
     ]);

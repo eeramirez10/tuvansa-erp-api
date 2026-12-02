@@ -1,5 +1,6 @@
 import type { RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type { SupplierPanelsDataSource } from '../../domain/datasources/supplier-panels-data-source.js';
 import type {
   SupplierClassificationResult,
@@ -10,7 +11,7 @@ import type {
 import { readSupplierActivity, readSupplierClassifications, readSupplierClassifiers } from './mysql-supplier-catalog-references.js';
 import { readHistoricalSupplierBalances } from './mysql-historical-supplier-balances.js';
 
-interface IdentityRow extends RowDataPacket {
+interface IdentityRow {
   id: number;
   code: string;
   name: string;
@@ -21,16 +22,16 @@ const classificationLabels = [
   'AGENTE', 'TIPO CLIENTE', 'SUCURSAL', '', '', 'TIPO', 'FLETE', 'TIPO DE PROVEEDOR', 'PROYECTO',
 ] as const;
 
-const toRecords = (rows: RowDataPacket[]): Array<Record<string, unknown>> =>
+const toRecords = (rows: object[]): Array<Record<string, unknown>> =>
   rows.map((row) => ({ ...row }));
 
 export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSource {
   private async findSupplier(supplierId: number): Promise<SupplierPanelIdentity | null> {
-    const [rows] = await legacyMysqlPool.execute<IdentityRow[]>(`
-      SELECT PRVSEQ AS id, PRVCOD AS code, PRVNOM AS name, PRVSACT AS currentBalance
+    const [row] = await readHistory<IdentityRow>(`
+      SELECT PRVSEQ AS id, PRVCOD AS code, PRVNOM AS name, PRVSACT AS "currentBalance"
       FROM FPRV WHERE PRVSEQ = ? LIMIT 1
     `, [supplierId]);
-    return rows[0] ?? null;
+    return row ? historyNumbers(row, ['id', 'currentBalance']) : null;
   }
 
   async findPanel(supplierId: number, key: SupplierPanelKey): Promise<SupplierPanelResult | null> {
@@ -100,31 +101,37 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     }
 
     const rows = key === 'balance' ? await readHistoricalSupplierBalances(supplierId)
+      : key === 'movements' ? await this.readMovements(supplierId)
       : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
     const items = toRecords(rows);
     const summary = this.buildSummary(key, items);
     return { supplier, items, ...(summary === undefined ? {} : { summary }) };
   }
 
+  private async readMovements(supplierId: number) {
+    const date = usePostgresHistory() ? 'LEFT(AFECHA, 10)' : 'DATE(AFECHA)';
+    const rows = await readHistory<RowDataPacket>(`
+      SELECT FAX.ASEQ AS id, FDOC.DSEQ AS "receiptId", 0 AS company, ${date} AS date, DNUM AS document,
+             ACANT AS amount, ATIPMV AS "movementType", AREFPAG AS "paymentReference",
+             AUSEQ AS "userId", ADIFCAMBIAR AS "exchangeDifference",
+             ATIPOC AS "exchangeRate", APOLIZA AS policy,
+             DREFERELLOS AS "documentReference", DESCXC AS "accountType", DMONEDA AS currency
+      FROM FAX LEFT JOIN FPRV ON FAX.PRVSEQ = FPRV.PRVSEQ
+      LEFT JOIN FDOC ON FAX.DSEQ = FDOC.DSEQ
+      WHERE FPRV.PRVSEQ = ? AND AMES = 1 AND DEST = 0 AND DMULTICIA = 1
+      ORDER BY FPRV.PRVSEQ, FAX.ASEQ
+    `, [supplierId]);
+    return rows.map(row => historyNumbers(row, [
+      'id', 'receiptId', 'company', 'amount', 'userId', 'exchangeDifference', 'exchangeRate', 'accountType', 'currency',
+    ]));
+  }
+
   private executePanelQuery(
     supplierId: number,
     supplierCode: string,
-    key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts' | 'balance'>,
+    key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts' | 'balance' | 'movements'>,
   ): Promise<[RowDataPacket[], unknown]> {
     switch (key) {
-      case 'movements':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FAX.ASEQ AS id, FDOC.DSEQ AS receiptId, 0 AS company, DATE(AFECHA) AS date, DNUM AS document,
-                 ACANT AS amount, ATIPMV AS movementType, AREFPAG AS paymentReference,
-                 AUSEQ AS userId, ADIFCAMBIAR AS exchangeDifference,
-                 ATIPOC AS exchangeRate, APOLIZA AS policy,
-                 DREFERELLOS AS documentReference, DESCXC AS accountType,
-                 DMONEDA AS currency
-          FROM FAX LEFT JOIN FPRV ON FAX.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FDOC ON FAX.DSEQ = FDOC.DSEQ
-          WHERE FPRV.PRVSEQ = ? AND AMES = 1 AND DEST = 0 AND DMULTICIA = 1
-          ORDER BY FPRV.PRVSEQ, FAX.ASEQ
-        `, [supplierId]);
       case 'invoices':
         return legacyMysqlPool.execute<RowDataPacket[]>(`
           SELECT FDOC.DSEQ AS id, DMULTICIA AS company, DNUM AS document,

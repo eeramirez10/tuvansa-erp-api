@@ -15,7 +15,7 @@ import { env } from '../../../../../config/env.js';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { readLegacySaleStock } from '../../../../sales/orders/infrastructure/datasources/sales-order-inventory-stock.js';
 import { supplierCatalogRecord } from '../../../../accounts-payable/suppliers/infrastructure/datasources/postgres-supplier-catalog-data-source.js';
 import {
@@ -67,6 +67,7 @@ const requiresNativeConfirmation = (flags: string | null | undefined) =>
   behaviorFlag(flags, receiveConfirmedPurchaseOrderBehaviorPosition) === true;
 const confirmationSnapshot = (order: PurchaseOrderProps) =>
   JSON.stringify([order.number, order.lines.map(({ id, assigned }) => [id, assigned])]);
+const dateResult = (expression: string) => usePostgresHistory() ? expression : `CAST(${expression} AS DATE)`;
 
 export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionWriteReferences, ReceiptCancellationReferences {
   constructor(
@@ -80,25 +81,28 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
     const supplier = await supplierCatalogRecord(supplierId);
     if (supplier?.deleted) return undefined;
     const source = supplier ? '' : 'JOIN FPRV S ON S.PRVSEQ=?';
-    const supplierFields = supplier ? '' : `,S.PRVTOLERANCIA AS tolerance,S.PRVPLAZO AS terms,S.PRVCTA AS supplierAccount,
-      S.PRVINTERCIA AS betweenCompanies,S.PRVRETIVA AS withheldVat,S.PRVRETISR AS withheldIsr`;
+    const supplierFields = supplier ? '' : `,S.PRVTOLERANCIA AS tolerance,S.PRVPLAZO AS terms,S.PRVCTA AS "supplierAccount",
+      S.PRVINTERCIA AS "betweenCompanies",S.PRVRETIVA AS "withheldVat",S.PRVRETISR AS "withheldIsr"`;
     const [rows] = await queryEffectiveCompanyMovement<ReceiptRules[]>(
-      `SELECT C.CIACOMPORTA AS flags,C.CIAPLUGS AS plugs,C.CIANOCOSTOS AS noCosts,
-         M.TINUM AS counter,M.TICEROS AS width,TRIM(M.TIALM) AS movementWarehouse,M.TIIVA0 AS movementVat,
-         ? AS defaultWarehouse,TRIM(C.CIAALM) AS companyWarehouse,
-         CAST(NULLIF(C.CIAFI,'1900-12-31') AS DATE) AS fiscalStart,
-         CAST(COALESCE(NULLIF(C.CIAFFU,'1900-12-31'),NULLIF(C.CIAFF,'1900-12-31')) AS DATE) AS fiscalEnd,
-         TRIM(M.TICLA) AS movement, M.TIAFINV AS stockSign, M.TIAFCXC AS payableSign, M.TIAFVTS AS invoiceSign,
-         C.CIAPOLIZACONT AS policyType, M.TICONTA AS accountMode, M.TICUENTA AS movementAccount,
-         C.CIATASAIVA AS vatRate,C.CIACTAIVAC AS vatAccount,C.CIACTAIVAC2 AS alternateVatAccount
+      `SELECT C.CIACOMPORTA AS flags,C.CIAPLUGS AS plugs,C.CIANOCOSTOS AS "noCosts",
+         M.TINUM AS counter,M.TICEROS AS width,TRIM(M.TIALM) AS "movementWarehouse",M.TIIVA0 AS "movementVat",
+         ? AS "defaultWarehouse",TRIM(C.CIAALM) AS "companyWarehouse",
+         ${dateResult("NULLIF(C.CIAFI,'1900-12-31')")} AS "fiscalStart",
+         ${dateResult("COALESCE(NULLIF(C.CIAFFU,'1900-12-31'),NULLIF(C.CIAFF,'1900-12-31'))")} AS "fiscalEnd",
+         TRIM(M.TICLA) AS movement, M.TIAFINV AS "stockSign", M.TIAFCXC AS "payableSign", M.TIAFVTS AS "invoiceSign",
+         C.CIAPOLIZACONT AS "policyType", M.TICONTA AS "accountMode", M.TICUENTA AS "movementAccount",
+         C.CIATASAIVA AS "vatRate",C.CIACTAIVAC AS "vatAccount",C.CIACTAIVAC2 AS "alternateVatAccount"
          ${supplierFields}
        FROM {{FCIA!}} C JOIN {{FTIPMV}} M ON M.TICLA=? AND M.TIMULTICIA IN (0,?) AND M.TIMODULO=7
        ${source}
        WHERE C.CIASEQ=1 AND C.CIAALIAS='TUVANSA' ORDER BY M.TIMULTICIA DESC,M.TISEQ LIMIT 1`,
       [branch.warehouse, branch.receptionType, companyId, ...(supplier ? [] : [supplierId])],
-      { company: companyId, modules: [7], codes: [branch.receptionType] },
+      { company: companyId, modules: [7], codes: [branch.receptionType] }, true,
     );
-    const rules = rows[0];
+    const rules = rows[0] && historyNumbers(rows[0], [
+      'noCosts', 'counter', 'width', 'movementVat', 'stockSign', 'payableSign', 'invoiceSign',
+      'accountMode', 'vatRate', 'tolerance', 'terms', 'betweenCompanies', 'withheldVat', 'withheldIsr',
+    ]);
     if (rules && companyId === 1 && rules.companyWarehouse) rules.defaultWarehouse = rules.companyWarehouse;
     return rules && supplier ? {
       ...rules, tolerance: supplier.tolerancePercent, terms: supplier.supplier.terms.paymentTermDays,
@@ -118,17 +122,24 @@ export class MysqlPurchaseReceptionWriteReferences implements PurchaseReceptionW
 
   private async products(ids: number[]): Promise<Map<number, ProductRules>> {
     if (ids.length === 0) return new Map();
-    const [rows] = await legacyMysqlPool.execute<ProductRules[]>(
-      `SELECT ISEQ AS id, IUM AS unit, NULLIF(IALTA,'1900-12-31') AS receivedAt, INOCAPAS AS noLayers,
-        IPORCIVA AS vatCode, IRETIVA AS withheldVat, IPORCIEPES AS exciseRate, IFIJOIEPS AS exciseUnit,
-        IPORCARANC AS tariff, ICTA AS account, ICTADEV AS returnAccount,
-        (INOCAPAS<>1 AND ITIPO IN (0,1,3)) AS layerProduct, ICONTROLPZAS AS controlsPieces,
-        ISTKACT AS openingStock, ILISTA4 AS average, ILISTA5 AS last, IADVALOREM AS adValorem,
-        TRIM(IPEDIMENTO) AS customsEntry, TRIM(IADUANA) AS customsOffice,
-        CASE WHEN IFECHAIMPORT>='1901-01-01' THEN DATE_FORMAT(IFECHAIMPORT,'%Y-%m-%d') END AS importDate
+    const importDate = usePostgresHistory() ? 'LEFT(IFECHAIMPORT, 10)' : "DATE_FORMAT(IFECHAIMPORT,'%Y-%m-%d')";
+    const rows = await readHistory<ProductRules>(
+      `SELECT ISEQ AS id, IUM AS unit, NULLIF(IALTA,'1900-12-31') AS "receivedAt", INOCAPAS AS "noLayers",
+        IPORCIVA AS "vatCode", IRETIVA AS "withheldVat", IPORCIEPES AS "exciseRate", IFIJOIEPS AS "exciseUnit",
+        IPORCARANC AS tariff, ICTA AS account, ICTADEV AS "returnAccount",
+        (INOCAPAS<>1 AND ITIPO IN (0,1,3)) AS "layerProduct", ICONTROLPZAS AS "controlsPieces",
+        ISTKACT AS "openingStock", ILISTA4 AS average, ILISTA5 AS last, IADVALOREM AS "adValorem",
+        TRIM(IPEDIMENTO) AS "customsEntry", TRIM(IADUANA) AS "customsOffice",
+        CASE WHEN IFECHAIMPORT>='1901-01-01' THEN ${importDate} END AS "importDate"
        FROM FINV WHERE ISEQ IN (${ids.map(() => '?').join(',')})`, ids,
     );
-    const result = new Map(rows.map((item) => [item.id, item]));
+    const result = new Map(rows.map(source => {
+      const item = historyNumbers(source, [
+        'id', 'noLayers', 'vatCode', 'withheldVat', 'exciseRate', 'exciseUnit', 'tariff',
+        'controlsPieces', 'openingStock', 'average', 'last', 'adValorem',
+      ]);
+      return [item.id, item];
+    }));
     const [references, otherData] = await Promise.all([catalogProductsById(ids), catalogOtherData(ids)]);
     for (const [id, { document, deleted, revision }] of references) {
       if (deleted || !document.isActive) {

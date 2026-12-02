@@ -1,4 +1,5 @@
 import type { MovementDocument } from '../../../../inventories/movements/domain/entities/inventory-movement.js';
+import type { DocumentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
 import type { InventoryPepsCost } from '../../../../inventories/movements/domain/entities/inventory-peps-cost.js';
 import type { OrderProps } from '../../../orders/domain/entities/order.js';
 import type { InvoiceLine, InvoiceProps } from '../entities/invoice.js';
@@ -25,6 +26,7 @@ export interface InvoiceFromOrderStock {
 }
 
 export interface InvoiceFromOrderPosting {
+  series?: DocumentSeries;
   order: OrderProps;
   invoice: Omit<InvoiceProps, 'id' | 'number' | 'lines'> & { lines: Omit<InvoiceLine, 'id'>[] };
   movement: {
@@ -75,6 +77,7 @@ export interface InvoiceFromOrderContext {
   fiscalEnd: string;
   invoiceType?: string;
   creditNoteType?: string;
+  series?: DocumentSeries;
   customerTermsDays: number;
   creditLimit: number;
   creditBalance: number;

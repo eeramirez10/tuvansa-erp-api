@@ -118,7 +118,7 @@ export class PostgresCustomerCollections implements CustomerCollectionDataSource
           FROM tuvansa.customer_collections collection ${reversal.join}
           WHERE collection.remission_id=r.id AND collection.company_id=r.company_id AND collection.client_id=r.customer_id
          ) AS payments` : ''}
-       WHERE r.id = $1 AND r.company_id = $2 AND r.customer_id = $3 AND r.number LIKE 'FAW%'`,
+       WHERE r.id = $1 AND r.company_id = $2 AND r.customer_id = $3`,
       [identity.remissionId, identity.companyId, identity.clientId],
     );
     return row ?? null;

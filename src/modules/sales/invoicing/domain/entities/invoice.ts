@@ -83,6 +83,18 @@ export interface InvoiceProps {
   lines: InvoiceLine[];
 }
 
+export const salesRemissionIdStart = 7100000000000;
+export const salesRemissionIdEnd = salesRemissionIdStart + 99999998;
+
+export function isLocalSalesRemissionId(id: number) {
+  return id >= salesRemissionIdStart && id <= salesRemissionIdEnd;
+}
+
+export function invoiceFolioParts(number: string) {
+  const match = /^(FEW|[A-Z]{1,2})([0-9]+)$/.exec(number);
+  return match ? { series: match[1]!, folio: match[2]! } : null;
+}
+
 export class Invoice {
   private constructor(private readonly props: InvoiceProps) {}
 

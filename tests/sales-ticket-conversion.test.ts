@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js';
 import type { env } from '../src/config/env.js';
 import { webAccess } from '../src/modules/general-data/users/users-module.js';
 import { movementDefaults } from '../src/modules/general-data/movement-types/domain/movement-type.js';
+import { documentSeries, type DocumentSeries } from '../src/modules/general-data/movement-types/domain/document-series.js';
 import {
   movementTypeMigrations, postgresMovementTypes,
 } from '../src/modules/general-data/movement-types/infrastructure/datasources/postgres-movement-types.js';
@@ -14,6 +15,7 @@ import { CreateInvoiceFromOrder } from '../src/modules/sales/invoicing/applicati
 import type { SalesTicketConversionDataSource, SalesTicketConversionSettings, SalesTicketConversionSource } from '../src/modules/sales/invoicing/domain/datasources/sales-ticket-conversion-data-source.js';
 import { postInvoiceFromOrder } from '../src/modules/sales/invoicing/domain/entities/invoice-from-order.js';
 import { PostgresSalesRemissions } from '../src/modules/sales/invoicing/infrastructure/datasources/postgres-sales-remissions.js';
+import { PostgresSalesTicketConversions } from '../src/modules/sales/invoicing/infrastructure/datasources/postgres-sales-ticket-conversions.js';
 import type { OrderProps } from '../src/modules/sales/orders/domain/entities/order.js';
 import { PostgresOrderOverlayDataSource } from '../src/modules/sales/orders/infrastructure/datasources/postgres-order-overlay-data-source.js';
 import type { PostgresConnectionFactory } from '../src/shared/infrastructure/database/postgres-pool.js';
@@ -134,22 +136,66 @@ function assignedOrder(id: number): OrderProps {
   };
 }
 
-async function postFirstRemission(connect: PostgresConnectionFactory) {
+async function postFirstRemission(connect: PostgresConnectionFactory, series?: DocumentSeries, orderNumber = 'PW9001') {
   const orders = new PostgresOrderOverlayDataSource(connect, () => true);
   const sales = new PostgresSalesRemissions(orders, connect, { layers: async () => [] });
-  const order = await orders.create(async (id) => assignedOrder(id));
+  const order = await orders.create(async (id) => ({ ...assignedOrder(id), number: orderNumber }));
   const requestKey = randomUUID();
   const input = { orderNumber: order.number, requestKey, revision: 1, issuedAt: originalDate, lines: [{ orderLineId: 101, quantity: 2 }] };
   const { invoice } = await sales.commit({
     companyId: 1, userId: 1, requestKey, orderId: order.id, orderNumber: order.number, revision: 1, fingerprint: 'a'.repeat(64),
     post: async (current, balance) => postInvoiceFromOrder(current, {
       fiscalStart: '2025-01-01', fiscalEnd: '2025-12-31', reason: null, vat: 16, customerTermsDays: 30, creditLimit: 1000,
+      ...(series ? { series, invoiceType: series.code } : {}),
       creditBalance: 0, products: new Map([[7, { id: 7, code: 'A', unit: 'PZ', package: '', family: '', cost: 25,
         legacyOnHand: 20, legacyAssigned: 0, supported: true }]]),
     }, input, 1, 1, balance ?? 0),
   });
   return { invoice, order };
 }
+
+it('reserves catalog folios and preserves the legacy remissions and conversions when the schema advances', async () => {
+  const db = new PGlite();
+  const connect: PostgresConnectionFactory = async () => ({
+    async query<T extends object>(sql: string, values?: unknown[]) {
+      if (values) return db.query<T>(sql, values);
+      return { rows: ((await db.exec(sql)).at(-1)?.rows ?? []) as T[] };
+    },
+    release() {},
+  });
+  try {
+    const storage = new PostgresSalesTicketConversions(connect, () => true);
+    const old = await postFirstRemission(connect);
+    const today = () => originalDate;
+    const legacyConversion = new ConvertSalesTicket(storage, async () => fiscal2025, today);
+    const previous = await legacyConversion.preview(old.invoice.id);
+    const legacyRequest = { requestKey: randomUUID(), expectedVersion: previous!.preview.version! };
+    const oldInvoice = await legacyConversion.execute(old.invoice.id, legacyRequest);
+    expect(oldInvoice).toMatchObject({ sourceNumber: 'FAW00000001', number: 'FEW00000001' });
+
+    const remissionSeries = { ...documentSeries('RQ', 7, 12), nativeFolio: true as const };
+    const current = await postFirstRemission(connect, remissionSeries, 'PW9002');
+    expect(current.invoice).toMatchObject({ number: 'RQ00013', movementType: 'RQ' });
+    let destination = { ...documentSeries('FQ', 9, 800), nativeFolio: true as const };
+    const conversion = new ConvertSalesTicket(storage, async (source) => {
+      expect(source).toBe('RQ');
+      return { ...fiscal2025, series: destination };
+    }, today);
+    const stale = await conversion.preview(current.invoice.id);
+    expect(stale?.preview.targetType).toBe('FQ');
+    destination = { ...destination, lastNumber: 801 };
+    await expect(conversion.execute(current.invoice.id, { requestKey: randomUUID(), expectedVersion: stale!.preview.version! }))
+      .rejects.toMatchObject({ code: 'SALES_TICKET_CONVERSION_STALE' });
+    const fresh = await conversion.preview(current.invoice.id);
+    const input = { requestKey: randomUUID(), expectedVersion: fresh!.preview.version! };
+    const invoice = await conversion.execute(current.invoice.id, input);
+    expect(invoice).toMatchObject({ sourceNumber: 'RQ00013', number: 'FQ0000802' });
+    await expect(conversion.execute(current.invoice.id, input)).resolves.toEqual(invoice);
+    await expect(legacyConversion.execute(old.invoice.id, legacyRequest)).resolves.toEqual(oldInvoice);
+    expect((await db.query("SELECT number, invoice->>'movementType' AS type FROM tuvansa.sales_ticket_conversions ORDER BY remission_id")).rows)
+      .toEqual([{ number: 'FEW00000001', type: 'FA' }, { number: 'FQ0000802', type: 'FQ' }]);
+  } finally { await db.close(); }
+}, 20000);
 
 it('propone la fecha de México sólo dentro del ejercicio fiscal, incluidos ambos extremos', async () => {
   const order = assignedOrder(1);
@@ -188,7 +234,7 @@ it('valida el ejercicio de conversión en las fechas límite de México', async 
     lines: [{ fulfilledQuantity: 2 }],
   }, charge: 116, paid: 0, paymentRevision: 1, canceled: false, result: null } as SalesTicketConversionSource;
   const convert = vi.fn<SalesTicketConversionDataSource['convert']>(async (_id, _key, _fingerprint, prepare) => {
-    const issuedAt = await prepare(source);
+    const { issuedAt } = await prepare(source);
     return { invoiceId: 1, sourceNumber: 'FAW00000001', number: 'FEW00000001', issuedAt };
   });
   let issuedAt = '2025-01-01';

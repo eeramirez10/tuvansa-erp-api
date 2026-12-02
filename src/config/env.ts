@@ -78,6 +78,12 @@ const envSchema = z.object({
 }).refine(({ MEXICO_WEB_SALES_OMNIS_SERIES, MEXICO_WEB_SALES_OMNIS_LAST_NUMBER }) =>
   Boolean(MEXICO_WEB_SALES_OMNIS_SERIES) === (MEXICO_WEB_SALES_OMNIS_LAST_NUMBER !== undefined), {
   path: ['MEXICO_WEB_SALES_OMNIS_LAST_NUMBER'], message: 'Indica la serie de OMNIS y su último consecutivo juntos.',
+}).refine(({ MEXICO_WEB_SALES_REMISSION_OMNIS_SERIES, MEXICO_WEB_SALES_REMISSION_OMNIS_LAST_NUMBER }) =>
+  Boolean(MEXICO_WEB_SALES_REMISSION_OMNIS_SERIES) === (MEXICO_WEB_SALES_REMISSION_OMNIS_LAST_NUMBER !== undefined), {
+  path: ['MEXICO_WEB_SALES_REMISSION_OMNIS_LAST_NUMBER'], message: 'Indica la serie de remisiones y su último consecutivo juntos.',
+}).refine(({ MEXICO_WEB_SALES_INVOICE_OMNIS_SERIES, MEXICO_WEB_SALES_INVOICE_OMNIS_LAST_NUMBER }) =>
+  Boolean(MEXICO_WEB_SALES_INVOICE_OMNIS_SERIES) === (MEXICO_WEB_SALES_INVOICE_OMNIS_LAST_NUMBER !== undefined), {
+  path: ['MEXICO_WEB_SALES_INVOICE_OMNIS_LAST_NUMBER'], message: 'Indica la serie de facturas y su último consecutivo juntos.',
 }).refine(({ MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES, MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER }) =>
   Boolean(MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES) === (MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER !== undefined), {
   path: ['MEXICO_WEB_PURCHASE_ORDER_OMNIS_LAST_NUMBER'], message: 'Indica la serie de órdenes de compra y su último consecutivo juntos.',

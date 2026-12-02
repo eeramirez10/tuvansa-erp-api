@@ -5,18 +5,19 @@ import {
   connectPostgres, postgresConfigured, type PostgresClient, type PostgresConnectionFactory,
 } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { migratePostgres } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
+import { reserveWebDocumentNumber } from '../../../../general-data/movement-types/infrastructure/datasources/postgres-document-series.js';
 import { customerCollectionsAvailable } from '../../../../accounts-receivable/clients/infrastructure/datasources/customer-collections-reads.js';
 import {
   customerCollectionReversalSql, customerCollectionReversalsAvailable,
 } from '../../../../accounts-receivable/clients/infrastructure/datasources/customer-collection-reversal-reads.js';
 import type {
-  SalesTicketConversionDataSource, SalesTicketConversionResult, SalesTicketConversionSource,
+  SalesTicketConversionDataSource, SalesTicketConversionPosting, SalesTicketConversionResult, SalesTicketConversionSource,
 } from '../../domain/datasources/sales-ticket-conversion-data-source.js';
 import { isLocalSalesRemissionId, salesRemissionsAvailable } from './postgres-sales-remissions.js';
 import { remissionCancellationSql, salesRemissionCancellationsAvailable } from './sales-remission-cancellation-reads.js';
 import { salesTicketConversionSql } from './sales-ticket-conversion-reads.js';
 
-// Derivada. El folio web se vincula al origen y no participa en la numeración fiscal de German.
+// Derivada. La conversión conserva el vínculo y el cargo de la remisión.
 const migrations = [{
   id: 'sales_ticket_conversion',
   sql: `CREATE SEQUENCE tuvansa.sales_ticket_conversion_numbers MAXVALUE 99999999;
@@ -30,6 +31,11 @@ const migrations = [{
       result jsonb NOT NULL CHECK (jsonb_typeof(result)='object'),
       created_at timestamptz NOT NULL DEFAULT now()
     );`,
+}, {
+  id: 'sales_ticket_conversion_catalog_folio',
+  sql: `ALTER TABLE tuvansa.sales_ticket_conversions
+    DROP CONSTRAINT sales_ticket_conversions_number_check,
+    ADD CONSTRAINT sales_ticket_conversions_number_check CHECK (number ~ '^(FEW[0-9]{8}|[A-Z]{1,2}[0-9]{1,14})$');`,
 }];
 
 const unavailable = () => new ApplicationError(
@@ -53,7 +59,7 @@ async function readSource(client: PostgresClient, id: number) {
          WHERE collection.remission_id=remission.id AND collection.company_id=remission.company_id
            AND collection.client_id=remission.customer_id
        ) payments` : ''}
-       WHERE remission.id=$1 AND remission.company_id=1 AND remission.number LIKE 'FAW%'`,
+       WHERE remission.id=$1 AND remission.company_id=1`,
     [id],
   );
   return source ?? null;
@@ -80,7 +86,7 @@ export class PostgresSalesTicketConversions implements SalesTicketConversionData
     return this.withClient(async (client) => await salesRemissionsAvailable(client) ? readSource(client, id) : null);
   }
 
-  async convert(id: number, requestKey: string, fingerprint: string, prepare: (source: SalesTicketConversionSource) => Promise<string>) {
+  async convert(id: number, requestKey: string, fingerprint: string, prepare: (source: SalesTicketConversionSource) => Promise<SalesTicketConversionPosting>) {
     if (!isLocalSalesRemissionId(id)) {
       throw new ApplicationError('La conversión está disponible para remisiones web de México.', 'SALES_TICKET_CONVERSION_INELIGIBLE', 422);
     }
@@ -109,7 +115,7 @@ export class PostgresSalesTicketConversions implements SalesTicketConversionData
 
   private async convertLocked(
     client: PostgresClient, id: number, requestKey: string, fingerprint: string,
-    prepare: (source: SalesTicketConversionSource) => Promise<string>,
+    prepare: (source: SalesTicketConversionSource) => Promise<SalesTicketConversionPosting>,
   ) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sales-ticket-conversion:' || $1::text,0))", [requestKey]);
     const { rows: [replay] } = await client.query<{ fingerprint: string; result: SalesTicketConversionResult }>(
@@ -124,15 +130,13 @@ export class PostgresSalesTicketConversions implements SalesTicketConversionData
     await client.query('SELECT id FROM tuvansa.sales_remissions WHERE id=$1 AND company_id=1 FOR UPDATE', [id]);
     const source = await readSource(client, id);
     if (!source) throw new NotFoundError('Remisión web');
-    const issuedAt = await prepare(source);
-    const { rows: [sequence] } = await client.query<{ folio: string }>(
-      "SELECT nextval('tuvansa.sales_ticket_conversion_numbers')::text AS folio",
-    );
-    const number = 'FEW' + sequence!.folio.padStart(8, '0');
+    const { issuedAt, series } = await prepare(source);
+    const number = series ? await reserveWebDocumentNumber(client, 'sales_documents', series) : await this.legacyNumber(client);
     const { invoice: original } = source;
     const result = { invoiceId: id, sourceNumber: original.number, number, issuedAt };
     const invoice = {
-      ...original, number, cfdStatus: '1', deliveryNote: original.number, cancellationAvailable: false,
+      ...original, ...(series ? { movementType: series.code } : {}), number,
+      cfdStatus: '1', deliveryNote: original.number, cancellationAvailable: false,
       dates: { ...original.dates, issuedAt, deliveryNoteAt: original.dates.issuedAt },
     };
     await client.query(
@@ -141,5 +145,12 @@ export class PostgresSalesTicketConversions implements SalesTicketConversionData
       [id, number, issuedAt, requestKey, fingerprint, JSON.stringify(invoice), JSON.stringify(result)],
     );
     return result;
+  }
+
+  private async legacyNumber(client: PostgresClient) {
+    const { rows: [sequence] } = await client.query<{ folio: string }>(
+      "SELECT nextval('tuvansa.sales_ticket_conversion_numbers')::text AS folio",
+    );
+    return 'FEW' + sequence!.folio.padStart(8, '0');
   }
 }

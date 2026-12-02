@@ -146,6 +146,7 @@ export function postInvoiceFromOrder(
   };
   return {
     order: currentOrder,
+    ...(context.series ? { series: context.series } : {}),
     invoice: {
       orderNumber: order.number, customerOrderNumber: order.customerOrderNumber,
       customer: { ...order.customer, billedName: order.customer.name },

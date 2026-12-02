@@ -1,6 +1,7 @@
 import { prepareEffectiveCatalogQuery } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
 import { queryEffectiveCompanyMovement } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
+import { env } from '../../../../../config/env.js';
 import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { clientCatalogRecord } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
 import { mexicoGlobalPepsCondition } from '../../../../inventories/movements/infrastructure/datasources/mysql-inventory-adjustment-references.js';
@@ -12,11 +13,14 @@ import type { OrderProps } from '../../../orders/domain/entities/order.js';
 import type {
   InvoiceFromOrderContext, InvoiceFromOrderProduct, InvoiceFromOrderReferences,
 } from '../../domain/datasources/invoice-from-order-data-source.js';
+import { resolveSalesDocumentSeries } from './mysql-sales-document-series.js';
 
 interface ReferencesRow extends RowDataPacket {
   fiscalStart: string | null;
   fiscalEnd: string | null;
   invoiceType: string;
+  folioWidth: number | null;
+  folioCounter: number | null;
   creditNoteType: string;
   customerCode: string;
   customerCurrency: number;
@@ -62,6 +66,7 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
       `SELECT ${postgres ? fiscalStart : `CAST(${fiscalStart} AS DATE)`} AS "fiscalStart",
          ${postgres ? `CASE WHEN NULLIF(c.CIAFF,'1900-12-31') IS NOT NULL THEN ${fiscalEnd} END` : `CAST(${fiscalEnd} AS DATE)`} AS "fiscalEnd",
          TRIM(c.CIATMFACT) AS "invoiceType",TRIM(c.CIATMNC) AS "creditNoteType",TRIM(cl.CLICOD) AS "customerCode",
+         m.TICEROS AS "folioWidth",m.TINUM AS "folioCounter",
          COALESCE(cl.CLIMONEDA,1) AS "customerCurrency",
          NULLIF(cl.CLIBAJA,'1900-12-31') IS NOT NULL AS blocked, COALESCE(cl.CLISOLOPOS,0)=2 AS "posRestricted",
          TRIM(cl.CLIAPLICAR) AS "alternateCustomer", COALESCE(cl.CLIINTERCIA,0) AS intercompany,
@@ -73,7 +78,8 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
        JOIN {{FTIPMV}} m ON TRIM(m.TICLA)=TRIM(c.CIATMFACT) AND m.TIMULTICIA=c.CIASEQ AND m.TIMODULO=4
        LEFT JOIN FCLI cl ON cl.CLISEQ=?
        WHERE c.CIASEQ=? AND c.CIAALIAS='TUVANSA' AND TRIM(c.CIATMFACT)<>''
-         AND m.TIFISCAL=0 AND m.TIAFINV=-1 AND m.TIAFCXC=1 AND m.TIAFVTS=1 AND TRIM(m.TICONVERTIR)='FE'
+         AND m.TIFISCAL=0 AND m.TIAFINV=-1 AND m.TIAFCXC=1 AND m.TIAFVTS=1
+         AND ${env.MEXICO_WEB_BILLING_CATALOG_SERIES ? "TRIM(m.TICONVERTIR)<>''" : "TRIM(m.TICONVERTIR)='FE'"}
          AND SUBSTRING(c.CIACOMPORTA,2,1)='1' AND SUBSTRING(c.CIACOMPORTA,10,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,12,1)='1' AND SUBSTRING(c.CIACOMPORTA,37,1)='1'
          AND SUBSTRING(c.CIACOMPORTA,45,1)='1' AND SUBSTRING(c.CIACOMPORTA,108,1)='1'
@@ -109,6 +115,8 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
       || !Number.isInteger(order.termsDays) || order.termsDays < 0
     ) reason = 'El cliente requiere una moneda, cuenta, plazo o impuesto fuera de la remisión estándar.';
 
+    const series = !reason && env.MEXICO_WEB_BILLING_CATALOG_SERIES
+      ? await resolveSalesDocumentSeries('remission', rules.invoiceType, rules.folioWidth, rules.folioCounter) : undefined;
     const products = new Map<number, InvoiceFromOrderProduct>();
     if (!reason && ids.length > 0) {
       const items = await readHistory<ProductRow>(
@@ -171,6 +179,7 @@ export class MysqlInvoiceFromOrderReferences implements InvoiceFromOrderReferenc
     }
     return {
       reason, fiscalStart: rules.fiscalStart ?? '', fiscalEnd: rules.fiscalEnd ?? '',
+      ...(series ? { series } : {}),
       invoiceType: rules.invoiceType, creditNoteType: rules.creditNoteType, customerTermsDays: rules.customerTermsDays,
       creditLimit: rules.creditLimit, creditBalance: rules.creditBalance, vat: rules.vat, products,
     };

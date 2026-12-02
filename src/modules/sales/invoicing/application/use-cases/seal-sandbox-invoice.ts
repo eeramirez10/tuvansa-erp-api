@@ -4,13 +4,13 @@ import { NotFoundError } from '../../../../../shared/domain/errors/not-found-err
 import type {
   SandboxInvoiceStampStore, SandboxStampEntry, SandboxStampResult, SandboxStampView,
 } from '../../domain/datasources/sandbox-invoice-stamp.js';
-import type { InvoiceProps } from '../../domain/entities/invoice.js';
+import { invoiceFolioParts, isLocalSalesRemissionId, type InvoiceProps } from '../../domain/entities/invoice.js';
 
 type SubmitResult = SandboxStampResult | { state: 'uncertain' | 'rejected'; reason: string };
 type Draft = { payload: object } | { reason: string };
 const blank = { providerId: null, uuid: null, issuedAt: null };
 
-const eligible = (invoice: InvoiceProps) => /^FEW\d{8}$/.test(invoice.number)
+const eligible = (invoice: InvoiceProps) => isLocalSalesRemissionId(invoice.id) && invoiceFolioParts(invoice.number) !== null
   && invoice.cfdStatus === '1' && !invoice.folio && !invoice.canceled;
 
 function view(entry: SandboxStampEntry): SandboxStampView {
@@ -41,7 +41,7 @@ export class SealSandboxInvoice {
 
   private async invoice(id: number) {
     const invoice = await this.findInvoice(id);
-    if (!invoice || !eligible(invoice)) throw new NotFoundError('Factura FEW');
+    if (!invoice || !eligible(invoice)) throw new NotFoundError('Factura web');
     return invoice;
   }
 

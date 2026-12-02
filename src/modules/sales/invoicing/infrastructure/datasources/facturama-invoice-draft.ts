@@ -1,6 +1,6 @@
 import { readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { clientCatalogRecord } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
-import type { InvoiceProps } from '../../domain/entities/invoice.js';
+import { invoiceFolioParts, type InvoiceProps } from '../../domain/entities/invoice.js';
 import { facturamaIncome, facturamaSandboxIssuerRfc, type FacturamaIncome } from '../services/facturama-sandbox.js';
 
 const mexicoClock = new Intl.DateTimeFormat('sv-SE', {
@@ -13,11 +13,12 @@ const cents = (value: number) => Math.round(value * 100);
 const decimals = (value: number) => Number(value.toFixed(6));
 
 export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<{ payload: FacturamaIncome } | { reason: string }> {
+  const folio = invoiceFolioParts(invoice.number);
   const { issuedAt, dueAt } = invoice.dates;
   const { subtotal, discount, tax, total, freight, insurance, other, exciseTax } = invoice.totals;
-  if (!issuedAt || !dueAt || dueAt <= issuedAt || invoice.currency.id !== 1 || total <= 0 ||
+  if (!folio || !issuedAt || !dueAt || dueAt <= issuedAt || invoice.currency.id !== 1 || total <= 0 ||
     freight !== 0 || insurance !== 0 || other !== 0 || exciseTax !== 0 || !invoice.lines.length) {
-    return { reason: 'El ensayo requiere una FEW a crédito en pesos con IVA de 16% y partidas de mercancía.' };
+    return { reason: 'El ensayo requiere una factura web a crédito en pesos con IVA de 16% y partidas de mercancía.' };
   }
   const [clients, catalog] = await Promise.all([
     readHistory<{ rfc: string; name: string; zip: string; regime: string }>(
@@ -73,7 +74,7 @@ export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<{ pa
   }
   const parsed = facturamaIncome.safeParse({
     NameId: '1', CfdiType: 'I', Currency: 'MXN', Date: mexicoClock.format(new Date()).replace(' ', 'T'),
-    Folio: invoice.number.slice(3), Serie: 'FEW', ExpeditionPlace: '42501', Exportation: '01',
+    Folio: folio.folio, Serie: folio.series, ExpeditionPlace: '42501', Exportation: '01',
     PaymentMethod: 'PPD', PaymentForm: '99',
     Issuer: { Rfc: facturamaSandboxIssuerRfc, Name: 'ESCUELA KEMPER URGATE', FiscalRegime: '601' },
     Receiver: demoReceiver, Items: items,

@@ -19,6 +19,7 @@ type InvoiceHeader = Omit<InvoiceProps, 'lines'>;
 interface SalesRemissionInvoice {
   invoice: InvoiceProps;
   charge: number;
+  chargeMovementType: string;
 }
 
 interface InvoiceCollectionRow<T extends InvoiceHeader> {
@@ -58,10 +59,12 @@ function readLocalInvoice(field: 'id' | 'number', value: number | string): Promi
   return readSalesRemissions<SalesRemissionInvoice | null>(null, async (client) => {
     const { from, fields, number, invoice } = await remissionScope(client);
     const filter = field === 'id' ? 'remission.id = $1' : `(${number} = $1 OR remission.number = $1)`;
-    const { rows: [row] } = await client.query<InvoiceCollectionRow<InvoiceProps>>(
-      `SELECT ${invoice} AS invoice, ${fields} ${from} AND ${filter}`, [value],
+    const { rows: [row] } = await client.query<InvoiceCollectionRow<InvoiceProps> & { chargeMovementType: string }>(
+      `SELECT ${invoice} AS invoice, ${fields},
+         remission.result #>> '{invoice,movementType}' AS "chargeMovementType" ${from} AND ${filter}`, [value],
     );
-    return row && customerAllowed(row.invoice.customer.id) ? { invoice: withCollectionTotals(row), charge: row.charge } : null;
+    return row && customerAllowed(row.invoice.customer.id)
+      ? { invoice: withCollectionTotals(row), charge: row.charge, chargeMovementType: row.chargeMovementType } : null;
   });
 }
 

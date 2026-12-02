@@ -43,7 +43,7 @@ async function original(client: PostgresClient, { companyId, clientId, collectio
        coalesce(nullif(collection.result->>'remissionNumber',''),remission.number) AS "remissionNumber",
        remission.charge::float8 AS principal,
        (collection.amount>0 AND collection.movement_type='PA' AND collection.policy_number LIKE '1CW%'
-        AND remission.number LIKE 'FAW%' AND remission.result #>> '{invoice,currency,id}'='1'
+        AND remission.result #>> '{invoice,currency,id}'='1'
         AND (remission.result #>> '{invoice,currency,exchangeRate}')::numeric=1
         AND collection.bank_code<>collection.client_account) AS supported,
        CASE WHEN settlement.id IS NOT NULL THEN jsonb_build_object('id',settlement.id,'date',settlement.statement_date) END AS "originalReconciliation",
@@ -108,7 +108,7 @@ export class PostgresCustomerCollectionReversals implements CustomerCollectionRe
           await client.query('COMMIT');
           return previous;
         }
-        // FAW y Cobranza comprueban el saldo bajo el bloqueo de crédito antes del documento.
+        // Remisión y Cobranza comprueban el saldo bajo el bloqueo de crédito antes del documento.
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sales-credit:'||$1::text||':'||$2::text,0))", [companyId, clientId]);
         const before = await original(client, identity);
         if (!before) throw new NotFoundError('Cobro PA registrado en la web');

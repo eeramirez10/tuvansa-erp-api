@@ -92,7 +92,7 @@ async function original(client: PostgresClient, companyId: number, id: number, l
        ${cancellation.result} AS "alreadyRecorded",o.document AS "order"
        FROM tuvansa.sales_remissions remission ${cancellation.join} ${conversion.join}
        LEFT JOIN tuvansa.orders o ON o.id=remission.order_id AND o.legacy_id IS NULL AND o.deleted_at IS NULL
-       WHERE remission.id=$1 AND remission.company_id=$2 AND remission.number LIKE 'FAW%'`, [id, companyId],
+       WHERE remission.id=$1 AND remission.company_id=$2`, [id, companyId],
   );
   return row ? { ...row, ...await remissionCollectionStatus(client, { id, customerId: row.customerId, companyId }) } : null;
 }

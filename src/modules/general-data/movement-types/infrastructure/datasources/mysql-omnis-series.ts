@@ -6,6 +6,7 @@ const catalog = {
   sales: { module: 3, table: 'FPENC', folio: 'PENUM', branchColumn: 'CATMCIATMP' },
   order: { module: 6, table: 'FPENC', folio: 'PENUM', branchColumn: null },
   reception: { module: 7, table: 'FDOC', folio: 'DNUM', branchColumn: 'CATMCIATMR' },
+  billing: { module: 4, table: 'FDOC', folio: 'DNUM', branchColumn: null },
 } as const;
 
 export type OmnisSeriesKind = keyof typeof catalog;
@@ -21,6 +22,7 @@ export async function readOmnisSeries(kind: OmnisSeriesKind, code: string) {
   if (!/^[A-Z0-9]{1,2}$/.test(code)) return null;
   const regex = usePostgresHistory() ? '~' : 'REGEXP';
   const suffixType = usePostgresHistory() ? 'numeric' : 'UNSIGNED';
+  const suffixStart = usePostgresHistory() ? 'CAST(? AS integer)' : '?';
   const { module, table, folio, branchColumn } = catalog[kind];
   const company = kind === 'sales' ? 'IN (0,1)' : '=1';
   const globalFallback = kind === 'sales'
@@ -33,7 +35,7 @@ export async function readOmnisSeries(kind: OmnisSeriesKind, code: string) {
   const [native] = await readHistory<OmnisSeriesRow>(
     `SELECT TRIM(mt.TICLA) AS code, mt.TICEROS AS width, mt.TINUM AS counter,
        (SELECT ${folio} FROM ${table} WHERE ${folio} LIKE ? AND ${folio} ${regex} ?
-         ORDER BY CAST(SUBSTRING(${folio},?) AS ${suffixType}) DESC, ${folio} DESC LIMIT 1) AS "historicalFolio",
+         ORDER BY CAST(SUBSTRING(${folio},${suffixStart}) AS ${suffixType}) DESC, ${folio} DESC LIMIT 1) AS "historicalFolio",
        (EXISTS(SELECT 1 FROM FTIPMV other WHERE other.TISEQ<>mt.TISEQ
          AND UPPER(TRIM(other.TICLA)) ${regex} ? ${globalFallback})${otherBranch}) AS shared
      FROM FTIPMV mt WHERE mt.TIMULTICIA ${company} AND mt.TIMODULO=? AND UPPER(TRIM(mt.TICLA))=?
@@ -43,9 +45,10 @@ export async function readOmnisSeries(kind: OmnisSeriesKind, code: string) {
   if (!native) return null;
   const counter = native.counter === null ? null : Number(native.counter);
   const historicalFolio = native.historicalFolio?.trim() ?? null;
+  const width = native.width === null ? null : Number(native.width);
   return {
     code: native.code,
-    width: native.width === null ? null : Number(native.width),
+    width: kind === 'billing' && width === 0 && historicalFolio ? historicalFolio.length : width,
     counter,
     historicalFolio,
     shared: Boolean(native.shared),
@@ -62,7 +65,7 @@ export async function readDefaultOmnisPurchaseOrderCode() {
   return movement?.code ?? '';
 }
 
-export function assertOmnisSeriesCode(kind: Exclude<OmnisSeriesKind, 'order'>, actual: string, confirmed: string) {
+export function assertOmnisSeriesCode(kind: 'sales' | 'reception', actual: string, confirmed: string) {
   if (actual.toUpperCase() === confirmed) return;
   if (kind === 'sales') {
     throw new ConflictError('La serie de Ventas web ya no coincide con el tipo de pedido de OMNIS México.', 'ORDER_OMNIS_SERIES_CHANGED');
@@ -72,12 +75,12 @@ export function assertOmnisSeriesCode(kind: Exclude<OmnisSeriesKind, 'order'>, a
 
 export function validateOmnisSeries(kind: OmnisSeriesKind, native: Awaited<ReturnType<typeof readOmnisSeries>>,
   confirmed: number | undefined) {
-  const prefix = kind === 'sales' ? 'ORDER' : 'PURCHASE';
+  const prefix = kind === 'sales' ? 'ORDER' : kind === 'billing' ? 'BILLING' : 'PURCHASE';
   if (native?.shared) {
     throw new ConflictError('La serie está asignada a otro tipo o multicía en OMNIS.', `${prefix}_OMNIS_SERIES_SHARED`);
   }
   if (!native || native.counter === null || native.lastNumber === null || native.width === null) {
-    const code = kind === 'sales' ? 'ORDER_OMNIS_SERIES_MOVED' : 'PURCHASE_OMNIS_SERIES_MISSING';
+    const code = kind === 'sales' ? 'ORDER_OMNIS_SERIES_MOVED' : `${prefix}_OMNIS_SERIES_MISSING`;
     throw new ConflictError('Falta el tipo nativo o su configuración de folios para México en OMNIS.', code);
   }
   const series = documentSeries(native.code, native.width, native.counter);

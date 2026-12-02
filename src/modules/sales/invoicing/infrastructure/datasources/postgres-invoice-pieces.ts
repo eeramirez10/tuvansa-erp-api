@@ -5,7 +5,7 @@ import { connectPostgres, postgresConfigured, postgresUnavailable,
 import { migratePostgres } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
 import { invoicePieceVersion, type InvoicePieceEdit, type InvoicePieceIdentity,
   type InvoicePieceStore, type SavedInvoicePiece } from '../../application/use-cases/edit-invoice-pieces.js';
-import { isLocalSalesRemissionId, localSalesRemissionNumber } from './postgres-sales-remissions.js';
+import { isLocalSalesRemissionId } from '../../domain/entities/invoice.js';
 import { invoiceTransfersOn, lockInvoiceTransfer } from './invoice-transfer-reads.js';
 
 // Derivada. El historial conserva el vínculo DSEQ/DNUM/AISEQ y permite recuperar un intento confirmado.
@@ -28,8 +28,11 @@ const migrations = [{
 const fields = 'line_id::float8 AS "lineId", value, revision, expected_version AS "expectedVersion"';
 const lineScope = 'invoice_id=$1 AND invoice_number=$2 AND line_id=$3';
 const table = 'tuvansa.sales_invoice_line_pieces';
-const storageNumber = ({ id, number }: InvoicePieceIdentity) =>
-  isLocalSalesRemissionId(id) ? localSalesRemissionNumber(id) : number;
+async function storageNumber(client: PostgresClient, { id, number }: InvoicePieceIdentity) {
+  if (!isLocalSalesRemissionId(id)) return number;
+  const { rows: [source] } = await client.query<{ number: string }>('SELECT number FROM tuvansa.sales_remissions WHERE id=$1', [id]);
+  return source?.number ?? number;
+}
 
 export async function invoiceHasPieceEditsOn(client: PostgresClient, invoiceId: number) {
   const { rows: [schema] } = await client.query<{ present: boolean }>(`SELECT to_regclass('${table}') IS NOT NULL AS present`);
@@ -66,7 +69,7 @@ export class PostgresInvoicePieces implements InvoicePieceStore {
       const { rows } = await client.query<SavedInvoicePiece>(
         `SELECT DISTINCT ON (line_id) ${fields} FROM ${table}
           WHERE invoice_id=$1 AND invoice_number=$2 ORDER BY line_id, revision DESC`,
-        [invoice.id, storageNumber(invoice)],
+        [invoice.id, await storageNumber(client, invoice)],
       );
       return rows;
     });
@@ -93,7 +96,7 @@ export class PostgresInvoicePieces implements InvoicePieceStore {
   }
 
   private async saveLocked(client: PostgresClient, invoice: InvoicePieceIdentity, lineId: number, original: string, edit: InvoicePieceEdit) {
-    const scope = [invoice.id, storageNumber(invoice), lineId];
+    const scope = [invoice.id, await storageNumber(client, invoice), lineId];
     await lockInvoiceTransfer(client, invoice.id);
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sales-invoice-pieces:' || $1::text || ':' || $2::text,0))", [invoice.id, lineId]);
     const { rows: [replay] } = await client.query<SavedInvoicePiece>(

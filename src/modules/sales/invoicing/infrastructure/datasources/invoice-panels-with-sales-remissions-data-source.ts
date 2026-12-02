@@ -132,7 +132,7 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
     }
     const record = await readSalesRemissionInvoice(id);
     if (!record) return null;
-    const { invoice, charge } = record;
+    const { invoice, charge, chargeMovementType } = record;
     const base = { invoice: { id, number: invoice.number }, key, ...invoicePanelMetadata[key], readOnly: true };
     if (key === 'ticket-to-invoice' && this.conversion) {
       const conversion = await this.conversion.preview(id);
@@ -159,7 +159,7 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
         return rows;
       });
       const charges = charge > 0 ? [{
-        id, date: invoice.dates.issuedAt, movementType: invoice.movementType, reference: invoice.orderNumber,
+        id, date: invoice.dates.issuedAt, movementType: chargeMovementType, reference: invoice.orderNumber,
         charges: charge, credits: 0, amount: charge,
       }] : [];
       const cancellation = invoice.cancellation ? [{
@@ -221,7 +221,7 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
         ...(stampingSimulation
           ? { stampingSimulation, readOnly: Boolean(stampingSimulation.result) }
           : { summary: { mutationEnabled: false }, reason: cfdStatus === '1'
-            ? 'La factura está pendiente de timbrado fiscal.' : 'La remisión FA se emite sin timbrado fiscal.' }),
+            ? 'La factura está pendiente de timbrado fiscal.' : 'La remisión se emite sin timbrado fiscal.' }),
       };
     }
     return {

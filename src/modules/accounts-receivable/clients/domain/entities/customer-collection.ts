@@ -1,10 +1,11 @@
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import type { CustomerCollectionInput, CustomerCollectionTarget } from '../datasources/customer-collection-data-source.js';
+import { movementCodePattern } from '../../../../general-data/movement-types/domain/document-series.js';
 
 export function collectionReason(target: CustomerCollectionTarget): string | null {
   if (target.canceled) return 'La remisión está cancelada.';
-  if (target.movementType !== 'FA' || target.principal <= 0 || target.currencyId !== 1 || target.exchangeRate !== 1) {
+  if (!movementCodePattern.test(target.movementType) || target.principal <= 0 || target.currencyId !== 1 || target.exchangeRate !== 1) {
     return 'La cobranza está disponible para remisiones web activas en pesos.';
   }
   return target.remaining > 0 ? null : 'La remisión ya está liquidada.';

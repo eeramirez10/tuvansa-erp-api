@@ -10,7 +10,7 @@ import { legacyMysqlPool } from '../shared/infrastructure/database/legacy-mysql-
 import { closePostgresPool, postgresConfigured } from '../shared/infrastructure/database/postgres-pool.js';
 
 interface PilotSeries {
-  kind: OmnisSeriesKind;
+  kind: Exclude<OmnisSeriesKind, 'billing'>;
   label: string;
   code: string;
   configured: string;

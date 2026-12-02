@@ -1,4 +1,5 @@
 import type { InvoiceProps } from '../entities/invoice.js';
+import type { DocumentSeries } from '../../../../general-data/movement-types/domain/document-series.js';
 
 export interface SalesTicketConversionResult {
   invoiceId: number;
@@ -9,7 +10,7 @@ export interface SalesTicketConversionResult {
 
 export interface SalesTicketConversionPreview {
   sourceNumber: string;
-  targetType: 'FE';
+  targetType: string;
   issuedAt: string;
   total: number;
   balance: number;
@@ -21,6 +22,12 @@ export interface SalesTicketConversionPreview {
 export interface SalesTicketConversionSettings {
   fiscalStart: string | null;
   fiscalEnd: string | null;
+  series?: DocumentSeries;
+}
+
+export interface SalesTicketConversionPosting {
+  issuedAt: string;
+  series?: DocumentSeries;
 }
 
 export interface SalesTicketConversionInput {
@@ -43,6 +50,6 @@ export interface SalesTicketConversionDataSource {
     invoiceId: number,
     requestKey: string,
     fingerprint: string,
-    prepare: (source: SalesTicketConversionSource) => Promise<string>,
+    prepare: (source: SalesTicketConversionSource) => Promise<SalesTicketConversionPosting>,
   ): Promise<SalesTicketConversionResult>;
 }

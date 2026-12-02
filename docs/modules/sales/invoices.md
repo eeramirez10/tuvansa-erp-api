@@ -42,7 +42,7 @@ emite en un paso independiente que requiere la integración de timbrado.
 | Operación | Endpoint | Efecto |
 | --- | --- | --- |
 | Preparar | `GET /api/sales/invoices/from-order?orderNumber=:number` | Revisión, máximo por partida y ejercicio fiscal (`fiscalStart`, `fiscalEnd`) de `FCIA.CIAFI/CIAFF`, mediante la consulta derivada de referencias |
-| Registrar | `POST /api/sales/invoices/from-order` | Guarda folio FAW, salida y cargo. Aumenta lo surtido y libera la asignación aplicada |
+| Registrar | `POST /api/sales/invoices/from-order` | Guarda el folio, la salida y el cargo. Aumenta lo surtido y libera la asignación aplicada |
 | Cancelar | Cierre de la captura | Descarta la fecha y las cantidades ingresadas |
 
 La captura web cubre pedidos locales de México en pesos, dentro del periodo
@@ -67,6 +67,20 @@ reintentar y la reversión completa tras un fallo inyectado en el registro
 de inventario. Una carrera separada de dos POST para la unidad restante
 produjo un `201` y un `409` con los dos procesos observados en espera.
 Evidencia local en `captures/approved-plan-browser-result.txt`.
+
+### Series de Remisiones y Facturas
+
+Con `MEXICO_WEB_BILLING_CATALOG_SERIES=true`, **Datos de la empresa → Factura** selecciona el tipo de la remisión de México mediante `FCIA.CIATMFACT`. **Tiket → Factura** lee **Convertir a** (`FTIPMV.TICONVERTIR`) del tipo guardado en la remisión y comprueba los efectos, IVA e indicador fiscal del tipo destino. La vista previa identifica ese destino. Los folios de ambos flujos usan la clave, el consecutivo y el ancho total de Tipos de movimiento.
+
+La reserva derivada en PostgreSQL usa el mayor entre **Número** del catálogo, los folios de esa serie emitidos en la web y el último consecutivo verificado en OMNIS para una serie nativa. Al guardar, ambas operaciones serializan la reserva por clave. El reintento recupera el mismo folio aunque cambie la configuración.
+
+Si una serie nativa tiene **Ceros a la izquierda** en cero, la API toma el ancho del mayor folio nativo comprobado. En el histórico de la copia, FE tiene ancho cero y su mayor folio es `FE0086197`, con nueve caracteres. Una clave exclusiva de pruebas requiere un ancho explícito.
+
+Para el ensayo aislado, duplica FA y FE a claves de una o dos letras libres en el histórico, enlaza ambas en **Convertir a** y selecciona la de remisión en **Datos de la empresa**. Para continuar series nativas, confirma su cierre de emisión en OMNIS y configura los pares `MEXICO_WEB_SALES_REMISSION_OMNIS_SERIES` / `MEXICO_WEB_SALES_REMISSION_OMNIS_LAST_NUMBER` y `MEXICO_WEB_SALES_INVOICE_OMNIS_SERIES` / `MEXICO_WEB_SALES_INVOICE_OMNIS_LAST_NUMBER`. La referencia compara contra `FTIPMV.TINUM` y los folios `FDOC.DNUM` vigentes e históricos.
+
+Con el modo apagado, las nuevas altas conservan la numeración del piloto `FAW` y `FEW`. Los documentos emitidos en cualquiera de los modos conservan su identificador, folio y vínculos. El CFDI de prueba usa la serie y parte numérica del folio que recibió la factura.
+
+El ensayo en PostgreSQL aislado registró en paralelo `RQ00051` y `RQ00052` con el número base 50 y ancho 7. Las convirtió a `FQ001201` y `FQ001202` con el número base 1200 y ancho 8. Se comprobaron los reintentos, la consulta de `FAW00000006` y `FEW00000006`, y un abono de $40 sobre `FQ001201` que dejó saldo de $540 con póliza balanceada.
 
 La regresión con los permisos web agrega tres sesiones independientes.
 Ventas captura el pedido y recibe `403` al intentar autorizarlo. El grupo

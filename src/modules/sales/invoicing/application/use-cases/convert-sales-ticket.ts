@@ -5,10 +5,11 @@ import type {
   SalesTicketConversionDataSource, SalesTicketConversionInput, SalesTicketConversionPreview,
   SalesTicketConversionSettings, SalesTicketConversionSource,
 } from '../../domain/datasources/sales-ticket-conversion-data-source.js';
+import { invoiceFolioParts } from '../../domain/entities/invoice.js';
 
 const mexicoDate = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'America/Mexico_City' });
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const disabled = 'La configuración de México debe permitir la conversión del tipo de remisión a FE.';
+const disabled = 'La configuración de México debe vincular la remisión a un tipo de factura compatible en Convertir a.';
 
 function fiscalDateReason({ fiscalStart, fiscalEnd }: SalesTicketConversionSettings, date: string) {
   if (!fiscalStart || fiscalStart < '1901-01-01' || !fiscalEnd || fiscalEnd < fiscalStart) {
@@ -36,8 +37,8 @@ function reasonFor({ invoice, charge, paymentRevision, canceled, result }: Sales
   return null;
 }
 
-function versionOf({ invoice, charge, paid, paymentRevision }: SalesTicketConversionSource, date: string) {
-  return hash([invoice, charge, paid, paymentRevision, date]);
+function versionOf({ invoice, charge, paid, paymentRevision }: SalesTicketConversionSource, date: string, settings: SalesTicketConversionSettings | null) {
+  return hash([invoice, charge, paid, paymentRevision, date, ...(settings?.series ? [settings.series] : [])]);
 }
 
 export class ConvertSalesTicket {
@@ -52,16 +53,19 @@ export class ConvertSalesTicket {
     if (!source) return null;
     const { invoice, charge, paid, result } = source;
     const issuedAt = result?.issuedAt ?? this.today();
+    const convertedSeries = result ? invoiceFolioParts(result.number)?.series : undefined;
     let reason = reasonFor(source);
+    let settings: SalesTicketConversionSettings | null = null;
     if (!reason) {
-      const settings = await this.settings(invoice.movementType);
+      settings = await this.settings(invoice.movementType);
       reason = settings ? fiscalDateReason(settings, issuedAt) : disabled;
     }
     return {
       preview: {
-        sourceNumber: invoice.number, targetType: 'FE', issuedAt, total: invoice.totals.total,
+        sourceNumber: invoice.number, targetType: settings?.series?.code ?? (convertedSeries === 'FEW' ? 'FE' : convertedSeries) ?? 'FE',
+        issuedAt, total: invoice.totals.total,
         balance: Math.max(0, Number((charge - paid).toFixed(2))), currency: invoice.currency.name,
-        version: reason ? null : versionOf(source, issuedAt), result,
+        version: reason ? null : versionOf(source, issuedAt, settings), result,
       },
       reason,
     };
@@ -74,13 +78,13 @@ export class ConvertSalesTicket {
       const settings = await this.settings(source.invoice.movementType);
       const dateReason = settings && fiscalDateReason(settings, date);
       if (dateReason) throw new ApplicationError(dateReason, 'SALES_TICKET_CONVERSION_DATE_INVALID', 422);
-      if (versionOf(source, date) !== expectedVersion) {
+      if (versionOf(source, date, settings) !== expectedVersion) {
         throw new ConflictError('La remisión cambió. Vuelve a consultar la vista previa.', 'SALES_TICKET_CONVERSION_STALE');
       }
       const reason = reasonFor(source);
       if (reason) throw new ConflictError(reason, 'SALES_TICKET_CONVERSION_INELIGIBLE');
       if (!settings) throw new ApplicationError(disabled, 'SALES_TICKET_CONVERSION_CONFIGURATION', 422);
-      return date;
+      return { issuedAt: date, ...(settings.series ? { series: settings.series } : {}) };
     });
   }
 }

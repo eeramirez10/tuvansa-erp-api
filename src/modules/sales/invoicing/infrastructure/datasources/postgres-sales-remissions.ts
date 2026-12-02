@@ -6,6 +6,7 @@ import {
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { connectPostgres, postgresConfigured, type PostgresClient, type PostgresConnectionFactory } from '../../../../../shared/infrastructure/database/postgres-pool.js';
 import { migratePostgres } from '../../../../../shared/infrastructure/datasources/postgres-schema.js';
+import { reserveWebDocumentNumber } from '../../../../general-data/movement-types/infrastructure/datasources/postgres-document-series.js';
 import type { MovementDocument } from '../../../../inventories/movements/domain/entities/inventory-movement.js';
 import { writeLayerStock } from '../../../../inventories/movements/infrastructure/datasources/inventory-adjustment-layers.js';
 import { MysqlInventoryAdjustmentReferences } from '../../../../inventories/movements/infrastructure/datasources/mysql-inventory-adjustment-references.js';
@@ -14,17 +15,15 @@ import type { OrderProps } from '../../../orders/domain/entities/order.js';
 import { PostgresOrderOverlayDataSource } from '../../../orders/infrastructure/datasources/postgres-order-overlay-data-source.js';
 import { assertSaleStock } from '../../../orders/infrastructure/datasources/sales-order-inventory-stock.js';
 import type { InvoiceFromOrderCommand, InvoiceFromOrderResult, InvoiceFromOrderStorage } from '../../domain/datasources/invoice-from-order-data-source.js';
+import { salesRemissionIdEnd, salesRemissionIdStart } from '../../domain/entities/invoice.js';
 import { allocateSalesRemissionLayers, ensureSalesRemissionPepsSchema, type SalesRemissionLayerReferences } from './sales-remission-peps.js';
 
-const idStart = 7100000000000;
-const idEnd = idStart + 99999998;
-export const isLocalSalesRemissionId = (id: number) => id >= idStart && id <= idEnd;
-export const localSalesRemissionNumber = (id: number) => 'FAW' + String(id - idStart + 1).padStart(8, '0');
+export { isLocalSalesRemissionId } from '../../domain/entities/invoice.js';
 
 const migrations = [{
   id: 'sales_remission_capture',
   sql: `
-    CREATE SEQUENCE tuvansa.sales_remission_ids START WITH ${idStart} MAXVALUE ${idEnd};
+    CREATE SEQUENCE tuvansa.sales_remission_ids START WITH ${salesRemissionIdStart} MAXVALUE ${salesRemissionIdEnd};
     CREATE SEQUENCE tuvansa.sales_remission_line_ids START WITH 7200000000000;
     CREATE TABLE tuvansa.sales_remissions (
       id bigint PRIMARY KEY,
@@ -150,7 +149,9 @@ export class PostgresSalesRemissions implements InvoiceFromOrderStorage {
       const posting = await allocateSalesRemissionLayers(client, draft, this.layers);
       const { rows: [sequence] } = await client.query<{ id: string }>("SELECT nextval('tuvansa.sales_remission_ids') AS id");
       const id = Number(sequence!.id);
-      const number = localSalesRemissionNumber(id);
+      const number = posting.series
+        ? await reserveWebDocumentNumber(client, 'sales_documents', posting.series)
+        : 'FAW' + String(id - salesRemissionIdStart + 1).padStart(8, '0');
       const { rows: lineIds } = await client.query<{ id: string }>(
         "SELECT nextval('tuvansa.sales_remission_line_ids') AS id FROM generate_series(1,$1::int)", [posting.invoice.lines.length],
       );

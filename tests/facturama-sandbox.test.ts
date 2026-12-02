@@ -38,7 +38,7 @@ describe('Facturama Multiemisor en sandbox', () => {
   it('emite con folio y fecha fijos, y usa el XML existente para repetir la solicitud', async () => {
     const { transport, provider } = setup();
     transport.mockResolvedValueOnce(json([])).mockResolvedValueOnce(json(stamp, 201))
-      .mockResolvedValueOnce(json([found])).mockResolvedValueOnce(download());
+      .mockResolvedValueOnce(json([found])).mockResolvedValueOnce(json({ Uuid: found.Uuid, XmlBase64: stamp.XmlBase64 }));
     const first = await provider.issue(invoice);
     const second = await provider.issue(invoice);
     expect(first).toMatchObject({ id, uuid, status: 'active', xml: Buffer.from(xml), certifierRfc: 'SPR190613I52', recovered: false });
@@ -77,6 +77,15 @@ describe('Facturama Multiemisor en sandbox', () => {
     expect(transport.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'GET']);
   });
 
+  it('rechaza un UUID diferente en la envoltura JSON de descarga', async () => {
+    const { transport, provider } = setup();
+    transport.mockResolvedValueOnce(json([found])).mockResolvedValueOnce(json({
+      Uuid: '0011aa22-bb33-4cc4-8dd5-ee667788ff91', XmlBase64: stamp.XmlBase64,
+    }));
+    await expect(provider.issue(invoice)).rejects.toThrow('distinto al folio consultado');
+    expect(transport.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'GET']);
+  });
+
   it('falla con 401 durante la consulta sin exponer el cuerpo ni enviar el CFDI', async () => {
     const { transport, provider } = setup();
     transport.mockResolvedValueOnce(json({ detail: 'credencial confidencial' }, 401));
@@ -88,16 +97,30 @@ describe('Facturama Multiemisor en sandbox', () => {
 
   it('conserva el acuse XML y recupera el PDF de un folio ya cancelado sin enviar dos bajas', async () => {
     const { transport, provider } = setup();
-    const ack = Buffer.from('<Acuse />');
+    const ack = Buffer.from(`<Acuse><Folios><UUID>${uuid.toUpperCase()}</UUID></Folios></Acuse>`);
     const pdf = Buffer.from('%PDF-1.7');
     transport.mockResolvedValueOnce(json([found])).mockResolvedValueOnce(download())
       .mockResolvedValueOnce(json({ Status: 'canceled', Uuid: uuid, AcuseXmlBase64: ack.toString('base64') }))
       .mockResolvedValueOnce(json([{ ...found, Status: 'cancel' }])).mockResolvedValueOnce(download())
       .mockResolvedValueOnce(json({ Content: pdf.toString('base64') }));
-    await expect(provider.cancel(invoice)).resolves.toEqual({ uuid, status: 'canceled', acknowledgment: { format: 'xml', bytes: ack } });
-    await expect(provider.cancel(invoice)).resolves.toEqual({ uuid, status: 'canceled', acknowledgment: { format: 'pdf', bytes: pdf } });
+    await expect(provider.cancel(invoice)).resolves.toEqual({
+      uuid, status: 'canceled', acknowledgment: { format: 'xml', bytes: ack, uuidMatches: true },
+    });
+    await expect(provider.cancel(invoice)).resolves.toEqual({
+      uuid, status: 'canceled', acknowledgment: { format: 'pdf', bytes: pdf, uuidMatches: null },
+    });
     expect(transport.mock.calls.filter(([, options]) => options?.method === 'DELETE').map(([url]) => url))
       .toEqual(['https://apisandbox.facturama.mx/api-lite/cfdis/' + id + '?motive=02']);
+  });
+
+  it('conserva el acuse genérico del sandbox con el UUID marcado como discrepante', async () => {
+    const { transport, provider } = setup();
+    const ack = Buffer.from('<Acuse><Folios><UUID>0088B8E0-00DE-43D7-A590-8328B803839F</UUID></Folios></Acuse>');
+    transport.mockResolvedValueOnce(json([found])).mockResolvedValueOnce(download())
+      .mockResolvedValueOnce(json({ Status: 'canceled', Uuid: uuid, AcuseXmlBase64: ack.toString('base64') }));
+    await expect(provider.cancel(invoice)).resolves.toEqual({
+      uuid, status: 'canceled', acknowledgment: { format: 'xml', bytes: ack, uuidMatches: false },
+    });
   });
 
   it('mantiene una cancelación pendiente y consulta su estado en vez de enviarla de nuevo', async () => {

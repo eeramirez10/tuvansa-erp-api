@@ -688,8 +688,8 @@ pnpm facturama:sandbox status primera-factura
 | --- | --- | --- |
 | `prepare` | Local | Persiste el JSON de un ingreso de demostración por $116 MXN con fecha y folio fijos. |
 | `issue` | `GET /cfdi?type=issuedLite&folio=…` y `POST /api-lite/4/cfdis` | Consulta el folio antes de emitir. Si se pierde la respuesta, consulta otra vez y recupera el XML disponible. Otro intento conserva la solicitud original. |
-| `status` | `GET /cfdi?type=issuedLite&folio=…`, `GET /api-lite/4/cfdis/xml/{id}` | Verifica el UUID y la identidad del CFDI con el XML. |
-| `cancel` | `DELETE /api-lite/cfdis/{id}?motive=02` | Distingue vigente, pendiente y cancelado. Guarda el acuse XML de la respuesta o descarga el PDF del acuse de una baja concluida. |
+| `status` | `GET /cfdi?type=issuedLite&folio=…`, `GET /api-lite/4/cfdis/xml/{id}` | Verifica el UUID y la identidad del CFDI con el XML. La descarga acepta el JSON con Base64 observado en sandbox y la respuesta binaria de la referencia. |
+| `cancel` | `DELETE /api-lite/cfdis/{id}?motive=02` | Distingue vigente, pendiente y cancelado. Guarda el acuse XML e indica si incluye el UUID solicitado. Para una baja concluida puede descargar el PDF del acuse. |
 
 El JSON, el XML y el acuse se guardan en `captures/facturama-sandbox/`.
 Cada intento informa el ID de Facturama y el UUID cuando el comprobante está
@@ -698,6 +698,15 @@ timbre de prueba. Ante un resultado incierto, consulta `status` con el mismo
 nombre de prueba. [Reintentos](https://facturama.mx/docs/es/cfdi40/idempotencia)
 · [Emisión Multiemisor](https://facturama.mx/docs/es/api-lite/crear-cfdi) ·
 [Cancelación Multiemisor](https://facturama.mx/docs/es/api-lite/cancelar-cfdi)
+
+En el ensayo autenticado del 2 de diciembre de 2026, Facturama aceptó el CSD
+de demostración y emitió un CFDI de ingreso por $116 MXN. La búsqueda por folio
+devolvió un solo resultado y recuperó el XML byte por byte con el UUID
+`52698d9e-9d80-4b85-8bde-c097befae8b2`. La cancelación con motivo `02` y la
+consulta posterior confirmaron el estado `canceled` para ese UUID. El XML del
+acuse que devolvió el sandbox contenía un UUID de ejemplo de 2021.
+El conector lo identifica como discrepante. Para la aceptación fiscal en
+producción se requiere un acuse correspondiente al UUID solicitado.
 
 Para conectar **Acciones → Sellar** a FEW, hace falta mapear la configuración
 fiscal del emisor, la ficha fiscal del cliente y las claves SAT de las partidas.

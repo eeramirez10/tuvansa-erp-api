@@ -53,6 +53,7 @@ const status = z.enum(['active', 'pending', 'cancel', 'canceled'])
   .transform(value => value === 'cancel' ? 'canceled' : value);
 const results = z.array(z.object({ Id: providerId, Uuid: uuid, Folio: z.string(), Status: status }));
 const stampResponse = z.object({ Id: providerId, XmlBase64: base64, TaxStamp: z.object({ Uuid: uuid }) });
+const xmlResponse = z.object({ Uuid: uuid, XmlBase64: base64 });
 const cancelResponse = z.object({ Status: status, Uuid: uuid, AcuseXmlBase64: base64.nullish() });
 
 export class FacturamaSandboxError extends Error {
@@ -96,6 +97,33 @@ function verifyXml(xml: Buffer, expectedUuid: string, input: FacturamaIncome) {
     throw new FacturamaSandboxError('El CFDI devuelto no corresponde a la solicitud guardada.');
   }
   return certifierRfc;
+}
+
+function acknowledgmentMatches(bytes: Buffer, expectedUuid: string) {
+  const parser = new SaxesParser({ xmlns: true });
+  const path: string[] = [];
+  let matched = false;
+  let folio = '';
+  const isUuid = () => path.length === 3 && path[0] === 'Acuse' && path[1] === 'Folios' && path[2] === 'UUID';
+  parser.on('doctype', () => { throw new Error('El acuse contiene un DOCTYPE.'); });
+  parser.on('opentag', tag => {
+    path.push(tag.local);
+    if (path.length === 2 && path[0] === 'Acuse' && tag.local === 'Folios') {
+      matched ||= tag.attributes.UUID?.value.trim().toLowerCase() === expectedUuid;
+    }
+    if (isUuid()) folio = '';
+  });
+  parser.on('text', value => { if (isUuid()) folio += value; });
+  parser.on('closetag', () => {
+    if (isUuid()) matched ||= folio.trim().toLowerCase() === expectedUuid;
+    path.pop();
+  });
+  try {
+    parser.write(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).close();
+    return matched;
+  } catch {
+    return false;
+  }
 }
 
 export class FacturamaSandbox {
@@ -144,6 +172,17 @@ export class FacturamaSandbox {
 
   async checkCredentials() { await this.list('0'); }
 
+  private async downloadXml(id: string, expectedUuid: string) {
+    const response = await this.request(`${cfdiV4}/xml/${id}`, 'GET', 'la descarga del CFDI');
+    // The API reference describes a file. Sandbox returns JSON with Base64.
+    if (!response.headers.get('content-type')?.startsWith('application/json')) return Buffer.from(await response.arrayBuffer());
+    const result = await this.json(response, xmlResponse);
+    if (result.Uuid !== expectedUuid) {
+      throw new FacturamaSandboxError('La descarga devolvió un UUID distinto al folio consultado.');
+    }
+    return Buffer.from(result.XmlBase64, 'base64');
+  }
+
   async lookup(input: FacturamaIncome) {
     const matches = await this.list(input.Folio);
     if (!matches.length) return null;
@@ -151,8 +190,7 @@ export class FacturamaSandbox {
     if (matches.length !== 1 || match.Folio !== input.Folio) {
       throw new FacturamaSandboxError('La consulta por folio de Facturama devolvió un resultado ambiguo.');
     }
-    const response = await this.request(`${cfdiV4}/xml/${match.Id}`, 'GET', 'la descarga del CFDI');
-    const xml = Buffer.from(await response.arrayBuffer());
+    const xml = await this.downloadXml(match.Id, match.Uuid);
     const certifierRfc = verifyXml(xml, match.Uuid, input);
     return { id: match.Id, uuid: match.Uuid, status: match.Status, xml, certifierRfc };
   }
@@ -187,16 +225,19 @@ export class FacturamaSandbox {
     const response = await this.request(`${cfdiDetail}/${match.id}?motive=02`, 'DELETE', 'la cancelación');
     const result = await this.json(response, cancelResponse);
     if (result.Uuid !== match.uuid) throw new FacturamaSandboxError('La cancelación devolvió un UUID distinto al solicitado.');
-    const acknowledgment = result.AcuseXmlBase64
-      ? { format: 'xml' as const, bytes: Buffer.from(result.AcuseXmlBase64, 'base64') }
-      : result.Status === 'canceled' ? await this.downloadAcknowledgment(match.id) : null;
+    if (result.AcuseXmlBase64) {
+      const bytes = Buffer.from(result.AcuseXmlBase64, 'base64');
+      const acknowledgment = { format: 'xml' as const, bytes, uuidMatches: acknowledgmentMatches(bytes, match.uuid) };
+      return { uuid: result.Uuid, status: result.Status, acknowledgment };
+    }
+    const acknowledgment = result.Status === 'canceled' ? await this.downloadAcknowledgment(match.id) : null;
     return { uuid: result.Uuid, status: result.Status, acknowledgment };
   }
 
   private async downloadAcknowledgment(id: string) {
     const response = await this.request(`/acuse/pdf/issuedLite/${id}`, 'GET', 'la descarga del acuse');
     const result = await this.json(response, z.object({ Content: base64 }));
-    return { format: 'pdf' as const, bytes: Buffer.from(result.Content, 'base64') };
+    return { format: 'pdf' as const, bytes: Buffer.from(result.Content, 'base64'), uuidMatches: null };
   }
 
   async registerTestCsd(certificate: Buffer, privateKey: Buffer, password: string) {

@@ -94,7 +94,7 @@ async function run(args: string[]) {
     const { uuid, status, acknowledgment } = await sandbox.cancel(input);
     const file = acknowledgment ? join(directory, name + '.acuse.' + acknowledgment.format) : null;
     if (file && acknowledgment) await writeFile(file, acknowledgment.bytes, { mode: 0o600 });
-    console.log(JSON.stringify({ uuid, status, acuse: file }));
+    console.log(JSON.stringify({ uuid, status, acuse: file, uuidVerificadoEnAcuse: acknowledgment?.uuidMatches ?? null }));
   }
 }
 

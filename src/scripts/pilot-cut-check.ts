@@ -1,12 +1,13 @@
 import { mexicoPilotSeriesEnv } from '../config/mexico-pilot-series-env.js';
 import { readDocumentBranch } from '../modules/companies/infrastructure/datasources/mysql-document-branch.js';
+import { readSalesSeriesCollisions } from '../modules/sales/orders/infrastructure/datasources/sales-series-collisions.js';
 import {
   assertOmnisSeriesCode, readDefaultOmnisPurchaseOrderCode, readOmnisSeries, validateOmnisSeries,
   type OmnisSeriesKind,
 } from '../modules/general-data/movement-types/infrastructure/datasources/mysql-omnis-series.js';
 import { ConflictError } from '../shared/domain/errors/conflict-error.js';
 import { legacyMysqlPool } from '../shared/infrastructure/database/legacy-mysql-pool.js';
-import { closePostgresPool } from '../shared/infrastructure/database/postgres-pool.js';
+import { closePostgresPool, postgresConfigured } from '../shared/infrastructure/database/postgres-pool.js';
 
 interface PilotSeries {
   kind: OmnisSeriesKind;
@@ -21,6 +22,7 @@ async function checkSeries({ kind, label, code, configured, confirmed }: PilotSe
   const issues: string[] = [];
   if (!configured || confirmed === undefined) issues.push('Falta la clave o el último consecutivo confirmado por Operación.');
   if (kind === 'sales' && webSalesCode) issues.push('Deja vacía MEXICO_WEB_SALES_SERIES para continuar la serie de OMNIS.');
+  if (kind === 'sales' && !postgresConfigured()) issues.push('Falta PostgreSQL para cotejar los folios emitidos por la web.');
   try {
     if (kind !== 'order' && configured) assertOmnisSeriesCode(kind, code, configured);
     validateOmnisSeries(kind, native, confirmed ?? native?.lastNumber ?? undefined);
@@ -64,11 +66,20 @@ try {
       confirmed: config.MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER,
     },
   ];
-  const results = await Promise.all(series.map(item => checkSeries(item, config.MEXICO_WEB_SALES_SERIES)));
+  const [results, collisions] = await Promise.all([
+    Promise.all(series.map(item => checkSeries(item, config.MEXICO_WEB_SALES_SERIES))),
+    config.MEXICO_WEB_SALES_SERIES ? [] : readSalesSeriesCollisions(branch.orderType.toUpperCase()),
+  ]);
+  if (collisions.length) {
+    const sales = results[0]!;
+    sales.estado = 'PENDIENTE';
+    sales.issues.push(`Se encontraron ${new Set(collisions.map(row => row.folio)).size} folios de Ventas presentes en OMNIS y PostgreSQL.`);
+  }
   console.table(results.map(({ issues: _issues, ...row }) => row));
   for (const row of results) {
     for (const issue of row.issues) console.log(`- ${row.módulo}: ${issue}`);
   }
+  if (collisions.length) console.table(collisions);
   if (results.some(row => row.estado === 'PENDIENTE')) {
     console.log('Corte PENDIENTE.');
     process.exitCode = 1;

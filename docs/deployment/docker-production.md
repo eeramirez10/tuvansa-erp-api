@@ -97,7 +97,9 @@ en el servidor; no cambia el puerto interno del contenedor.
    docker compose --env-file .env.production -f compose.production.yml run --rm --no-deps api node dist/scripts/pilot-cut-check.js
    ```
 
-   El comando lee MySQL y reporta la clave, el ancho total, `TINUM`, el mayor folio histórico y el consecutivo confirmado. El código de salida 1 señala un corte pendiente. Si el consecutivo cambió o la serie está compartida, Operación debe revisar la emisión en OMNIS y volver a confirmar el corte. Continúa cuando las tres series estén en `OK` y Operación haya confirmado el cierre de emisión.
+   El comando consulta el origen histórico configurado y reporta la clave, el ancho total, `TINUM`, el mayor folio histórico y el consecutivo confirmado. Para Pedidos también coteja contra PostgreSQL los folios emitidos por la web, incluidas las bajas, y muestra los identificadores y folios de remisiones y facturas web vinculadas a cada coincidencia.
+
+   El código de salida 1 señala un corte pendiente. Concilia las coincidencias con Operación, usando los identificadores y los movimientos de cada documento para decidir cómo corregirlo. Repite la lectura después del cierre de emisión en OMNIS. Continúa cuando las tres series estén en `OK` y Operación haya confirmado el cierre de emisión.
 4. Actualiza la API con el procedimiento habitual y verifica su estado. Desde **Usuarios → Permisos por grupo**, habilita para los grupos piloto **Capturar cotizaciones y pedidos web de México** (`WEB_SALES_MX_CAPTURE`), **Capturar órdenes de compra web de México** (`WEB_OC_MX_CAPTURE`) y **Registrar recepciones web de México** (`WEB_REC_MX_CAPTURE`) según sus funciones. Comprueba el primer folio web de cada serie contra el último confirmado y revisa los documentos emitidos.
 5. Para detener el piloto, retira esos permisos a los grupos piloto y conserva los documentos y consecutivos web para conciliación. Antes de reanudar la emisión en OMNIS, Operación concilia los folios ya emitidos por ambos sistemas y confirma el consecutivo de reanudación.
 

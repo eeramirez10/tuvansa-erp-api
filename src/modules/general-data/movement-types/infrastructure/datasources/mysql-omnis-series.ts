@@ -82,6 +82,13 @@ export function validateOmnisSeries(kind: OmnisSeriesKind, native: Awaited<Retur
   }
   const series = documentSeries(native.code, native.width, native.counter);
   if (native.lastNumber !== confirmed) {
+    if (kind === 'sales' && confirmed !== undefined) {
+      const folio = (number: number) => native.code + String(number).padStart(series.digits, '0');
+      throw new ConflictError(
+        `OMNIS registra el folio ${folio(native.lastNumber)} en Pedidos. El último folio confirmado para la web es ${folio(confirmed)}.`,
+        'ORDER_OMNIS_SERIES_MOVED',
+      );
+    }
     throw new ConflictError('El consecutivo de OMNIS difiere del último folio confirmado.', `${prefix}_OMNIS_SERIES_MOVED`);
   }
   nextDocumentNumber(series, native.lastNumber);

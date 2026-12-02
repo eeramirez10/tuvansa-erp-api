@@ -36,6 +36,13 @@ Se restauró una base de ensayo independiente en PostgreSQL 17.12 y se avanzó e
 - Se repitió la solicitud del navegador para cada alta con el mismo UUID. PostgreSQL conservó un pedido, una remisión, una conversión, un cobro y una salida de dos unidades, vinculados a los folios originales. Los folios del ensayo viven en `tuvansa`.
 - En otro pedido se enviaron dos solicitudes concurrentes por cada alta con el mismo UUID. Ambas devolvieron el mismo resultado. La reversión de `PAW00000003` se verificó por API. Restituyó el saldo de $696 y generó la póliza compensatoria `1CV00000001` con diferencia cero.
 
+## Ensayo de Compras y Cuentas por pagar
+
+El 2 de diciembre se reutilizó la restauración del ensayo de Ventas con ejercicio 2026, `ERP_HISTORY_SOURCE=postgres` y el acceso a MySQL deshabilitado. El catálogo de Tipos de movimiento aportó las series `O` y `RA`, con ancho 7 y consecutivos nativos verificados de 7 y 9299.
+
+- El alta por API guardó `O000008` por dos unidades. El comportamiento 68 bloqueó la recepción antes de confirmar la orden. Después de confirmar las dos unidades, el alta por API guardó `RA09300` por una unidad y $580. La orden conservó una unidad pendiente y se verificó la entrada a Inventarios en el almacén 01. Las dos solicitudes concurrentes con la misma clave de cada alta devolvieron el mismo documento.
+- En Chrome se abrieron ambas fichas. Desde Proveedores → Saldo → **Paga** se registró `TW00000001` por $580. El reintento devolvió el mismo pago, el saldo de la recepción quedó en cero y se verificaron el abono en Bancos y la póliza `2PW00000001`, con $580 de cargo, $580 de abono y diferencia cero.
+
 ## Bloqueos para autorizar el pase
 
 | Requisito | Estado |
@@ -43,7 +50,8 @@ Se restauró una base de ensayo independiente en PostgreSQL 17.12 y se avanzó e
 | Act. de Datos fiscales | Hace falta una versión/sesión QA que muestre la acción y permita medir el efecto en la ficha y `FYG.REGIMENES_DE_CAPITAL`. |
 | CFDI | Facturama sandbox se verificó desde **Sellar**, incluyendo rechazo y recuperación del timbre tras perder la respuesta. Falta confirmar el proveedor y el contrato productivos, ensayar el complemento de pagos y verificar la cancelación fiscal con un acuse que corresponda al UUID. [Ensayo de Sellar](../modules/sales/invoices.md#sellar-una-few-en-el-sandbox) |
 | Cheque en hoja preimpresa | La hoja PDF carta de prueba se cotejó con la posición del PDF nativo. Falta imprimir a tamaño real en la impresora y el papel de operación para confirmar el registro. |
-| Adaptadores y ensayos de circuito | El modo PostgreSQL cubre acceso, Datos Generales, referencias de series, captura y lectura de Inventarios, el circuito comercial de Ventas hasta Cobranza y su póliza, fichas de Órdenes de compra y Recepciones, y Conciliar. Quedan el circuito de Compras hasta Pago, cancelación de Recepciones y las demás consultas de CxC, CxP, Contabilidad y reportes previstas para el corte. Se debe repetir el ensayo con la versión candidata y el histórico operativo conciliado. |
+| Adaptadores y ensayos de circuito | El modo PostgreSQL cubre acceso, Datos Generales, referencias de series, captura y lectura de Inventarios, Ventas hasta Cobranza y su póliza, Compras hasta Pago y su póliza, y Conciliar. Quedan cancelación de Recepciones y las demás consultas de CxC, CxP, Contabilidad y reportes previstas para el corte. Se debe repetir el ensayo con la versión candidata y el histórico operativo conciliado. |
+| Conciliación de la serie P | La consulta de producción del 2 de diciembre encontró siete folios emitidos en OMNIS y en la web. `P019411` tiene vinculada la remisión web `FAW00000033`. La comprobación de corte muestra las coincidencias con sus identificadores y documentos web vinculados. |
 | Ventana y respaldo operativo | Pendientes de la autorización de Operación y de identificar el destino y el respaldo definitivos. |
 
 ## Ventana operativa

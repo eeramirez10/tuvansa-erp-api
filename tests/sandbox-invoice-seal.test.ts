@@ -49,6 +49,12 @@ it('persists the request before sending, keeps it on retry, and archives exactly
     expect(draft).toHaveBeenCalledTimes(1);
     expect(submit).toHaveBeenCalledTimes(2);
     await expect(seal.download(invoice.id)).resolves.toEqual({ xml, number: invoice.number });
+    const restricted = new SealSandboxInvoice(async () => invoice, draft, store, submit,
+      entry => entry.number === 'FQ000001' && entry.movementType === 'FQ');
+    await expect(restricted.inspect(invoice)).resolves.toBeUndefined();
+    await expect(restricted.execute(invoice.id, 'seller')).rejects.toMatchObject({ statusCode: 404 });
+    await expect(restricted.download(invoice.id)).rejects.toMatchObject({ statusCode: 404 });
+    expect(submit).toHaveBeenCalledTimes(2);
     expect((await db.query('SELECT attempts, actor, last_actor, sha256 FROM tuvansa.sales_facturama_sandbox_stamps')).rows)
       .toEqual([{ attempts: 2, actor: 'seller', last_actor: 'other-user', sha256: createHash('sha256').update(xml).digest('hex') }]);
   } finally { await db.close(); }

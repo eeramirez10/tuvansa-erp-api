@@ -12,7 +12,7 @@ const demoReceiver = {
 const cents = (value: number) => Math.round(value * 100);
 const decimals = (value: number) => Number(value.toFixed(6));
 
-export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<{ payload: FacturamaIncome } | { reason: string }> {
+export async function facturamaInvoiceDraft(invoice: InvoiceProps, demonstration = false): Promise<{ payload: FacturamaIncome } | { reason: string }> {
   const folio = invoiceFolioParts(invoice.number);
   const { issuedAt, dueAt } = invoice.dates;
   const { subtotal, discount, tax, total, freight, insurance, other, exciseTax } = invoice.totals;
@@ -20,18 +20,19 @@ export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<{ pa
     freight !== 0 || insurance !== 0 || other !== 0 || exciseTax !== 0 || !invoice.lines.length) {
     return { reason: 'El ensayo requiere una factura web a crédito en pesos con IVA de 16% y partidas de mercancía.' };
   }
-  const [clients, catalog] = await Promise.all([
-    readHistory<{ rfc: string; name: string; zip: string; regime: string }>(
-      'SELECT TRIM(CLIRFC) AS rfc, TRIM(CLINOM) AS name, TRIM(CLICP) AS zip, TRIM(CLIREGIMEN) AS regime FROM FCLI WHERE CLISEQ=?',
-      [invoice.customer.id],
-    ),
-    clientCatalogRecord(invoice.customer.id),
-  ]);
-  const client = clients[0];
-  if (!client || catalog?.deleted || catalog?.blocked === true ||
-    (catalog?.changes.taxId ?? client.rfc) !== demoReceiver.Rfc || (catalog?.changes.name ?? client.name) !== demoReceiver.Name ||
-    (catalog?.changes.postalCode ?? client.zip) !== demoReceiver.TaxZipCode || client.regime !== demoReceiver.FiscalRegime) {
-    return { reason: 'Para enviar al sandbox, utiliza el cliente de demostración URE180429TM6 con sus datos fiscales de prueba.' };
+  if (!demonstration) {
+    const [[client], catalog] = await Promise.all([
+      readHistory<{ rfc: string; name: string; zip: string; regime: string }>(
+        'SELECT TRIM(CLIRFC) AS rfc, TRIM(CLINOM) AS name, TRIM(CLICP) AS zip, TRIM(CLIREGIMEN) AS regime FROM FCLI WHERE CLISEQ=?',
+        [invoice.customer.id],
+      ),
+      clientCatalogRecord(invoice.customer.id),
+    ]);
+    if (!client || catalog?.deleted || catalog?.blocked === true ||
+      (catalog?.changes.taxId ?? client.rfc) !== demoReceiver.Rfc || (catalog?.changes.name ?? client.name) !== demoReceiver.Name ||
+      (catalog?.changes.postalCode ?? client.zip) !== demoReceiver.TaxZipCode || client.regime !== demoReceiver.FiscalRegime) {
+      return { reason: 'Para enviar al sandbox, utiliza el cliente de demostración URE180429TM6 con sus datos fiscales de prueba.' };
+    }
   }
   const ids = [...new Set(invoice.lines.map(line => line.productId))];
   const products = await readHistory<{ id: string; product: string; unit: string }>(
@@ -62,7 +63,7 @@ export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<{ pa
     sumDiscount += lineDiscount;
     sumTax += vat;
     items.push({
-      ProductCode: entry.product, UnitCode: entry.unit, Description: line.description,
+      ProductCode: entry.product, UnitCode: entry.unit, Description: demonstration ? 'CONCEPTO DE PRUEBA' : line.description,
       Quantity: quantity, UnitPrice: line.grossPrice, Subtotal: gross / 100, ...(lineDiscount && { Discount: lineDiscount / 100 }),
       TaxObject: '02', Taxes: [{ Name: 'IVA', Rate: 0.16, Base: base, Total: vat, IsRetention: false }],
       Total: decimals(base + vat),

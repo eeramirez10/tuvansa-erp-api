@@ -9,14 +9,17 @@ import type { SealSandboxInvoice } from '../../application/use-cases/seal-sandbo
 
 const params = z.object({ invoiceId: z.coerce.number().int().positive() });
 
-function actor(res: Response) {
+function actor(res: Response, administratorOnly: boolean) {
   const user = res.locals.webIdentity as WebIdentity | undefined;
   if (!user) throw sessionRequired();
   requireDocumentBranch(1, res);
+  if (administratorOnly && !user.administrator) {
+    throw new ApplicationError('El timbrado de demostración requiere una sesión de administrador.', 'SANDBOX_STAMP_FORBIDDEN', 403);
+  }
   return user;
 }
 
-export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice): Router {
+export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice, administratorOnly = false): Router {
   const router = Router();
   const configured = () => {
     if (!service) throw new ApplicationError('El timbrado Facturama de prueba está deshabilitado.', 'SANDBOX_STAMP_DISABLED', 503);
@@ -24,7 +27,7 @@ export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice): Ro
   };
 
   router.post('/:invoiceId/actions/seal/facturama', async (req, res) => {
-    const user = actor(res);
+    const user = actor(res, administratorOnly);
     requireSessionOrigin(req);
     const { invoiceId } = params.parse(req.params);
     z.strictObject({}).parse(req.body ?? {});
@@ -32,7 +35,7 @@ export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice): Ro
   });
 
   router.get('/:invoiceId/actions/seal/facturama/xml', async (req, res) => {
-    actor(res);
+    actor(res, administratorOnly);
     const { invoiceId } = params.parse(req.params);
     const file = await configured().download(invoiceId);
     res.set('Cache-Control', 'no-store').attachment(`${file.number}-sandbox.xml`).type('application/xml').send(file.xml);

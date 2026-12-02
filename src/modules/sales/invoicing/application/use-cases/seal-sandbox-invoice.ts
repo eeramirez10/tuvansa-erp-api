@@ -27,10 +27,11 @@ export class SealSandboxInvoice {
     private readonly draft: (invoice: InvoiceProps) => Promise<Draft>,
     private readonly store: SandboxInvoiceStampStore,
     private readonly submit: (payload: unknown) => Promise<SubmitResult>,
+    private readonly allowsInvoice: (invoice: InvoiceProps) => boolean = () => true,
   ) {}
 
   async inspect(invoice: InvoiceProps): Promise<SandboxStampView | undefined> {
-    if (!eligible(invoice)) return undefined;
+    if (!eligible(invoice) || !this.allowsInvoice(invoice)) return undefined;
     const saved = await this.store.find(invoice.id);
     if (saved) return view(saved);
     const draft = await this.draft(invoice);
@@ -41,7 +42,7 @@ export class SealSandboxInvoice {
 
   private async invoice(id: number) {
     const invoice = await this.findInvoice(id);
-    if (!invoice || !eligible(invoice)) throw new NotFoundError('Factura web');
+    if (!invoice || !eligible(invoice) || !this.allowsInvoice(invoice)) throw new NotFoundError('Factura web');
     return invoice;
   }
 

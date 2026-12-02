@@ -55,10 +55,13 @@ export const createInvoicingModule = (): Router => {
     findLocal,
     () => env.NODE_ENV !== 'production' && postgresConfigured(),
   );
-  const provider = env.FACTURAMA_SANDBOX_INVOICES && env.NODE_ENV !== 'production' &&
-    env.ERP_HISTORY_SOURCE === 'postgres' && env.FACTURAMA_SANDBOX_USER && env.FACTURAMA_SANDBOX_PASSWORD
+  const production = env.NODE_ENV === 'production';
+  const demonstrationFolio = production ? env.FACTURAMA_SANDBOX_PRODUCTION_FOLIO : '';
+  const sandboxEnabled = production ? Boolean(demonstrationFolio) : env.ERP_HISTORY_SOURCE === 'postgres';
+  const provider = env.FACTURAMA_SANDBOX_INVOICES && sandboxEnabled &&
+    env.FACTURAMA_SANDBOX_USER && env.FACTURAMA_SANDBOX_PASSWORD
     ? new FacturamaSandbox(env.FACTURAMA_SANDBOX_USER, env.FACTURAMA_SANDBOX_PASSWORD) : undefined;
-  const sandbox = provider && new SealSandboxInvoice(findLocal, facturamaInvoiceDraft, new PostgresInvoiceSandboxStamps(),
+  const sandbox = provider && new SealSandboxInvoice(findLocal, invoice => facturamaInvoiceDraft(invoice, production), new PostgresInvoiceSandboxStamps(),
     async payload => {
       try {
         const result = await provider.issue(payload);
@@ -71,7 +74,7 @@ export const createInvoicingModule = (): Router => {
         }
         return { state: 'uncertain', reason: 'Facturama no confirmó el resultado. Al reintentar se buscará primero el folio guardado.' };
       }
-    });
+    }, invoice => !production || (invoice.number === demonstrationFolio && invoice.movementType === 'FQ'));
   const panels = new InvoicePanelsWithSalesRemissionsDataSource(new LegacyMysqlInvoicePanelsDataSource(), stamping, pieces, conversion, sandbox);
   const panelsRepository = new InvoicePanelsRepositoryImpl(panels);
   const getPanel = new GetInvoicePanel(panelsRepository);
@@ -98,7 +101,7 @@ export const createInvoicingModule = (): Router => {
     next();
   });
   router.use(createInvoiceTransferRouter(new PostgresInvoiceTransfers(), token => webAccess.invoiceTransferActor(token)));
-  router.use(createSandboxInvoiceSealRouter(sandbox));
+  router.use(createSandboxInvoiceSealRouter(sandbox, production));
   router.use(createTruckReturnImportRouter(
     getPanel, user => webAccess.requireTruckSettlement(user), resolveTruckReturnProducts, mysqlTruckSettlementReferences,
     readTruckSettlementPostingSource, new PostgresTruckSettlementConfirmation(),

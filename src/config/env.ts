@@ -65,6 +65,7 @@ const envSchema = z.object({
   FACTURAMA_SANDBOX_INVOICES: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   FACTURAMA_SANDBOX_USER: z.string().trim().default(''),
   FACTURAMA_SANDBOX_PASSWORD: z.string().default(''),
+  FACTURAMA_SANDBOX_PRODUCTION_FOLIO: z.string().trim().toUpperCase().regex(/^(?:FQ[0-9]{1,13})?$/).default(''),
   INVENTORY_MOVEMENTS_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
   INVENTORY_CLASSIFICATION_PILOT_PRODUCTS: productPilots,
   INVENTORY_OTHER_DATA_PILOT_PRODUCTS: productPilots,
@@ -76,6 +77,11 @@ const envSchema = z.object({
 }).refine(({ MEXICO_WEB_SALES_TEST_FLOW, MEXICO_WEB_SALES_SERIES, NEON_DATABASE_URL }) =>
   !MEXICO_WEB_SALES_TEST_FLOW || Boolean(MEXICO_WEB_SALES_SERIES && NEON_DATABASE_URL), {
   path: ['MEXICO_WEB_SALES_TEST_FLOW'], message: 'El circuito de prueba requiere PostgreSQL y una serie de pedidos exclusiva de la web.',
+}).refine(({ FACTURAMA_SANDBOX_PRODUCTION_FOLIO, FACTURAMA_SANDBOX_INVOICES, FACTURAMA_SANDBOX_USER, FACTURAMA_SANDBOX_PASSWORD,
+  MEXICO_WEB_SALES_TEST_FLOW, NEON_DATABASE_URL }) => !FACTURAMA_SANDBOX_PRODUCTION_FOLIO ||
+  Boolean(FACTURAMA_SANDBOX_INVOICES && FACTURAMA_SANDBOX_USER && FACTURAMA_SANDBOX_PASSWORD
+    && MEXICO_WEB_SALES_TEST_FLOW && NEON_DATABASE_URL), {
+  path: ['FACTURAMA_SANDBOX_PRODUCTION_FOLIO'], message: 'El folio de demostración requiere el circuito de prueba, PostgreSQL y las credenciales sandbox.',
 }).refine(({ MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES }) =>
   !MEXICO_WEB_SALES_SERIES || !MEXICO_WEB_SALES_OMNIS_SERIES, {
   path: ['MEXICO_WEB_SALES_OMNIS_SERIES'], message: 'Configura una sola serie para el piloto de Ventas.',

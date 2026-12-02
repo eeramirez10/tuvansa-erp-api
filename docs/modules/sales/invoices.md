@@ -738,6 +738,14 @@ Los conceptos usan `FINV.ICODSAT` y `FUNIDAD.UCODSAT`, precios, cantidades y
 descuentos de la FEW. El cálculo debe cuadrar con el subtotal, el descuento,
 el IVA y el total registrados.
 
+Para una demostración desde el ERP de producción, configura
+`FACTURAMA_SANDBOX_INVOICES=true` y `FACTURAMA_SANDBOX_PRODUCTION_FOLIO` con
+un único folio FQ del circuito de prueba. **Sellar** prepara ese folio con
+el emisor y receptor de demostración y una descripción genérica por partida.
+Conserva las claves SAT y los importes de las partidas de prueba. El envío y
+la descarga requieren una sesión administradora. La solicitud va al sandbox
+y se registra como timbre de prueba. Retira la habilitación al concluir.
+
 | Control | Endpoint relativo a `/api/sales/invoices` | Datos |
 | --- | --- | --- |
 | Sellar | `GET /:invoiceId/actions/seal` | Vista con elegibilidad y estado. Lee `FCLI.CLIRFC`, `FCLI.CLINOM`, `FCLI.CLICP`, `FCLI.CLIREGIMEN`, `FINV.ICODSAT` y `FUNIDAD.UCODSAT` cuando prepara una solicitud nueva. |

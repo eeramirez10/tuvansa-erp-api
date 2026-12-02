@@ -727,7 +727,7 @@ el IVA y el total registrados.
 | Sellar | `GET /:invoiceId/actions/seal` | Vista con elegibilidad y estado. Lee `FCLI.CLIRFC`, `FCLI.CLINOM`, `FCLI.CLICP`, `FCLI.CLIREGIMEN`, `FINV.ICODSAT` y `FUNIDAD.UCODSAT` cuando prepara una solicitud nueva. |
 | Timbrar en sandbox o Consultar y reintentar | `POST /:invoiceId/actions/seal/facturama` con `{}` | Persiste la solicitud en PostgreSQL antes del envío. Un reintento usa la misma solicitud, busca el folio en Facturama y guarda UUID, ID del proveedor, XML y SHA-256. |
 | Descargar XML | `GET /:invoiceId/actions/seal/facturama/xml` | Entrega los bytes guardados en `tuvansa.sales_facturama_sandbox_stamps`. |
-| Facturación / Imprimir | `GET /:invoiceId/actions/print` | La FEW timbrada en sandbox devuelve el estado y el importe con letra. La web compone el PDF a partir del XML guardado, con el formato `QCFDG88_33` configurado en `FTIPMV.TIREPNAME` para FE de México. |
+| Facturación / Imprimir | `GET /:invoiceId/actions/print` | La FEW timbrada en sandbox devuelve el estado, el importe con letra y `printCompany` con nombre y dirección de los datos efectivos de México (`FCIA` y `tuvansa.company_settings`). La web compone el PDF con el XML guardado y el formato `QCFDG88_33`. |
 
 La tabla relaciona cada solicitud con `sales_ticket_conversions` mediante el
 ID de la FEW. Un envío en curso reserva temporalmente la fila. Una respuesta

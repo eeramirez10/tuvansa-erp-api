@@ -1,18 +1,43 @@
+import type { RowDataPacket } from 'mysql2/promise';
 import { customerCollectionReversalSql, customerCollectionReversalsAvailable } from '../../../../accounts-receivable/clients/infrastructure/datasources/customer-collection-reversal-reads.js';
 import { readCustomerCollections } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-customer-collections.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { invoicePieceVersion, originalPieceValue, type InvoicePieceStore } from '../../application/use-cases/edit-invoice-pieces.js';
 import { amountInWords } from '../../../../../shared/domain/format/amount-in-words.js';
 import type { SimulateSalesStamping } from '../../application/use-cases/simulate-sales-stamping.js';
 import type { SealSandboxInvoice } from '../../application/use-cases/seal-sandbox-invoice.js';
 import type { ConvertSalesTicket } from '../../application/use-cases/convert-sales-ticket.js';
 import type { InvoicePanelsDataSource } from '../../domain/datasources/invoice-panels-data-source.js';
-import type { InvoicePanelKey, InvoicePanelResult } from '../../domain/repositories/invoice-panels-repository.js';
+import type { InvoicePanelKey, InvoicePanelResult, InvoicePrintCompany } from '../../domain/repositories/invoice-panels-repository.js';
 import { readHistoricalSalesRemissionCancellations } from './historical-sales-remission-cancellation-reads.js';
 import { readInvoiceTransfers } from './invoice-transfer-reads.js';
 import { readTruckSettlements } from './postgres-truck-settlements.js';
 import { readSalesRemissionInvoice } from './invoices-with-sales-remissions-data-source.js';
 import { invoicePanelMetadata } from './legacy-mysql-invoice-panels-data-source.js';
 import { isLocalSalesRemissionId } from './postgres-sales-remissions.js';
+
+async function companyForPrint(): Promise<InvoicePrintCompany | undefined> {
+  const [[company]] = await queryEffectiveCompany<(RowDataPacket & {
+    name: string | null; street: string | null; exterior: string | null; interior: string | null;
+    neighborhood: string | null; city: string | null; municipality: string | null; state: string | null; postalCode: string | null;
+  })[]>(
+    `SELECT TRIM(CIANAME) AS name, TRIM(CIADIR) AS street, TRIM(CIANUMEXT) AS exterior, TRIM(CIANUMINT) AS interior,
+       TRIM(CIACOLONIA) AS neighborhood, TRIM(CIACD) AS city, TRIM(CIADELEGACION) AS municipality,
+       TRIM(CIAEDO) AS state, TRIM(CIACP) AS "postalCode"
+     FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA'`, [], true,
+  );
+  if (!company) return undefined;
+  const { name, street, exterior, interior, neighborhood, city, municipality, state, postalCode } = company;
+  return {
+    name: name ?? '',
+    addressLines: [
+      [street, exterior, interior && 'Int. ' + interior].filter(Boolean).join(' '),
+      neighborhood,
+      [city || municipality, state].filter(Boolean).join(', '),
+      postalCode && 'C.P. ' + postalCode,
+    ].filter((line): line is string => typeof line === 'string' && line.length > 0),
+  };
+}
 
 export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanelsDataSource {
   constructor(
@@ -171,12 +196,17 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
     }
     if (key === 'seal' || key === 'print') {
       const sandboxStamping = await this.sandboxStamp?.inspect(invoice);
-      if (key === 'print' && sandboxStamping) return {
-        ...base, source: 'postgres', items: [], available: sandboxStamping.state === 'stamped', sandboxStamping,
-        ...(sandboxStamping.state === 'stamped'
-          ? { summary: { format: 'QCFDG88_33', amountInWords: amountInWords(invoice.totals.total) } }
-          : { reason: 'La impresión requiere un timbre de prueba confirmado.' }),
-      };
+      if (key === 'print' && sandboxStamping) {
+        const available = sandboxStamping.state === 'stamped';
+        const printCompany = available ? await companyForPrint() : undefined;
+        return {
+          ...base, source: 'postgres', items: [], available, sandboxStamping,
+          ...(available
+            ? { summary: { format: 'QCFDG88_33', amountInWords: amountInWords(invoice.totals.total) } }
+            : { reason: 'La impresión requiere un timbre de prueba confirmado.' }),
+          ...(printCompany && { printCompany }),
+        };
+      }
       const { status, cfdStatus, folio, canceled } = invoice;
       if (key === 'print') return {
         ...base, source: 'static', available: false, items: [], reason: 'La impresión no está habilitada para este documento.',

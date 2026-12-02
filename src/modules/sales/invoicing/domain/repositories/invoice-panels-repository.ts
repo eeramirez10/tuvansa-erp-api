@@ -11,6 +11,11 @@ export const invoicePanelKeys = [
 export type InvoicePanelKey = typeof invoicePanelKeys[number];
 export type InvoicePanelSection = 'actions' | 'summaries';
 
+export interface InvoicePrintCompany {
+  name: string;
+  addressLines: string[];
+}
+
 export interface InvoicePanelResult {
   invoice: { id: number; number: string };
   key: InvoicePanelKey;
@@ -24,6 +29,7 @@ export interface InvoicePanelResult {
   reason?: string;
   stampingSimulation?: { result: StampingSimulation | null };
   sandboxStamping?: SandboxStampView;
+  printCompany?: InvoicePrintCompany;
   ticketConversion?: SalesTicketConversionPreview;
   truckSettlement?: TruckSettlementLoad;
 }

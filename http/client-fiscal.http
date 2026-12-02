@@ -28,7 +28,7 @@ Content-Type: application/json
 GET {{baseUrl}}/accounts-receivable/clients/{{clientId}}/actions/fiscal-verification/verify
 Cookie: {{webSessionCookie}}
 
-### Validar los cuatro campos de la ficha en Facturama Sandbox
+### Cotejar los campos admitidos por el sandbox seleccionado
 POST {{baseUrl}}/accounts-receivable/clients/{{clientId}}/actions/fiscal-verification/verify
 Cookie: {{webSessionCookie}}
 Origin: {{webOrigin}}

@@ -8,9 +8,10 @@ import type { ClientFiscalVerificationProvider } from '../../domain/services/cli
 
 type ReadEffectiveFiscal = (clientId: number) => Promise<{ values: FiscalValues } | null>;
 
-function fiscalIssues(values: FiscalValues) {
+function fiscalIssues(values: FiscalValues, onlyRfc: boolean) {
   const issues: Partial<Record<keyof FiscalValues, string>> = {};
   if (!/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(values.taxId)) issues.taxId = 'Captura un RFC válido en la ficha.';
+  if (onlyRfc) return issues;
   if (!values.name || values.name.length > 254 || /[|\p{Cc}\uFFFE\uFFFF]/u.test(values.name)) {
     issues.name = 'Revisa el nombre o razón social en la ficha.';
   }
@@ -21,7 +22,7 @@ function fiscalIssues(values: FiscalValues) {
   return issues;
 }
 
-const unavailable = () => new ApplicationError('Facturama Sandbox no está disponible. Intenta validar de nuevo más tarde.',
+const unavailable = () => new ApplicationError('El proveedor de verificación fiscal no está disponible. Intenta validar de nuevo más tarde.',
   'FISCAL_PROVIDER_UNAVAILABLE', 503);
 const changed = () => new ConflictError('Los datos fiscales cambiaron. Recarga los datos antes de validar.', 'FISCAL_DATA_CHANGED');
 
@@ -35,7 +36,7 @@ export class ClientFiscalUseCases {
   async get(clientId: number) {
     const data = await this.repository.find(clientId);
     if (data === null) throw new NotFoundError('Cliente');
-    return { data: { ...data, verificationAvailable: this.provider.configured } };
+    return { data: { ...data, verificationAvailable: this.provider.sandbox !== null } };
   }
 
   async save(clientId: number, input: SaveClientFiscal) {
@@ -46,7 +47,7 @@ export class ClientFiscalUseCases {
     }
     if (result.status !== 'saved') throw new Error('Unexpected fiscal save result');
     return {
-      data: { ...result.data, verificationAvailable: this.provider.configured },
+      data: { ...result.data, verificationAvailable: this.provider.sandbox !== null },
       message: 'Datos guardados. Verificación pendiente en PROSCAI.',
     };
   }
@@ -65,8 +66,9 @@ export class ClientFiscalUseCases {
     return {
       data: {
         ...snapshot,
-        issues: fiscalIssues(snapshot.values),
-        verificationAvailable: this.provider.configured,
+        issues: fiscalIssues(snapshot.values, this.provider.sandbox === 'facturandola'),
+        sandbox: this.provider.sandbox,
+        verificationAvailable: this.provider.sandbox !== null,
       },
     };
   }
@@ -75,15 +77,19 @@ export class ClientFiscalUseCases {
     const { data: original } = await this.preview(clientId);
     if (original.version !== expectedVersion) throw changed();
     if (!original.verificationAvailable) {
-      throw new ApplicationError('La consulta con Facturama Sandbox está deshabilitada.', 'FISCAL_VERIFICATION_UNAVAILABLE', 501);
+      throw new ApplicationError('La verificación fiscal está deshabilitada.', 'FISCAL_VERIFICATION_UNAVAILABLE', 501);
     }
     if (Object.keys(original.issues).length) {
       throw new ApplicationError('Corrige los datos fiscales señalados en la ficha del cliente.', 'FISCAL_DATA_INVALID', 422);
     }
     const result = await this.provider.verify(original.values).catch(() => { throw unavailable(); });
     if (result.status === 'unavailable') throw unavailable();
+    if (result.status === 'unsupported-regime') {
+      throw new ApplicationError('Factura Digital no puede cotejar este régimen con el uso G03 de su prueba (CFDI40161).',
+        'FISCAL_PROVIDER_UNSUPPORTED_REGIME', 422);
+    }
     if (result.status !== 'checked') {
-      throw new ApplicationError('Facturama Sandbox devolvió una respuesta que no se pudo interpretar.', 'FISCAL_PROVIDER_INVALID_RESPONSE', 502);
+      throw new ApplicationError('El proveedor de verificación fiscal devolvió una respuesta que no se pudo interpretar.', 'FISCAL_PROVIDER_INVALID_RESPONSE', 502);
     }
     if ((await this.snapshot(clientId))?.version !== original.version) throw changed();
     return { data: { version: original.version, fields: result.fields } };

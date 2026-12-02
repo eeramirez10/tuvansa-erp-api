@@ -1,3 +1,6 @@
+import { env } from '../../../config/env.js';
+import { FacturamaClientFiscalVerification } from './infrastructure/services/facturama-client-fiscal-verification.js';
+import { readEffectiveClientFiscal } from './infrastructure/datasources/effective-client-fiscal.js';
 import { ClientFiscalUseCases } from './application/use-cases/client-fiscal.js';
 import { UnconfiguredClientFiscalVerificationProvider } from './infrastructure/services/unconfigured-client-fiscal-verification-provider.js';
 import { LegacyMysqlClientFiscalDataSource } from './infrastructure/datasources/legacy-mysql-client-fiscal-data-source.js';
@@ -89,11 +92,15 @@ export const createClientsModule = (): Router => {
     (id, blocked, reason) => clientsDataSource.block(id, blocked, reason),
   );
 
+  const fiscalProvider = env.FACTURAMA_SANDBOX_CLIENT_VALIDATION && env.FACTURAMA_SANDBOX_USER && env.FACTURAMA_SANDBOX_PASSWORD
+    ? new FacturamaClientFiscalVerification(env.FACTURAMA_SANDBOX_USER, env.FACTURAMA_SANDBOX_PASSWORD)
+    : new UnconfiguredClientFiscalVerificationProvider();
   const router = createClientsRouter(controller);
   router.use('/:clientId/actions/fiscal-verification', createClientFiscalRouter(
     new ClientFiscalController(new ClientFiscalUseCases(
       new ClientFiscalRepositoryImpl(new LegacyMysqlClientFiscalDataSource()),
-      new UnconfiguredClientFiscalVerificationProvider(),
+      fiscalProvider,
+      readEffectiveClientFiscal,
     )),
   ));
   return router;

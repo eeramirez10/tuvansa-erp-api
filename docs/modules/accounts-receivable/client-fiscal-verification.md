@@ -1,8 +1,8 @@
 # Clientes: Verifica fiscal
 
-Implementación inicial: 2026-09-14. **Edición disponible; verificación automática pendiente.**
-
-Por decisión del usuario, la conexión al proveedor se pospone. El contrato e inyección del adaptador están preparados; no se requiere configurar credenciales ahora. Ver [punto de integración](fiscal-integration-requirements.md).
+Implementación inicial del editor: 2026-09-14. El clic en **Verifica fiscal**
+abre la consulta informativa a Facturama Sandbox, con RFC, nombre fiscal,
+código postal y régimen. Ver [contrato y configuración](fiscal-integration-requirements.md).
 
 La versión nueva de PROSCAI incorpora clic normal y Ctrl + clic sobre **Verifica fiscal** en Catálogo de clientes. El segundo abre una confirmación y el modal **Cliente - Datos Fiscal**. Evidencia local: `captures/sql/new-version/accounts-receivable/verifica-fiscal.md` y `verifica-fiscal-ctrl-confirm.md`; imágenes en `captures/ui/new-version/clients-fiscal-retry/`. Los logs literales permanecen fuera de Git.
 
@@ -12,7 +12,8 @@ Las rutas siguientes llevan el prefijo `/api/accounts-receivable/clients/:client
 
 | Vista / botón | Marcador observado | Endpoint implementado | Tablas |
 |---|---|---|---|
-| Clientes / Verifica fiscal | CLIENT_000001_VERIFICA_FISCAL_CLICK | POST `/verify`: 501 FISCAL_VERIFICATION_UNAVAILABLE | fcli, fyg (lectura de contexto) |
+| Clientes / Verifica fiscal | CLIENT_000001_VERIFICA_FISCAL_CLICK | GET `/verify`, abre la vista de consulta | `FCLI`, `tuvansa.client_catalog` (lectura derivada) |
+| Verifica fiscal / Validar con Facturama | Consulta web derivada | POST `/verify` con la versión revisada | `FCLI`, `tuvansa.client_catalog` y Facturama Sandbox |
 | Clientes / Ctrl + Verifica fiscal | CLIENT_000001_VERIFICA_FISCAL_CTRL_OPEN | Confirmación local Yes/No | Ninguna en la UI web |
 | Confirmación / Yes | CLIENT_000001_VERIFICA_FISCAL_CTRL_CONFIRM_YES | GET `/` | fcli, fyg |
 | Cliente - Datos Fiscal / OK | CLIENT_000001_VERIFICA_FISCAL_CTRL_SAVE_OK | PATCH `/` | fcli, fyg |
@@ -32,17 +33,17 @@ SQL de escritura implementado (**derivada**, no sentencia literal capturada):
 UPDATE fcli SET CLIRFC=?, CLINOM=?, CLICP=?, CLIREGIMEN=?, CLICFDI4CS=0 WHERE CLISEQ=?
 ```
 
-El algoritmo de CLICFDI4CS no está confirmado. No se confirmó una consulta a SAT ni a otro proveedor: general_log sólo muestra MySQL. Por ello POST `/verify` no escribe ni presenta éxito; responde 501. Un marcador legado presente tampoco se anuncia como validación vigente. Para completar la equivalencia hacen falta las reglas o implementación original de verificación, casos de error y pruebas controladas con valores modificados.
+El algoritmo legado de CLICFDI4CS sigue pendiente de identificar. La consulta informativa de Facturama Sandbox muestra su propio resultado por campo y es de sólo lectura para el ERP.
 
 ## Contrato y diferencias visuales
 
-GET devuelve `{ data: { clientId, code, values, version, verification, capitalRegimes, verificationAvailable } }`. `verificationAvailable` es booleano y actualmente vale false: el adaptador instalado no está configurado. `values` contiene taxId, name (nombre completo), postalCode y fiscalRegime. `verification` distingue `pending` y `legacy-marker-present` sin afirmar validez fiscal. El catálogo separa filas con `||` y código/descripción con `|~|~`; se decodifican bytes UTF-8 o Windows-1252, sin eliminar acentos.
+GET devuelve `{ data: { clientId, code, values, version, verification, capitalRegimes, verificationAvailable } }`. `verificationAvailable` indica si está disponible Facturama Sandbox. `values` contiene taxId, name (nombre completo), postalCode y fiscalRegime. `verification` distingue `pending` y `legacy-marker-present` sin afirmar validez fiscal. El catálogo separa filas con `||` y código/descripción con `|~|~`; se decodifican bytes UTF-8 o Windows-1252, sin eliminar acentos.
 
 PATCH recibe `{ expectedVersion, values }`. Valida campos y rechaza propiedades adicionales, incluido cualquier checksum proporcionado por el cliente. Responde 409 si cambió la versión, 404 si no existe y 400 si el contrato es inválido. No proporciona validación fiscal externa.
 
 Frontend: botón Verifica fiscal en Acciones. Ctrl + clic abre Yes/No; Yes carga RFC, Código postal, Régimen fiscal, nombre, catálogo de régimen de capital, Otro, Cancelar y OK. La tabla permite desplazamiento. Se muestran los valores originales y el nombre completo a guardar. La separación por el sufijo más largo `, código` y su recomposición son reglas de presentación **derivadas**, comprobadas sólo contra el caso observado; nombres sin coincidencia se conservan completos. Los asteriscos de OMNIS no se reproducen porque su significado sigue pendiente. Act. queda deshabilitado porque su operación no fue capturada.
 
-La UI avisa que los cambios requieren verificación posterior en PROSCAI. A diferencia de OMNIS, abrir no invalida el marcador y OK no genera uno nuevo. Esta entrega no completa la verificación automática.
+La UI del editor informa que los cambios guardados quedan pendientes de verificación en PROSCAI.
 
 El 25 de noviembre de 2026, German de pruebas abrió el cliente `000001` en
 TUVANSA México tras pulsar **Cancelar** en el acceso. La ficha mostró las
@@ -95,6 +96,9 @@ Prueba negativa en la copia aislada: Ctrl → Yes, código postal temporal `9999
 
 ## Validación
 
-`tests/client-fiscal.test.ts` comprueba rutas HTTP, ausencia de escrituras al leer/verificar, actualización parametrizada, marcador pendiente, conservación sin cambios, conflicto, rollback, rechazo de checksum externo y parser del catálogo. También prueba el contrato futuro del proveedor mediante dobles de prueba: éxito parcial sin sincronización legada, rechazo, indisponibilidad, errores saneados y edición durante la petición. No escribe en la base real. Requests: `http/client-fiscal.http`.
+`tests/client-fiscal.test.ts` comprueba edición, ausencia de escrituras,
+permisos, origen y cambios concurrentes. `tests/facturama-client-fiscal-verification.test.ts`
+comprueba la consulta, el código postal con ceros iniciales, discrepancias y
+errores de Facturama. Ejemplos en `http/client-fiscal.http`.
 
 Captura finalizada con general_log OFF, MySQL80 Running y configuración restaurada según la evidencia local. La implementación no requiere modificar la configuración de MySQL.

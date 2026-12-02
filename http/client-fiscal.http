@@ -1,5 +1,7 @@
 @baseUrl = http://localhost:3000/api
 @clientId = 15331
+@webOrigin = http://localhost:3000
+@webSessionCookie = copiar-cookie-de-la-sesion
 
 ### Leer el caso de prueba confirmado (CLISEQ, no el código visible)
 # @name fiscal
@@ -21,11 +23,15 @@ Content-Type: application/json
   }
 }
 
-### Verificación todavía no disponible: 501, sin escritura
-# Punto de integración preparado. Con proveedor: 422 rechazo, 503 indisponibilidad,
-# 409 edición concurrente o 200 provider-validated con legacySync=pending.
-# Un resultado del proveedor no escribe CLICFDI4CS.
+### Abrir el modal con la ficha fiscal efectiva
+# @name fiscalPreview
+GET {{baseUrl}}/accounts-receivable/clients/{{clientId}}/actions/fiscal-verification/verify
+Cookie: {{webSessionCookie}}
+
+### Validar los cuatro campos de la ficha en Facturama Sandbox
 POST {{baseUrl}}/accounts-receivable/clients/{{clientId}}/actions/fiscal-verification/verify
+Cookie: {{webSessionCookie}}
+Origin: {{webOrigin}}
 Content-Type: application/json
 
-{}
+{ "expectedVersion": "{{fiscalPreview.response.body.$.data.version}}" }

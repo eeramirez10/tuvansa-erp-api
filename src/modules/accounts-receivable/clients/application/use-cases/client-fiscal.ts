@@ -1,14 +1,35 @@
+import { createHash } from 'node:crypto';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
-import type { SaveClientFiscal } from '../../domain/entities/client-fiscal.js';
+import type { FiscalValues, SaveClientFiscal } from '../../domain/entities/client-fiscal.js';
 import type { ClientFiscalRepository } from '../../domain/repositories/client-fiscal-repository.js';
 import type { ClientFiscalVerificationProvider } from '../../domain/services/client-fiscal-verification-provider.js';
+
+type ReadEffectiveFiscal = (clientId: number) => Promise<{ values: FiscalValues } | null>;
+
+function fiscalIssues(values: FiscalValues) {
+  const issues: Partial<Record<keyof FiscalValues, string>> = {};
+  if (!/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(values.taxId)) issues.taxId = 'Captura un RFC válido en la ficha.';
+  if (!values.name || values.name.length > 254 || /[|\p{Cc}\uFFFE\uFFFF]/u.test(values.name)) {
+    issues.name = 'Revisa el nombre o razón social en la ficha.';
+  }
+  if (!/^\d{5}$/.test(values.postalCode)) issues.postalCode = 'Captura un código postal fiscal de cinco dígitos.';
+  if (!/^\d{3}$/.test(values.fiscalRegime) || values.fiscalRegime === '000') {
+    issues.fiscalRegime = 'Captura un régimen fiscal de tres dígitos.';
+  }
+  return issues;
+}
+
+const unavailable = () => new ApplicationError('Facturama Sandbox no está disponible. Intenta validar de nuevo más tarde.',
+  'FISCAL_PROVIDER_UNAVAILABLE', 503);
+const changed = () => new ConflictError('Los datos fiscales cambiaron. Recarga los datos antes de validar.', 'FISCAL_DATA_CHANGED');
 
 export class ClientFiscalUseCases {
   constructor(
     private readonly repository: ClientFiscalRepository,
     private readonly provider: ClientFiscalVerificationProvider,
+    private readonly readEffectiveFiscal: ReadEffectiveFiscal,
   ) {}
 
   async get(clientId: number) {
@@ -30,42 +51,41 @@ export class ClientFiscalUseCases {
     };
   }
 
-  async verify(clientId: number) {
-    const { data: original } = await this.get(clientId);
-    let result;
-    try {
-      result = await this.provider.verify({ ...original.values });
-    } catch {
-      // Do not expose provider responses, URLs, credentials or transport errors.
-      throw new ApplicationError('El servicio de verificación fiscal no está disponible. Intente más tarde.',
-        'FISCAL_PROVIDER_UNAVAILABLE', 503);
-    }
-    if (result.status === 'unavailable') {
-      if (result.reason === 'not-configured') {
-        throw new ApplicationError(
-          'La integración con el proveedor fiscal está pendiente. Por ahora, verifique en PROSCAI. Puede editar los datos con Ctrl + clic.',
-          'FISCAL_VERIFICATION_UNAVAILABLE', 501,
-        );
-      }
-      throw new ApplicationError('El servicio de verificación fiscal no está disponible. Intente más tarde.',
-        'FISCAL_PROVIDER_UNAVAILABLE', 503);
-    }
-    // A response for an old version must not describe the currently edited client.
-    const { data: current } = await this.get(clientId);
-    if (current.version !== original.version) {
-      throw new ConflictError('Los datos fiscales cambiaron durante la consulta. Vuelva a verificar.', 'FISCAL_DATA_CHANGED');
-    }
-    if (result.status === 'rejected') {
-      throw new ApplicationError('El proveedor no validó los datos fiscales. Revise los datos del cliente.',
-        'FISCAL_DATA_REJECTED', 422);
-    }
-    if (result.status !== 'validated') {
-      throw new ApplicationError('El servicio fiscal devolvió una respuesta no válida.', 'FISCAL_PROVIDER_INVALID_RESPONSE', 502);
-    }
-    // A provider response is not an OMNIS checksum. Do not write CLICFDI4CS.
+  private async snapshot(clientId: number) {
+    const fiscal = await this.readEffectiveFiscal(clientId);
+    if (!fiscal) return null;
+    const { values: { taxId, name, postalCode, fiscalRegime } } = fiscal;
+    const version = createHash('sha256').update(JSON.stringify([clientId, taxId, name, postalCode, fiscalRegime])).digest('hex');
+    return { values: fiscal.values, version };
+  }
+
+  async preview(clientId: number) {
+    const snapshot = await this.snapshot(clientId);
+    if (!snapshot) throw new NotFoundError('Cliente');
     return {
-      data: { clientId, version: original.version, status: 'provider-validated' as const, legacySync: 'pending' as const },
-      message: 'Datos validados por el proveedor. La verificación en PROSCAI sigue pendiente.',
+      data: {
+        ...snapshot,
+        issues: fiscalIssues(snapshot.values),
+        verificationAvailable: this.provider.configured,
+      },
     };
+  }
+
+  async verify(clientId: number, expectedVersion: string) {
+    const { data: original } = await this.preview(clientId);
+    if (original.version !== expectedVersion) throw changed();
+    if (!original.verificationAvailable) {
+      throw new ApplicationError('La consulta con Facturama Sandbox está deshabilitada.', 'FISCAL_VERIFICATION_UNAVAILABLE', 501);
+    }
+    if (Object.keys(original.issues).length) {
+      throw new ApplicationError('Corrige los datos fiscales señalados en la ficha del cliente.', 'FISCAL_DATA_INVALID', 422);
+    }
+    const result = await this.provider.verify(original.values).catch(() => { throw unavailable(); });
+    if (result.status === 'unavailable') throw unavailable();
+    if (result.status !== 'checked') {
+      throw new ApplicationError('Facturama Sandbox devolvió una respuesta que no se pudo interpretar.', 'FISCAL_PROVIDER_INVALID_RESPONSE', 502);
+    }
+    if ((await this.snapshot(clientId))?.version !== original.version) throw changed();
+    return { data: { version: original.version, fields: result.fields } };
   }
 }

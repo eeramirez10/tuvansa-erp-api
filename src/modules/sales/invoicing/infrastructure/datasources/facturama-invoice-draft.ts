@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
-import { clientCatalogRecord } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-client-catalog.js';
+import { readEffectiveClientFiscal } from '../../../../accounts-receivable/clients/infrastructure/datasources/effective-client-fiscal.js';
 import type { SandboxStampDraft } from '../../domain/datasources/sandbox-invoice-stamp.js';
 import { invoiceFolioParts, type InvoiceProps } from '../../domain/entities/invoice.js';
 import { facturamaIncome, facturamaSandboxIssuerRfc, type FacturamaIncome } from '../services/facturama-sandbox.js';
@@ -16,22 +16,9 @@ const fiscalText = (value: string, maximum: number) =>
   value.length > 0 && value.length <= maximum && !/[|\p{Cc}\uFFFE\uFFFF]/u.test(value);
 
 async function receiverFor(invoice: InvoiceProps, day: string) {
-  // Derivada. Resolve only the fiscal record of the customer already linked to the invoice.
-  const [[legacy], catalog] = await Promise.all([
-    readHistory<{ rfc: string | null; name: string | null; zip: string | null; regime: string | null; active: number }>(
-      "SELECT CLIRFC AS rfc, CLINOM AS name, CLICP AS zip, CLIREGIMEN AS regime, (CLIBAJA='1900-12-31') AS active FROM FCLI WHERE CLISEQ=?",
-      [invoice.customer.id],
-    ),
-    clientCatalogRecord(invoice.customer.id),
-  ]);
-  if (catalog?.deleted || catalog?.blocked === true || (catalog?.blocked !== false && !(legacy
-    ? Number(legacy.active) === 1 : catalog?.document.isActive))) {
-    return { reason: 'El cliente de la factura está bloqueado, dado de baja o no está disponible.' };
-  }
-  const taxId = normalize(catalog?.changes.taxId ?? legacy?.rfc ?? catalog?.document.fiscal.taxId).toUpperCase();
-  const name = normalize(catalog?.changes.name ?? legacy?.name ?? catalog?.document.name);
-  const postalCode = normalize(catalog?.changes.postalCode ?? legacy?.zip ?? catalog?.document.address.postalCode);
-  const fiscalRegime = normalize(legacy?.regime);
+  const fiscal = await readEffectiveClientFiscal(invoice.customer.id);
+  if (!fiscal?.active) return { reason: 'El cliente de la factura está bloqueado, dado de baja o no está disponible.' };
+  const { taxId, name, postalCode, fiscalRegime } = fiscal.values;
   if (!validReceiverRfc(taxId)) return { reason: 'Corrige el RFC del cliente en su ficha. La prueba requiere un RFC mexicano específico y con formato válido.' };
   if (!fiscalText(name, 254)) return { reason: 'Corrige el nombre o razón social fiscal en la ficha del cliente.' };
   if (!validPostalCode(postalCode, day)) return { reason: 'Captura en la ficha del cliente un código postal fiscal de cinco dígitos vigente.' };

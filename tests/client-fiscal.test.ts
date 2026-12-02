@@ -4,6 +4,10 @@ import request from 'supertest';
 import type { Pool } from 'mysql2/promise';
 import { ClientFiscalUseCases } from '../src/modules/accounts-receivable/clients/application/use-cases/client-fiscal.js';
 import { ClientFiscalController, createClientFiscalRouter } from '../src/modules/accounts-receivable/clients/presentation/http/client-fiscal-controller.js';
+import { effectiveUserSettings } from '../src/modules/general-data/users/domain/user-directory.js';
+import { createBusinessAccess } from '../src/modules/general-data/users/presentation/business-access.js';
+import { cookieName } from '../src/modules/general-data/users/presentation/web-session-http.js';
+import { postgresWriteBoundary } from '../src/shared/infrastructure/http/postgres-write-boundary.js';
 import { errorHandler } from '../src/shared/infrastructure/http/error-handler.js';
 import { UnconfiguredClientFiscalVerificationProvider } from '../src/modules/accounts-receivable/clients/infrastructure/services/unconfigured-client-fiscal-verification-provider.js';
 import type { ClientFiscalVerificationProvider } from '../src/modules/accounts-receivable/clients/domain/services/client-fiscal-verification-provider.js';
@@ -25,9 +29,11 @@ function fixture(provider: ClientFiscalVerificationProvider = new UnconfiguredCl
   const source = new LegacyMysqlClientFiscalDataSource(pool);
   const app = express();
   app.use(express.json());
-  app.use('/clients/:clientId/actions/fiscal-verification', createClientFiscalRouter(new ClientFiscalController(new ClientFiscalUseCases(source, provider))));
+  const useCases = new ClientFiscalUseCases(source, provider, id => source.find(id));
+  const router = createClientFiscalRouter(new ClientFiscalController(useCases));
+  app.use('/clients/:clientId/actions/fiscal-verification', router);
   app.use(errorHandler);
-  return { app, source, db, row };
+  return { app, router, source, db, row };
 }
 
 describe('Client fiscal editing', () => {
@@ -36,7 +42,7 @@ describe('Client fiscal editing', () => {
     const base = '/clients/42/actions/fiscal-verification';
     const loaded = await request(app).get(base).expect(200);
     expect(loaded.body.data.verificationAvailable).toBe(false);
-    await request(app).post(`${base}/verify`).send({}).expect(501);
+    await request(app).get(`${base}/verify`).expect(200);
     expect(db.execute.mock.calls.every(([sql]) => sql.startsWith('SELECT'))).toBe(true);
   });
   it('saves parameterized fields, invalidates the marker, and commits', async () => {
@@ -91,62 +97,103 @@ describe('Client fiscal editing', () => {
   });
 });
 
-describe('Future fiscal provider integration', () => {
-  const path = '/clients/42/actions/fiscal-verification';
+describe('Consulta fiscal Facturama Sandbox', () => {
+  const path = '/clients/42/actions/fiscal-verification/verify';
+  const fields = { taxId: true, name: true, postalCode: true, fiscalRegime: true };
+  const checked = { status: 'checked' as const, fields };
 
-  it('reports not configured without making a successful verification claim', async () => {
-    const { app } = fixture();
-    const response = await request(app).post(`${path}/verify`).send({}).expect(501);
-    expect(response.body.error.code).toBe('FISCAL_VERIFICATION_UNAVAILABLE');
-    expect(response.body.error.message).toContain('integración');
-  });
-
-  it('passes only fiscal values and separates provider validation from legacy synchronization', async () => {
-    const verify = vi.fn<ClientFiscalVerificationProvider['verify']>().mockResolvedValue({ status: 'validated' });
+  it('carga la ficha efectiva sin llamar al proveedor y envía sólo sus cuatro campos al validar', async () => {
+    const verify = vi.fn<ClientFiscalVerificationProvider['verify']>().mockResolvedValue(checked);
     const { app, db, row } = fixture({ configured: true, verify });
-    const loaded = await request(app).get(path).expect(200);
-    expect(loaded.body.data.verificationAvailable).toBe(true);
-    const response = await request(app).post(`${path}/verify`).send({}).expect(200);
-    expect(verify).toHaveBeenCalledWith(loaded.body.data.values);
-    expect(response.body.data).toEqual({
-      clientId: 42, version: loaded.body.data.version, status: 'provider-validated', legacySync: 'pending',
-    });
-    expect(response.body.message).toContain('PROSCAI sigue pendiente');
+    const preview = await request(app).get(path).expect(200);
+    const { values, version, issues, verificationAvailable } = preview.body.data;
+    expect(verificationAvailable).toBe(true);
+    expect(issues).toEqual({});
+    expect(verify).not.toHaveBeenCalled();
+    expect(values.postalCode).toBe('01000');
+    const result = await request(app).post(path).send({ expectedVersion: version }).expect(200);
+    expect(verify).toHaveBeenCalledExactlyOnceWith(values);
+    expect(result.body.data).toEqual({ version, fields });
     expect(db.execute.mock.calls.every(([sql]) => sql.startsWith('SELECT'))).toBe(true);
     expect(row.CLICFDI4CS).toBe(123);
   });
 
-  it('maps a rejected validation without saving', async () => {
-    const { app, db } = fixture({ configured: true, verify: async () => ({ status: 'rejected' }) });
-    const response = await request(app).post(`${path}/verify`).send({}).expect(422);
-    expect(response.body.error.code).toBe('FISCAL_DATA_REJECTED');
-    expect(db.execute.mock.calls.every(([sql]) => sql.startsWith('SELECT'))).toBe(true);
+  it('indica indisponibilidad cuando el sandbox está deshabilitado', async () => {
+    const { app } = fixture();
+    const preview = await request(app).get(path).expect(200);
+    expect(preview.body.data.verificationAvailable).toBe(false);
+    const result = await request(app).post(path).send({ expectedVersion: preview.body.data.version }).expect(501);
+    expect(result.body.error.code).toBe('FISCAL_VERIFICATION_UNAVAILABLE');
   });
 
-  it('maps temporary unavailability without exposing transport details', async () => {
-    const { app } = fixture({ configured: true, verify: async () => ({ status: 'unavailable', reason: 'temporary' }) });
-    const response = await request(app).post(`${path}/verify`).send({}).expect(503);
-    expect(response.body.error.code).toBe('FISCAL_PROVIDER_UNAVAILABLE');
-  });
-
-  it('sanitizes exceptions from the future adapter', async () => {
-    const { app } = fixture({ configured: true, verify: async () => { throw new Error('private transport detail'); } });
-    const response = await request(app).post(`${path}/verify`).send({}).expect(503);
-    expect(JSON.stringify(response.body)).not.toContain('private transport detail');
-  });
-
-  it('rejects a result when the client changed while awaiting the provider', async () => {
+  it('rechaza valores aportados por el navegador y datos incompletos antes de consultar', async () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>();
     const { app, row } = fixture({ configured: true, verify });
-    verify.mockImplementation(async () => { row.CLINOM = 'CONCURRENT EDIT'; return { status: 'validated' }; });
-    const response = await request(app).post(`${path}/verify`).send({}).expect(409);
+    row.CLICP = '1000';
+    const preview = await request(app).get(path).expect(200);
+    expect(preview.body.data.issues).toEqual({ postalCode: expect.any(String) });
+    const body = { expectedVersion: preview.body.data.version };
+    await request(app).post(path).send({ ...body, values: { postalCode: '99999' } }).expect(400);
+    const blocked = await request(app).post(path).send(body).expect(422);
+    expect(blocked.body.error.code).toBe('FISCAL_DATA_INVALID');
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('detecta datos obsoletos antes de consultar al proveedor', async () => {
+    const verify = vi.fn<ClientFiscalVerificationProvider['verify']>();
+    const { app, row } = fixture({ configured: true, verify });
+    const preview = await request(app).get(path).expect(200);
+    row.CLINOM = 'EDITADO';
+    await request(app).post(path).send({ expectedVersion: preview.body.data.version }).expect(409);
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('descarta el resultado si el cliente cambió mientras respondía Facturama', async () => {
+    const verify = vi.fn<ClientFiscalVerificationProvider['verify']>();
+    const { app, row } = fixture({ configured: true, verify });
+    const preview = await request(app).get(path).expect(200);
+    verify.mockImplementation(async () => { row.CLINOM = 'EDITADO DURANTE CONSULTA'; return checked; });
+    const response = await request(app).post(path).send({ expectedVersion: preview.body.data.version }).expect(409);
     expect(response.body.error.code).toBe('FISCAL_DATA_CHANGED');
     expect(row.CLICFDI4CS).toBe(123);
   });
 
-  it('does not treat an unknown provider status as success', async () => {
-    const verify = vi.fn().mockResolvedValue({ status: 'unexpected' });
+  it('sanea errores de red y respuestas mal formadas', async () => {
+    const verify = vi.fn<ClientFiscalVerificationProvider['verify']>()
+      .mockRejectedValueOnce(new Error('private transport detail'))
+      .mockResolvedValueOnce({ status: 'invalid-response' });
     const { app } = fixture({ configured: true, verify });
-    await request(app).post(`${path}/verify`).send({}).expect(502);
+    const { body } = await request(app).get(path).expect(200);
+    const input = { expectedVersion: body.data.version };
+    const result = await request(app).post(path).send(input).expect(503);
+    expect(JSON.stringify(result.body)).not.toContain('private transport detail');
+    await request(app).post(path).send(input).expect(502);
+  });
+
+  it('mantiene la sesión, el origen y el alcance de clientes en las dos rutas', async () => {
+    const verify = vi.fn<ClientFiscalVerificationProvider['verify']>().mockResolvedValue(checked);
+    const { router } = fixture({ configured: true, verify });
+    const token = 'a'.repeat(43);
+    const cookie = `${cookieName}=${token}`;
+    const app = express().use(express.json()).use('/api', postgresWriteBoundary,
+      createBusinessAccess(async value => value === token ? {
+        id: 'g-1', identification: 'QA', name: 'Prueba', legacyId: 1, group: 1, administrator: false,
+        access: { ...effectiveUserSettings(), ownCustomersOnly: true },
+      } : null, async () => new Set([42])));
+    app.use('/api/accounts-receivable/clients/:clientId/actions/fiscal-verification', router);
+    app.use(errorHandler);
+    const allowed = '/api/accounts-receivable' + path;
+    const forbidden = allowed.replace('/42/', '/43/');
+    const post = (route: string, origin = 'http://localhost:5173') => request(app).post(route)
+      .set('Host', 'localhost:5173').set('Origin', origin).set('Cookie', cookie);
+    await request(app).get(allowed).expect(401);
+    await request(app).get(forbidden).set('Cookie', cookie).expect(404);
+    const preview = await request(app).get(allowed).set('Cookie', cookie).expect(200);
+    const body = { expectedVersion: preview.body.data.version };
+    await post(forbidden).send(body).expect(404);
+    await post(allowed, 'https://otro.example').send(body).expect(403);
+    expect(verify).not.toHaveBeenCalled();
+    await post(allowed).send(body).expect(200);
+    expect(verify).toHaveBeenCalledTimes(1);
   });
 });

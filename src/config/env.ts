@@ -72,8 +72,8 @@ const envSchema = z.object({
   LEGACY_PRODUCT_PHOTOS_DIR: z.string().trim().optional(),
 }).refine(({ ERP_HISTORY_SOURCE, NEON_DATABASE_URL }) => ERP_HISTORY_SOURCE !== 'postgres' || NEON_DATABASE_URL !== '', {
   path: ['NEON_DATABASE_URL'], message: 'Configura PostgreSQL para consultar el histórico.',
-}).refine(({ MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES, MEXICO_WEB_SALES_FOLIO_PREFIX }) =>
-  [MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES, MEXICO_WEB_SALES_FOLIO_PREFIX].filter(Boolean).length <= 1, {
+}).refine(({ MEXICO_WEB_SALES_SERIES, MEXICO_WEB_SALES_OMNIS_SERIES }) =>
+  !MEXICO_WEB_SALES_SERIES || !MEXICO_WEB_SALES_OMNIS_SERIES, {
   path: ['MEXICO_WEB_SALES_OMNIS_SERIES'], message: 'Configura una sola serie para el piloto de Ventas.',
 }).refine(({ MEXICO_WEB_SALES_OMNIS_SERIES, MEXICO_WEB_SALES_OMNIS_LAST_NUMBER }) =>
   Boolean(MEXICO_WEB_SALES_OMNIS_SERIES) === (MEXICO_WEB_SALES_OMNIS_LAST_NUMBER !== undefined), {

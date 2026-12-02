@@ -136,23 +136,6 @@ describe('Alta de pedidos capturada', () => {
       ['P%', '^P[0-9]+$', 2, '^P[0-9]*$', 'P', 3, 'P']);
   });
 
-  it.each([false, true])('valida un prefijo web sin consultar el contador del tipo de pedido (ocupado: %s)', async occupied => {
-    pool.execute
-      .mockResolvedValueOnce([[{ id: 1, warehouse: '01', orderType: 'P' }]])
-      .mockResolvedValueOnce([[{ code: 'P', taxPercentage: 16, description: 'PEDIDO MEX' }]])
-      .mockResolvedValueOnce([occupied ? [{ collision: 1 }] : []]);
-    const source = new LegacyMysqlOrderReferenceDataSource(['01'], '', { code: '', lastNumber: undefined }, 'PW');
-    if (occupied) {
-      await expect(source.orderNumberSeries(1)).rejects.toMatchObject({ code: 'ORDER_WEB_SERIES_IN_USE' });
-    } else {
-      await expect(source.orderNumberSeries(1)).resolves.toEqual({
-        code: 'P', description: 'PEDIDO MEX', taxPercentage: 16, folioPrefix: 'PW', digits: 6, lastNumber: 0, webOnly: true,
-      });
-    }
-    expect(pool.execute.mock.calls[1]?.[0]).not.toMatch(/TINUM|TICEROS/);
-    expect(pool.execute.mock.calls[2]?.[1]).toEqual(['PW', 'PW', 'PW%', '^PW[0-9]+$']);
-  });
-
   it.each([
     [{ counter: 19408, historicalFolio: 'P019411', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],
     [{ counter: 19411, historicalFolio: 'P019410', shared: 0 }, 'ORDER_OMNIS_SERIES_MOVED'],

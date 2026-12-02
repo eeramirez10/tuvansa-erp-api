@@ -400,26 +400,6 @@ describe('Neon orders / real embedded PostgreSQL',()=>{
     expect((await api.findByNumber('NP5000000043'))?.toPrimitives().number).toBe('NP5000000043');
     expect(forbidden).not.toHaveBeenCalled();
   });
-  it('reserves independent web folios from PostgreSQL and preserves the business movement', async () => {
-    const product = vi.fn(references.product);
-    const api = new HybridOrdersDataSource(legacy, store, {
-      ...references, product,
-      orderNumberSeries: async () => ({
-        ...await references.orderNumberSeries(1), folioPrefix: 'PW', lastNumber: 0, webOnly: true,
-      }),
-    }, { getPanel: async () => null }, { enabled: true, discountsLocked: async () => false });
-    await store.create(async id => base(id, 'P022042'));
-    const capture = { ...input, actor: { webUserId: 'seller', userName: 'Ventas', userIdentification: 'ventas' }, requestKey: randomUUID() };
-    expect((await api.options(1)).types[0]).toMatchObject({ code: 'P', nextNumber: 'PW000001' });
-    const first = (await api.create(capture)).toPrimitives();
-    expect(first).toMatchObject({ number: 'PW000001', movementType: 'P', totals: { tax: 9.45 } });
-    expect((await api.create(capture)).toPrimitives().id).toBe(first.id);
-    await api.delete(first.id);
-    expect((await api.options(1)).types[0]).toMatchObject({ code: 'P', nextNumber: 'PW000002' });
-    expect((await api.create({ ...capture, requestKey: randomUUID() })).toPrimitives().number).toBe('PW000002');
-    expect(product).toHaveBeenLastCalledWith('01300958', '01', 'P', '000001', 1);
-    expect(forbidden).not.toHaveBeenCalled();
-  });
   it('refuses to insert an order when the configured folio width is exhausted', async () => {
     const last = await references.orderNumberSeries(1);
     const api = new HybridOrdersDataSource(legacy, store, {

@@ -22,28 +22,23 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     private readonly pilotCode = env.MEXICO_WEB_SALES_SERIES,
     private readonly omnisSeries: { code: string; lastNumber: number | undefined } = {
       code: env.MEXICO_WEB_SALES_OMNIS_SERIES, lastNumber: env.MEXICO_WEB_SALES_OMNIS_LAST_NUMBER,
-    },
-    private readonly independentPrefix = env.MEXICO_WEB_SALES_FOLIO_PREFIX) {}
+    }) {}
   async options(companyId = 1) {
     const warehouseCodes = companyId === 1 ? this.warehouseCodes : [(await readDocumentBranch(companyId)).warehouse];
-    return this.source.referenceOptions(warehouseCodes, companyId,
-      companyId === 1 && Boolean(this.pilotCode || this.omnisSeries.code || this.independentPrefix));
+    return this.source.referenceOptions(warehouseCodes, companyId, companyId === 1 && Boolean(this.pilotCode || this.omnisSeries.code));
   }
 
   async orderNumberSeries(companyId: number): Promise<OrderNumberSeries> {
     // Alta nativa MPED/31 y contexto de MMULTICIAS/21. La multicía aporta la clave de pedido.
     const pilotCode = companyId === 1 ? this.pilotCode : '';
     const omnisCode = companyId === 1 ? this.omnisSeries.code : '';
-    const folioPrefix = companyId === 1 ? this.independentPrefix : '';
     const orderType = pilotCode || (await readDocumentBranch(companyId)).orderType;
     if (omnisCode) assertOmnisSeriesCode('sales', orderType, omnisCode);
-    if (companyId !== 1 && orderType &&
-        [this.pilotCode, this.omnisSeries.code, this.independentPrefix].includes(orderType.toUpperCase())) throw this.seriesInUse();
-    const numberFields = folioPrefix ? '' : ',TINUM AS counter,TICEROS AS width';
+    if (companyId !== 1 && orderType && [this.pilotCode, this.omnisSeries.code].includes(orderType.toUpperCase())) throw this.seriesInUse();
     const [[movement]] = await queryEffectiveMovementTypes<(RowDataPacket & {
-      code: string; description: string; counter?: number | null; width?: number | null; taxPercentage: number | null;
+      code: string; description: string; counter: number; width: number; taxPercentage: number;
     })[]>(
-      `SELECT TICLA AS code,TIDESCR AS description,TIIVA0 AS "taxPercentage"${numberFields}
+      `SELECT TICLA AS code,TIDESCR AS description,TINUM AS counter,TICEROS AS width,TIIVA0 AS "taxPercentage"
        FROM {{FTIPMV}} mt WHERE TIMULTICIA IN (0,?) AND TIMODULO=3 AND TICLA=?
        ORDER BY TIMULTICIA DESC,TISEQ LIMIT 1`,
       [companyId, orderType], { company: companyId, modules: [3], codes: [orderType] }, true,
@@ -52,16 +47,6 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       `El tipo de pedido ${orderType || '(sin clave)'} no está configurado en el catálogo para esta multicía.`, 'ORDER_MOVEMENT_MISSING');
 
     const code = movement.code.trim().toUpperCase();
-    const taxPercentage = Number(movement.taxPercentage);
-    if ((pilotCode || omnisCode || folioPrefix) && (movement.taxPercentage == null || !Number.isFinite(taxPercentage))) {
-      throw new ConflictError('El tipo de movimiento web requiere un IVA válido.', 'ORDER_MOVEMENT_TAX_INVALID');
-    }
-    const salesType = { code, description: movement.description, taxPercentage };
-    if (folioPrefix) {
-      await this.assertUnusedWebPrefix(folioPrefix);
-      return { ...salesType, folioPrefix, digits: 6, lastNumber: 0, webOnly: true };
-    }
-
     const width = Number(movement.width);
     const counter = Number(movement.counter);
     const digits = width - code.length;
@@ -70,10 +55,21 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
       throw new ConflictError('El formato del tipo de movimiento de pedidos no es válido.', 'ORDER_NUMBER_FORMAT_INVALID');
     }
 
-    const series = { ...salesType, digits };
+    const taxPercentage = Number(movement.taxPercentage);
+    if ((pilotCode || omnisCode) && (movement.taxPercentage == null || !Number.isFinite(taxPercentage))) {
+      throw new ConflictError('El tipo de movimiento web requiere un IVA válido.', 'ORDER_MOVEMENT_TAX_INVALID');
+    }
+    const series = { code, description: movement.description, taxPercentage, digits };
     const regexOperator = usePostgresHistory() ? '~' : 'REGEXP';
     if (pilotCode) {
-      await this.assertUnusedWebPrefix(code);
+      // Derivada: la serie del piloto se crea en el catálogo web y debe ser exclusiva.
+      const [collision] = await readHistory<RowDataPacket>(
+        `SELECT 1 FROM FTIPMV WHERE UPPER(TRIM(TICLA))=?
+         UNION ALL SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND UPPER(TRIM(CATMCIATMP))=?
+         UNION ALL SELECT 1 FROM FPENC WHERE PENUM LIKE ? AND PENUM ${regexOperator} ? LIMIT 1`,
+        [code, code, `${code}%`, `^${code}[0-9]+$`],
+      );
+      if (collision) throw this.seriesInUse();
       return { ...series, lastNumber: counter, webOnly: true };
     }
     if (omnisCode) {
@@ -88,17 +84,6 @@ export class LegacyMysqlOrderReferenceDataSource implements OrderReferenceDataSo
     );
     const lastNumber = Math.max(counter, historical ? Number(historical.number.slice(code.length)) : 0);
     return { ...series, lastNumber };
-  }
-
-  private async assertUnusedWebPrefix(prefix: string) {
-    const regex = usePostgresHistory() ? '~' : 'REGEXP';
-    const [collision] = await readHistory<RowDataPacket>(
-      `SELECT 1 FROM FTIPMV WHERE UPPER(TRIM(TICLA))=?
-       UNION ALL SELECT 1 FROM FALMCAT WHERE CATTIPO='CIA' AND UPPER(TRIM(CATMCIATMP))=?
-       UNION ALL SELECT 1 FROM FPENC WHERE PENUM LIKE ? AND PENUM ${regex} ? LIMIT 1`,
-      [prefix, prefix, `${prefix}%`, `^${prefix}[0-9]+$`],
-    );
-    if (collision) throw this.seriesInUse();
   }
 
   private seriesInUse() {

@@ -38,7 +38,7 @@ import type { OrderDuplicateDataSource } from './domain/datasources/order-duplic
 import type { OrderAuthorizationAccess } from './domain/datasources/order-authorization-access.js';
 
 const pilot = {
-  enabled: Boolean(env.MEXICO_WEB_SALES_SERIES || env.MEXICO_WEB_SALES_OMNIS_SERIES || env.MEXICO_WEB_SALES_FOLIO_PREFIX),
+  enabled: Boolean(env.MEXICO_WEB_SALES_SERIES || env.MEXICO_WEB_SALES_OMNIS_SERIES),
   async discountsLocked() {
     const settings = await salesDiscountBehavior.load();
     return settings.override ?? (behaviorFlag(await readMysqlBehaviorFlags(), lineDiscountBehaviorPosition) === true);

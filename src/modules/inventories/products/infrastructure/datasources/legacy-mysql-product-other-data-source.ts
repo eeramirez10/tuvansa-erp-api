@@ -1,4 +1,5 @@
 import type { RowDataPacket } from 'mysql2/promise';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { ProductOtherDataCatalogSource } from '../../domain/datasources/product-other-data-source.js';
 import { productOtherDataFields, type ProductOtherDataValue } from '../../domain/entities/product-other-data.js';
@@ -63,9 +64,9 @@ export class LegacyMysqlProductOtherDataSource implements ProductOtherDataCatalo
     if (!row && !product) return null;
 
     const [[companies], [tariffs]] = await Promise.all([
-      legacyMysqlPool.execute<RowDataPacket[]>(
+      queryEffectiveCompany<RowDataPacket[]>(
         `SELECT SUBSTRING(CIACOMPORTA,56,1) AS derivesList6, ${miscLabelColumns.join(', ')}
-         FROM fcia WHERE CIASEQ = 1 LIMIT 1`,
+         FROM {{FCIA}} WHERE CIASEQ = 1 LIMIT 1`,
       ),
       legacyMysqlPool.execute<TariffRow[]>(
         `SELECT CATCOD AS code, CATDESCR AS description FROM falmcat WHERE CATTIPO = 'ARA' ORDER BY CATSEQ`,

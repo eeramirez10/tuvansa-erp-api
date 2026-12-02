@@ -1,4 +1,5 @@
 import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import { customerSql } from '../../../../../shared/infrastructure/http/customer-scope.js';
@@ -378,9 +379,9 @@ export class LegacyMysqlClientsDataSource implements ClientsDataSource {
   }
 
   async catalogAccountSettings() {
-    const [rows] = await legacyMysqlPool.execute<Array<RowDataPacket & { account: string; active: number; required: number }>>(
+    const [rows] = await queryEffectiveCompany<Array<RowDataPacket & { account: string; active: number; required: number }>>(
       `SELECT CIACTACXC AS account,SUBSTRING(CIAPLUGS,4,1)='X' AS active,
-         SUBSTRING(CIACOMPORTA,84,1)<>'1' AS required FROM FCIA WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' LIMIT 1`,
+         SUBSTRING(CIACOMPORTA,84,1)<>'1' AS required FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' LIMIT 1`, [], true,
     );
     const row = rows[0];
     return row ? { account: row.account, active: Boolean(row.active), required: Boolean(row.required) } : null;

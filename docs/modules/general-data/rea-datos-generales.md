@@ -41,7 +41,7 @@ Las entradas se observaron en el runtime. La columna de código identifica el pr
 
 | Opción | Código y efecto | Cobertura web |
 | --- | --- | --- |
-| Tipos de movimiento | `MCATALOGOS/1`, permiso `MCATALOGOS1`. Lee el primero de `FTIPMV` por `TICLA` y abre `ECIA#4`. | Consumo en módulos. Mantenimiento pendiente. |
+| Tipos de movimiento | `MCATALOGOS/1`, permiso `MCATALOGOS1`. Lee el primero de `FTIPMV` por `TICLA` y abre `ECIA#4`. | Consulta, alta, cambio, duplicación y baja de tipos web sin uso. |
 | Unidades de medida | `MCATALOGOS/2`, permiso `MCATALOGOS2`. Abre `ECIA#6` y lee `FUNIDAD` por `UCOD`. | Los flujos de inventario y captura ya manejan unidades. |
 | Parámetros | `MCATALOGOS/4`, permiso `MCATALOGOS4`. Abre `ECIA#2`, usa `FAG` y llama a `MBASE/74` sobre `FCIA.CIACODN` al entrar. | Pendiente. |
 | Familias | `MCATALOGOS/5`, permiso `MCATALOGOS5`. Llama a `MBASE/74` sobre `FCIA.CIAFAMCODN` al entrar, abre `ECIA#2F` y lee `FFAM`. | Inventarios y reportes consumen familias. |

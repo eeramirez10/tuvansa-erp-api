@@ -14,7 +14,7 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
     (req.method === 'PATCH' && /^\/general-data\/(users\/(g-[1-9]\d*|[a-f0-9-]+)|permission-groups\/\d+)$/i.test(path)) ||
     (req.method === 'POST' && /^\/general-data\/users\/(g-[1-9]\d*|[a-f0-9-]+)\/activation$/i.test(path));
   const movementTypes = (req.method === 'POST' && (path === '/general-data/movement-types' ||
-    /^\/general-data\/movement-types\/[1-9]\d*\/actions\/duplicate$/.test(path))) ||
+    /^\/general-data\/movement-types\/[1-9]\d*\/actions\/(duplicate|remove)$/.test(path))) ||
     (req.method === 'PATCH' && /^\/general-data\/movement-types\/[1-9]\d*$/.test(path));
   const company = req.method === 'PATCH' &&
     /^\/general-data\/company\/(general|currencies|accounts|address|special-parameters|commission-volume|inventory-specifications)$/.test(path);
@@ -23,7 +23,7 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
   const catalog = (req.method === 'POST' && (catalogPath === '' ||
     /^\/[1-9]\d*\/actions\/(duplicate|remove)$/.test(catalogPath ?? ''))) ||
     (req.method === 'PATCH' && /^\/[1-9]\d*$/.test(catalogPath ?? ''));
-  const behavior = req.method === 'PATCH' && /^\/general-data\/behaviors\/(5|68|109)$/.test(path);
+  const behavior = req.method === 'PATCH' && /^\/general-data\/behaviors\/([1-9]\d?|1[01]\d|12[01])$/.test(path);
   if (webSession || webUsers || movementTypes || company || catalog || behavior) { next(); return; }
   const readOnlyCalculation = req.method==='POST' && (path==='/sales/reports/collection-commissions/preview' ||
     /^\/sales\/invoices\/[1-9]\d*\/summaries\/truck-settlement\/(returns\/preview|calculate|posting\/preview)$/.test(path));

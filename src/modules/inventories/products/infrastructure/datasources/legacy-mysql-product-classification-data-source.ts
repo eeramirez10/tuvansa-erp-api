@@ -1,4 +1,5 @@
 import { queryEffectiveCatalog } from '../../../../general-data/catalogs/infrastructure/datasources/effective-catalog-query.js';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import type { RowDataPacket } from 'mysql2/promise';
 import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 import type { ProductClassificationCatalogDataSource } from '../../domain/datasources/product-classification-data-source.js';
@@ -49,9 +50,9 @@ export class LegacyMysqlProductClassificationDataSource implements ProductClassi
          FROM {{ffam}} WHERE FAMT IN (${productClassificationKeys.map(() => '?').join(', ')})
          ORDER BY FAMT, FAMTNUM, FAMSEQ LIMIT 32767`, productClassificationKeys,
       ),
-      legacyMysqlPool.execute<PolicyRow[]>(
+      queryEffectiveCompany<PolicyRow[]>(
         `SELECT SUBSTRING(CIACOMPORTA,79,1) AS recalculateFamily, ${companyLabelFields}
-         FROM fcia WHERE CIASEQ=1 LIMIT 1`,
+         FROM {{FCIA}} WHERE CIASEQ=1 LIMIT 1`, [], true,
       ),
     ]);
     const labelsByPosition = labels[0]?.labels?.split(',');

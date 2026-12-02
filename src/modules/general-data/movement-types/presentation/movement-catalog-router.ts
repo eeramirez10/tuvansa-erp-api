@@ -114,6 +114,11 @@ export function createMovementCatalogRouter(access: GeneralDataAccess, catalog: 
     const { requestKey: key, ...input } = duplicate.parse(req.body);
     res.status(201).json({ data: await catalog.save(res.locals.actor, key, { action: 'duplicate', id: id.parse(req.params.id), ...input }) });
   });
+  movements.post('/:id/actions/remove', async (req, res) => {
+    ensure(res.locals.actions.edit);
+    const { requestKey: key, ...input } = edit.omit({ settings: true }).parse(req.body);
+    res.json({ data: await catalog.save(res.locals.actor, key, { action: 'remove', id: id.parse(req.params.id), ...input }) });
+  });
   router.use('/movement-types', movements);
   return router;
 }

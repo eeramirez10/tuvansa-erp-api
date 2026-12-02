@@ -1,14 +1,56 @@
+import { PGlite } from '@electric-sql/pglite';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createBehaviorsRouter } from '../src/modules/general-data/behaviors/presentation/behaviors-router.js';
+import { PostgresBehaviorCatalog } from '../src/modules/general-data/behaviors/infrastructure/datasources/postgres-behaviors.js';
+import { effectiveCompanyQuery } from '../src/modules/general-data/company/infrastructure/datasources/effective-company-query.js';
+import { emptyCompanyOverlay } from '../src/modules/general-data/company/domain/company-settings.js';
 import { newToken } from '../src/modules/general-data/users/infrastructure/web-credentials.js';
 import { cookieName } from '../src/modules/general-data/users/presentation/web-session-http.js';
 import { errorHandler } from '../src/shared/infrastructure/http/error-handler.js';
+import type { PostgresConnectionFactory } from '../src/shared/infrastructure/database/postgres-pool.js';
 import { postgresWriteBoundary } from '../src/shared/infrastructure/http/postgres-write-boundary.js';
 
 const token = newToken();
 const base = '/api/general-data/behaviors';
+
+it('permite modificar y restablecer una opción del catálogo sin corregir la base de OMNIS', async () => {
+  const db = new PGlite();
+  const connect: PostgresConnectionFactory = async () => ({
+    query: (sql, values) => db.query(sql, values as unknown[]),
+    release() {},
+  }) as Awaited<ReturnType<PostgresConnectionFactory>>;
+  try {
+    const catalog = new PostgresBehaviorCatalog(connect, () => true);
+    const actor = { id: 'behavior-admin', identification: 'qa', name: 'QA', group: 0, legacyId: null, administrator: true };
+    const readerToken = newToken();
+    const native = '0'.repeat(70) + '1';
+    const app = express().use(express.json()).use('/api', postgresWriteBoundary)
+      .use(base, createBehaviorsRouter({
+        authenticate: async candidate => candidate === token ? actor
+          : candidate === readerToken ? { ...actor, administrator: false } : null,
+        session: async () => ({ capabilities: { generalData: true, behaviors: true } }),
+      }, async () => native, undefined, undefined, undefined, catalog)).use(errorHandler);
+    const read = async () => (await request(app).get(base + '?module=OCOM').set('Cookie', `${cookieName}=${token}`).expect(200))
+      .body.data.items.find((item: { position: number }) => item.position === 71);
+    const change = (revision: number, override: boolean | null, session = token) => request(app).patch(base + '/71')
+      .set('Host', 'localhost:5173').set('Origin', 'http://localhost:5173').set('Cookie', `${cookieName}=${session}`)
+      .send({ revision, override });
+    expect(await read()).toMatchObject({ appliesInWeb: true, setting: { revision: 0, override: null, nativeEnabled: true, canEdit: true } });
+    await change(0, false, readerToken).expect(403);
+    await change(0, false).expect(200);
+    await change(0, true).expect(409);
+    expect((await read()).setting).toMatchObject({ revision: 1, override: false, nativeEnabled: true });
+    const override = (await catalog.load()).get(71)?.override ? '1' : '0';
+    await db.exec("CREATE TABLE FCIA(CIASEQ integer,CIAALIAS text,CIACOMPORTA text); INSERT INTO FCIA VALUES (1,'TUVANSA','1'),(2,'OTHER','1');");
+    const query = effectiveCompanyQuery('SELECT CIACOMPORTA AS flags FROM {{FCIA}} ORDER BY CIASEQ', [],
+      emptyCompanyOverlay, true, native.slice(0, 70) + override);
+    expect((await db.query(query.sql.replace('?', '$1'), query.values)).rows).toEqual([{ flags: '0'.repeat(71) }, { flags: '1' }]);
+    await change(1, null).expect(200);
+    expect((await read()).setting).toMatchObject({ revision: 2, override: null, nativeEnabled: true });
+  } finally { await db.close(); }
+}, 30_000);
 
 it('permite guardar el comportamiento 109 por la ruta pública habilitada para PostgreSQL', async () => {
   const actor = { id: 'behavior-admin', identification: 'qa', name: 'Prueba', group: 0, legacyId: null, administrator: true };

@@ -13,6 +13,15 @@ export interface WebBehaviorStore {
   save(actor: string, revision: number, override: boolean | null): Promise<WebBehaviorSetting>;
 }
 
+export interface BehaviorCatalogStore {
+  load(): Promise<Map<number, WebBehaviorSetting>>;
+  save(position: number, actor: string, revision: number, override: boolean | null): Promise<WebBehaviorSetting>;
+}
+
+export const dedicatedBehaviorPositions: readonly number[] = [
+  lineDiscountBehaviorPosition, receiveConfirmedPurchaseOrderBehaviorPosition, purchaseOrderRetentionBehaviorPosition,
+];
+
 export function behaviorFlag(flags: string | null | undefined, position: number) {
   const flag = flags?.[position - 1];
   return flag === '1' ? true : flag === '0' ? false : null;

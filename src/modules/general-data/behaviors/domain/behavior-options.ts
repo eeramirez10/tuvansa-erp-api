@@ -1,5 +1,12 @@
 import type { BehaviorModule } from './behavior.js';
 
+// Positions read by the migrated flows through the effective company settings
+// or through the three dedicated behavior stores.
+export const webBehaviorConsumers = new Set([
+  2, 4, 5, 8, 10, 12, 22, 24, 30, 37, 42, 45, 46, 50, 51, 56, 67, 68,
+  69, 71, 75, 76, 78, 79, 84, 94, 95, 96, 97, 103, 108, 109,
+]);
+
 // ECIA#5B calls to procedure 104. Positions are one-based in FCIA.CIACOMPORTA.
 // An empty module list makes the option available in Todos only.
 export const behaviorOptions: readonly (readonly [position: number, label: string, ...modules: BehaviorModule[]])[] = [

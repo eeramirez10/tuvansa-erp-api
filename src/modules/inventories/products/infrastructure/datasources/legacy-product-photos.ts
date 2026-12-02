@@ -1,10 +1,10 @@
 import { readFile, realpath } from 'node:fs/promises';
+import { queryEffectiveCompany } from '../../../../general-data/company/infrastructure/datasources/effective-company-query.js';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { RowDataPacket } from 'mysql2';
 import { env } from '../../../../../config/env.js';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
 
 export type ProductPhotoVariant = 'normal' | 'sketch' | 'second-sketch' | 'color' | 'full';
 
@@ -15,9 +15,9 @@ function missingFile(error: unknown) {
 }
 
 export async function readLegacyProductPhoto(code: string, variant: ProductPhotoVariant) {
-  const [[settings]] = await legacyMysqlPool.execute<(RowDataPacket & { rootLength: number; colorLength: number; jpg: string })[]>(
+  const [[settings]] = await queryEffectiveCompany<(RowDataPacket & { rootLength: number; colorLength: number; jpg: string })[]>(
     `SELECT CIARAIZ AS rootLength, CIATALLA AS colorLength, SUBSTRING(CIACOMPORTA,103,1) AS jpg
-       FROM FCIA WHERE CIASEQ=1`,
+       FROM {{FCIA}} WHERE CIASEQ=1`, [], true,
   );
   if (String(settings?.jpg ?? '') !== '1') throw missing();
 

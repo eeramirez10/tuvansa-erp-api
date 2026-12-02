@@ -32,6 +32,7 @@ export type MovementOverlay = MovementIdentity & {
 export type MovementCommand =
   | { action: 'create'; code: string; module: number; settings: MovementChanges }
   | { action: 'edit'; id: number; revision: number; settings: MovementChanges }
+  | { action: 'remove'; id: number; revision: number }
   | { action: 'duplicate'; id: number; revision: number; code: string; settings: MovementChanges };
 
 export interface MovementFilters {

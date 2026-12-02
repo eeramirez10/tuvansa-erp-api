@@ -159,6 +159,7 @@ describe('Datos Generales', () => {
     denied.delete(movementPermissions.create);
     denied.add(movementPermissions.edit);
     await change('patch', `${root}/20`).send({}).expect(403);
+    await change('post', `${root}/20/actions/remove`).send({}).expect(403);
     denied.delete(movementPermissions.edit);
     await change('post', root).set('Origin', 'https://fuera.example').send({}).expect(403);
   });
@@ -231,7 +232,6 @@ describe('Datos Generales', () => {
   it('duplica a México con identidad nueva y valida claves por compañía y módulo', async () => {
     const body = { requestKey: randomUUID(), revision: 0, code: ' ab ', settings: { title1: 'Entrega' } };
     const url = `${root}/10/actions/duplicate`;
-    await change('patch', `${root}/10`).send({ requestKey: randomUUID(), revision: 0, settings: { number: 4 } }).expect(403);
     const first = await change('post', url).send(body).expect(201);
     expect(first.body.data).toMatchObject({ company: 1, module: 4, code: 'AB', revision: 1, lastFolio: 0,
       settings: { number: 123, convertTo: 'FE', title1: 'Entrega' } });
@@ -239,6 +239,44 @@ describe('Datos Generales', () => {
     await change('post', url).send({ ...body, code: 'FZ' }).expect(409);
     await change('post', root).send({ requestKey: randomUUID(), module: 4, code: ' Fa ', settings: { description: 'Repite' } }).expect(409);
     await change('post', root).send({ requestKey: randomUUID(), module: 0, code: 'FA', settings: { description: 'Otro módulo' } }).expect(201);
+  });
+
+  it('edita un tipo compartido para México y mantiene su identidad nativa', async () => {
+    const url = `${root}/10`;
+    const requestKey = randomUUID();
+    const settings = { title2: 'Título México' };
+    const payload = { requestKey, revision: 0, settings };
+    const first = await change('patch', url).send(payload).expect(200);
+    expect((await change('patch', url).send(payload).expect(200)).body).toEqual(first.body);
+    expect((await read(url).expect(200)).body.data).toMatchObject({
+      id: 10, company: 0, code: 'AB', revision: 1, settings, removable: false,
+    });
+    expect(rows[0]?.settings.title2).toBe('');
+    expect((await change('post', url + '/actions/remove').send({
+      requestKey: randomUUID(), revision: 1,
+    }).expect(409)).body.error.code).toBe('MOVEMENT_NATIVE_REMOVE');
+  });
+
+  it('da de baja un tipo local sin referencias, conserva el recibo y bloquea bajas de destinos activos', async () => {
+    const add = async (code: string, convertTo = '') => (await change('post', root).send({
+      code, module: 4, requestKey: randomUUID(), settings: { description: 'QA baja', convertTo },
+    }).expect(201)).body.data;
+    const target = await add('Z7');
+    const source = await add('Z8', 'Z7');
+    const targetUrl = `${root}/${target.id}`;
+    const remove = (url: string, revision: number, requestKey = randomUUID()) =>
+      change('post', url + '/actions/remove').send({ requestKey, revision });
+    expect((await remove(targetUrl, 1).expect(409)).body.error.code).toBe('MOVEMENT_TYPE_IN_USE');
+    await remove(`${root}/${source.id}`, 1).expect(200);
+    const key = randomUUID();
+    const deleted = await remove(targetUrl, 1, key).expect(200);
+    expect(deleted.body.data).toMatchObject({ id: target.id, revision: 2 });
+    expect((await remove(targetUrl, 1, key).expect(200)).body).toEqual(deleted.body);
+    await read(targetUrl).expect(404);
+    expect((await read(root).query({ search: 'Z7' }).expect(200)).body.data.total).toBe(0);
+    expect((await change('post', root).send({
+      code: 'Z7', module: 4, requestKey: randomUUID(), settings: { description: 'Reusa la clave' },
+    }).expect(409)).body.error.code).toBe('MOVEMENT_CODE_EXISTS');
   });
 
   it('detecta ediciones concurrentes, conserva la identidad y devuelve el recibo original', async () => {

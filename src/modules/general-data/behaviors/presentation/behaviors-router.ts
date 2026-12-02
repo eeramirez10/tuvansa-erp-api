@@ -5,9 +5,10 @@ import type { WebIdentity } from '../../users/domain/user-directory.js';
 import { sessionRequired } from '../../users/infrastructure/postgres-web-access.js';
 import { noSessionCache, requireSessionOrigin, sessionToken } from '../../users/presentation/web-session-http.js';
 import { readBehaviors } from '../application/read-behaviors.js';
+import { behaviorOptions, webBehaviorConsumers } from '../domain/behavior-options.js';
 import {
-  behaviorModules, lineDiscountBehaviorPosition, purchaseOrderRetentionBehaviorPosition, receiveConfirmedPurchaseOrderBehaviorPosition,
-  type ReadBehaviorFlags, type WebBehaviorStore,
+  behaviorModules, dedicatedBehaviorPositions, lineDiscountBehaviorPosition, purchaseOrderRetentionBehaviorPosition, receiveConfirmedPurchaseOrderBehaviorPosition,
+  type BehaviorCatalogStore, type ReadBehaviorFlags, type WebBehaviorStore,
 } from '../domain/behavior.js';
 
 interface BehaviorAccess {
@@ -24,6 +25,7 @@ export function createBehaviorsRouter(
   salesDiscount?: WebBehaviorStore,
   purchaseOrderRetention?: WebBehaviorStore,
   receiveConfirmedPurchaseOrder?: WebBehaviorStore,
+  behaviorCatalog?: BehaviorCatalogStore,
 ): Router {
   const router = Router();
   router.use(noSessionCache);
@@ -46,20 +48,37 @@ export function createBehaviorsRouter(
       const native = catalog.items.find(item => item.position === position);
       if (store && native) return { ...await store.load(), nativeEnabled: native.enabled, canEdit: user.administrator };
     }
-    const [pilot, retention, confirmed] = await Promise.all([
+    const [pilot, retention, confirmed, saved] = await Promise.all([
       setting(lineDiscountBehaviorPosition, salesDiscount),
       setting(purchaseOrderRetentionBehaviorPosition, purchaseOrderRetention),
       setting(receiveConfirmedPurchaseOrderBehaviorPosition, receiveConfirmedPurchaseOrder),
+      behaviorCatalog?.load(),
     ]);
-    res.json({ data: { ...catalog, pilot, purchaseOrderRetention: retention, receiveConfirmedPurchaseOrder: confirmed } });
+    const dedicated = new Map([
+      [lineDiscountBehaviorPosition, pilot], [receiveConfirmedPurchaseOrderBehaviorPosition, confirmed],
+      [purchaseOrderRetentionBehaviorPosition, retention],
+    ]);
+    const items = catalog.items.map(item => {
+      const existing = dedicated.get(item.position);
+      const generic = saved && !dedicatedBehaviorPositions.includes(item.position)
+        ? { ...(saved.get(item.position) ?? { revision: 0, override: null }), nativeEnabled: item.enabled, canEdit: user.administrator }
+        : undefined;
+      const setting = existing ?? generic;
+      return setting ? { ...item, setting, appliesInWeb: webBehaviorConsumers.has(item.position) } : item;
+    });
+    res.json({ data: { ...catalog, items, pilot, purchaseOrderRetention: retention, receiveConfirmedPurchaseOrder: confirmed } });
   });
+  async function requireEditor(token: string | undefined) {
+    const user = await requireBehaviorAccess(token);
+    if (!user.administrator) {
+      throw new ApplicationError('Se requiere un administrador para cambiar Comportamientos web.', 'GENERAL_DATA_FORBIDDEN', 403);
+    }
+    return user;
+  }
   function registerSetting(position: number, store: WebBehaviorStore) {
     router.patch(`/${position}`, async (req, res) => {
       requireSessionOrigin(req);
-      const user = await requireBehaviorAccess(sessionToken(req));
-      if (!user.administrator) {
-        throw new ApplicationError('Se requiere un administrador para cambiar Comportamientos web.', 'GENERAL_DATA_FORBIDDEN', 403);
-      }
+      const user = await requireEditor(sessionToken(req));
       const input = change.parse(req.body);
       res.json({ data: await store.save(user.id, input.revision, input.override) });
     });
@@ -67,5 +86,14 @@ export function createBehaviorsRouter(
   if (salesDiscount) registerSetting(lineDiscountBehaviorPosition, salesDiscount);
   if (receiveConfirmedPurchaseOrder) registerSetting(receiveConfirmedPurchaseOrderBehaviorPosition, receiveConfirmedPurchaseOrder);
   if (purchaseOrderRetention) registerSetting(purchaseOrderRetentionBehaviorPosition, purchaseOrderRetention);
+  if (behaviorCatalog) router.patch('/:position', async (req, res) => {
+    requireSessionOrigin(req);
+    const user = await requireEditor(sessionToken(req));
+    const position = z.string().regex(/^[1-9]\d{0,2}$/).transform(Number)
+      .refine(value => !dedicatedBehaviorPositions.includes(value) && behaviorOptions.some(option => option[0] === value))
+      .parse(req.params.position);
+    const { revision, override } = change.parse(req.body);
+    res.json({ data: await behaviorCatalog.save(position, user.id, revision, override) });
+  });
   return router;
 }

@@ -2,6 +2,7 @@
 
 @origin = http://localhost:3000
 @revision = 0
+@position = 71
 
 ### Todos. Ejecutar con una sesión que tenga INICIO13 y MCIA5.
 GET {{baseUrl}}/general-data/behaviors
@@ -26,6 +27,13 @@ Origin: {{origin}}
 Content-Type: application/json
 
 { "revision": {{revision}}, "override": true }
+
+### Ajustar una posición del catálogo en QA. Usa la revisión de data.items[].setting.
+PATCH {{baseUrl}}/general-data/behaviors/{{position}}
+Origin: {{origin}}
+Content-Type: application/json
+
+{ "revision": {{revision}}, "override": false }
 
 ### Comportamiento 68 con una sesión de administrador en QA.
 ### Usa la revisión de data.receiveConfirmedPurchaseOrder. Envía true, false o null para heredar OMNIS.

@@ -27,6 +27,7 @@ const find = (rows: MovementType[], id: number) => {
 
 const detail = (row: MovementType, rows: MovementType[]) => ({
   ...row,
+  removable: row.id >= 5_000_000_000,
   hasPrevious: rows.some(other => compare(other, row) < 0),
   hasNext: rows.some(other => compare(other, row) > 0),
 });

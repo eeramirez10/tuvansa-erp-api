@@ -8,6 +8,7 @@ O.C., Recepciones, Produccion, Contabilidad y Generales.
 | --- | --- | --- | --- |
 | Todos | `INICIO13` y `MCIA5` | `GET /api/general-data/behaviors` | Lectura derivada de `FCIA.CIACOMPORTA` |
 | Filtro por módulo | Los mismos | `GET /api/general-data/behaviors?module=FACT` | Opciones seleccionadas por su categoría acreditada en `ECIA#5B` |
+| Guardar | Administrador con los mismos permisos | `PATCH /api/general-data/behaviors/:position` | Escritura derivada en PostgreSQL para la web de México |
 
 La sesión devuelve `capabilities.behaviors`. La ruta comprueba el permiso
 efectivo del grupo, incluidos sus permisos heredados, excepciones y requisitos
@@ -22,6 +23,27 @@ Las opciones sin categoría acreditada tienen `modules: []` y aparecen en
 **Todos**. `data.pendingModules` indica qué filtros todavía tienen opciones
 etiquetadas en OMNIS que la consulta web no incorpora. La respuesta actual
 devuelve `[]`.
+
+## Edición del catálogo web
+
+Las 121 posiciones se pueden guardar con `revision` y `override`.
+**Activar en la web** envía `true`, **Desactivar en la web** envía `false`
+y **Usar valor de OMNIS** envía `null`. Cada fila devuelve `setting`
+con su revisión, el valor nativo y el permiso efectivo de edición. PostgreSQL
+audita los cambios en `tuvansa.behavior_catalog_audit`. Las posiciones
+5, 68 y 109 conservan su auditoría y consumidores anteriores.
+
+La consulta efectiva de Empresa entrega los valores de la web a los flujos
+migrados que leen esas posiciones, como el comportamiento 71 al consultar
+las reglas de edición de una orden de compra. La columna **Estado** muestra
+**Aplicación en la web pendiente** cuando aún falta conectar su operación.
+La lectura y las operaciones nativas conservan el valor de `FCIA.CIACOMPORTA`.
+
+En Chrome se activó el comportamiento 71 con una sesión de administrador,
+se verificó su estado al volver a cargar el filtro **O.C.** y se restableció
+el valor heredado. La consulta de reglas de edición de Órdenes de compra
+devolvió `priceLocked: true` con el ajuste activo y partió de
+`priceLocked: false` en esa copia.
 
 ## Configuración web del comportamiento 5
 

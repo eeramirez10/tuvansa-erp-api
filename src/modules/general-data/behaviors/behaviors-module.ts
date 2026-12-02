@@ -4,9 +4,10 @@ import { readMysqlBehaviorFlags } from './infrastructure/datasources/mysql-behav
 import { createBehaviorsRouter } from './presentation/behaviors-router.js';
 
 import {
-  purchaseOrderRetentionBehavior, receiveConfirmedPurchaseOrderBehavior, salesDiscountBehavior,
+  postgresBehaviorCatalog, purchaseOrderRetentionBehavior, receiveConfirmedPurchaseOrderBehavior, salesDiscountBehavior,
 } from './infrastructure/datasources/postgres-behaviors.js';
 
 export const createBehaviorsModule = (): Router => createBehaviorsRouter(
   webAccess, readMysqlBehaviorFlags, salesDiscountBehavior, purchaseOrderRetentionBehavior, receiveConfirmedPurchaseOrderBehavior,
+  postgresBehaviorCatalog,
 );

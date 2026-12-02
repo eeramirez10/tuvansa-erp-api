@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { RowDataPacket } from 'mysql2';
 import { env } from '../../../../../config/env.js';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
@@ -49,6 +50,14 @@ const unavailable = (cause?: unknown) => Object.assign(new ApplicationError(
   'No se pudo consultar o guardar la configuración de tipos de movimiento. Vuelve a intentar.',
   'MOVEMENT_TYPES_UNAVAILABLE', 503,
 ), { cause });
+movementTypeMigrations.push({ id: 'general_data_movement_type_maintenance', sql: `
+ALTER TABLE tuvansa.movement_types DROP CONSTRAINT movement_types_company_check,
+  ADD CONSTRAINT movement_types_company_check CHECK (company=1 OR (legacy AND company=0)),
+  ADD COLUMN removed boolean NOT NULL DEFAULT false CHECK (NOT removed OR NOT legacy);
+ALTER TABLE tuvansa.movement_type_changes DROP CONSTRAINT movement_type_changes_action_check,
+  ADD CONSTRAINT movement_type_changes_action_check CHECK (action IN ('create','edit','duplicate','remove'));
+` });
+
 const columns = 'id, legacy, company, module, code, changes, revision, updated_by AS "updatedBy", updated_at AS "updatedAt"';
 type OverlayRow = Omit<MovementOverlay, 'id' | 'updatedAt'> & { id: string; updatedAt: Date };
 export type MovementReadScope = { company?: number; modules?: readonly number[]; codes?: readonly string[] };
@@ -58,7 +67,8 @@ export class PostgresMovementTypes implements MovementStore {
   private initialization: Promise<void> | undefined;
 
   constructor(private readonly connect: PostgresConnectionFactory = () => connectPostgres('movement-types'),
-    private readonly configured = Boolean(env.NEON_DATABASE_URL)) {}
+    private readonly configured = Boolean(env.NEON_DATABASE_URL),
+    private readonly readAssignedCodes: () => Promise<string[]> = async () => []) {}
 
   private async useClient<T>(work: (client: PostgresClient) => Promise<T>): Promise<T> {
     const client = await this.connect();
@@ -83,7 +93,8 @@ export class PostgresMovementTypes implements MovementStore {
 
   private async rows(client: PostgresClient, scope: MovementReadScope = {}) {
     const { rows } = await client.query<OverlayRow>(`SELECT ${columns} FROM tuvansa.movement_types
-      WHERE ($1::smallint IS NULL OR company=$1) AND ($2::smallint[] IS NULL OR module=ANY($2))
+      WHERE NOT removed AND ($1::smallint IS NULL OR company=$1 OR ($1=1 AND company=0 AND legacy))
+        AND ($2::smallint[] IS NULL OR module=ANY($2))
         AND ($3::text[] IS NULL OR upper(btrim(code))=ANY($3))`,
     [scope.company ?? null, scope.modules ?? null, scope.codes ?? null]);
     return rows.map(toOverlay);
@@ -130,16 +141,20 @@ export class PostgresMovementTypes implements MovementStore {
         throw new ConflictError('El tipo cambió. Vuelve a consultarlo antes de guardar.', 'MOVEMENT_REVISION_CONFLICT');
       }
     }
+    if (command.action === 'remove') return this.remove(client, actor, source!, overlays, types);
     const edit = command.action === 'edit';
-    if (edit && source?.company !== mexicoCompany) {
-      throw new ApplicationError('Los tipos compartidos se pueden duplicar a México.', 'MOVEMENT_SHARED_READ_ONLY', 403);
-    }
+    const company = edit ? source!.company : mexicoCompany;
     const module = command.action === 'create' ? command.module : source!.module;
     const code = edit ? source!.code : normalizeMovementCode(command.code);
     const sameKey = (type: MovementType) =>
       type.company === mexicoCompany && type.module === module && normalizeMovementCode(type.code) === normalizeMovementCode(code);
-    if (!edit && types.some(sameKey)) {
-      throw new ConflictError('La clave ya existe para México en ese módulo.', 'MOVEMENT_CODE_EXISTS');
+    if (!edit) {
+      const { rows: [reserved] } = await client.query<{ present: boolean }>(`SELECT EXISTS(
+        SELECT 1 FROM tuvansa.movement_types WHERE removed AND company=$1 AND module=$2 AND upper(btrim(code))=$3
+      ) AS present`, [company, module, code]);
+      if (reserved?.present || types.some(sameKey)) {
+        throw new ConflictError('La clave ya existe o fue dada de baja para México en ese módulo.', 'MOVEMENT_CODE_EXISTS');
+      }
     }
 
     const base = edit ? native.find(row => row.id === source!.id) : undefined;
@@ -160,7 +175,7 @@ export class PostgresMovementTypes implements MovementStore {
        VALUES (COALESCE($1,nextval('tuvansa.movement_type_ids')),$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT (id) DO UPDATE SET changes=excluded.changes,revision=excluded.revision,
          updated_by=excluded.updated_by,updated_at=now()
-       RETURNING ${columns}`, [edit ? source!.id : null, Boolean(base), mexicoCompany, module, code, JSON.stringify(changes), revision, actor],
+       RETURNING ${columns}`, [edit ? source!.id : null, Boolean(base), company, module, code, JSON.stringify(changes), revision, actor],
     );
     const overlay = toOverlay(row!);
     await client.query(`INSERT INTO tuvansa.movement_type_changes(type_id,revision,action,source_id,changes,actor,changed_at)
@@ -170,6 +185,58 @@ export class PostgresMovementTypes implements MovementStore {
     ]);
     return base ? applyMovementOverlays([base], [overlay])[0]! : newMovementType(overlay);
   }
+
+  private async remove(client: PostgresClient, actor: string, source: MovementType, overlays: MovementOverlay[], types: MovementType[]) {
+    const overlay = overlays.find(row => row.id === source.id && !row.legacy);
+    if (!overlay) {
+      throw new ConflictError('La ficha de OMNIS se conserva para consultar los documentos históricos.', 'MOVEMENT_NATIVE_REMOVE');
+    }
+    const code = normalizeMovementCode(source.code);
+    const referenced = types.some(row => row.id !== source.id && [
+      row.settings.sequenceType, row.settings.convertTo, row.settings.franchiseConvertTo,
+      row.settings.businessConvertTo, row.settings.groupConvertTo,
+    ].some(reference => normalizeMovementCode(reference) === code));
+    const assigned = (await this.readAssignedCodes()).some(reference => normalizeMovementCode(reference) === code);
+    if (referenced || assigned || await hasMovementDocuments(client, code)) {
+      throw new ConflictError('El tipo de movimiento está asignado o tiene documentos registrados.', 'MOVEMENT_TYPE_IN_USE');
+    }
+    const { rows: [row] } = await client.query<OverlayRow>(
+      `UPDATE tuvansa.movement_types SET removed=true,revision=revision+1,updated_by=$2,updated_at=now()
+       WHERE id=$1 RETURNING ${columns}`, [source.id, actor]);
+    const removed = toOverlay(row!);
+    await client.query(`INSERT INTO tuvansa.movement_type_changes(type_id,revision,action,changes,actor,changed_at)
+      VALUES ($1,$2,'remove','{}',$3,$4)`, [removed.id, removed.revision, actor, removed.updatedAt]);
+    return newMovementType(removed);
+  }
 }
 
-export const postgresMovementTypes = new PostgresMovementTypes();
+const movementDocumentNumbers = [
+  ['orders', 'number'], ['sales_remissions', 'number'], ['sales_ticket_conversions', 'number'],
+  ['purchase_orders', 'number'], ['purchase_receptions', 'number'],
+  ['purchase_expense_documents', 'number'], ['inventory_adjustments', 'document_no'],
+  ['inventory_movement_documents', "original_document #>> '{header,document}'"],
+] as const;
+
+async function hasMovementDocuments(client: PostgresClient, code: string) {
+  const result = await client.query<{ tables: string[] | null }>(
+    `SELECT array_agg(tablename::text) AS tables FROM pg_catalog.pg_tables
+     WHERE schemaname='tuvansa' AND tablename::text=ANY($1::text[])`, [movementDocumentNumbers.map(([table]) => table)]);
+  const existing = new Set(result.rows[0]?.tables ?? []);
+  const checks = movementDocumentNumbers.filter(([table]) => existing.has(table))
+    .map(([table, number]) => `EXISTS(SELECT 1 FROM tuvansa.${table} WHERE (${number}) ~ $1)`);
+  if (!checks.length) return false;
+  const { rows: [resultRow] } = await client.query<{ used: boolean }>(
+    `SELECT ${checks.join(' OR ')} AS used`, [`^${code}W?[0-9]+$`]);
+  return resultRow?.used === true;
+}
+
+export const postgresMovementTypes = new PostgresMovementTypes(undefined, undefined, async () => {
+  const { queryEffectiveCompany } = await import('../../../company/infrastructure/datasources/effective-company-query.js');
+  const [[company]] = await queryEffectiveCompany<(RowDataPacket & { invoiceType: string | null; creditNoteType: string | null })[]>(
+    `SELECT CIATMFACT AS "invoiceType", CIATMNC AS "creditNoteType" FROM {{FCIA}} WHERE CIASEQ=1 AND CIAALIAS='TUVANSA' LIMIT 1`,
+    [], true);
+  return [company?.invoiceType, company?.creditNoteType, env.MEXICO_WEB_SALES_SERIES, env.MEXICO_WEB_SALES_OMNIS_SERIES,
+    env.MEXICO_WEB_SALES_REMISSION_OMNIS_SERIES, env.MEXICO_WEB_SALES_INVOICE_OMNIS_SERIES,
+    env.MEXICO_WEB_PURCHASE_ORDER_OMNIS_SERIES, env.MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_SERIES]
+    .filter((value): value is string => typeof value === 'string' && value.trim() !== '');
+});

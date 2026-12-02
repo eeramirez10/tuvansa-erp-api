@@ -5,6 +5,7 @@
 @createKey = 9a423f06-7257-447d-89d4-9e845a201a66
 @changeKey = 1b9a5913-8fce-4fb5-9849-a9efbec21816
 @duplicateKey = 0ffd24bd-8724-4f70-abba-4d58b4ed7e0a
+@removeKey = af341e7a-5ed4-46b2-a81d-01f2a7e47518
 
 ### Sesión en el mismo origen. Usa el almacén de cookies del cliente HTTP.
 POST {{base}}/session
@@ -72,4 +73,14 @@ Content-Type: application/json
   "revision": {{revision}},
   "code": "ZR",
   "settings": {}
+}
+
+### Baja de un tipo local sin uso en QA. Usa la revisión actual.
+POST {{base}}/general-data/movement-types/{{movementId}}/actions/remove
+Origin: {{origin}}
+Content-Type: application/json
+
+{
+  "requestKey": "{{removeKey}}",
+  "revision": {{revision}}
 }

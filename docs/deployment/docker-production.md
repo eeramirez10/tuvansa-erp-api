@@ -101,6 +101,14 @@ en el servidor; no cambia el puerto interno del contenedor.
 4. Actualiza la API con el procedimiento habitual y verifica su estado. Desde **Usuarios → Permisos por grupo**, habilita para los grupos piloto **Capturar cotizaciones y pedidos web de México** (`WEB_SALES_MX_CAPTURE`), **Capturar órdenes de compra web de México** (`WEB_OC_MX_CAPTURE`) y **Registrar recepciones web de México** (`WEB_REC_MX_CAPTURE`) según sus funciones. Comprueba el primer folio web de cada serie contra el último confirmado y revisa los documentos emitidos.
 5. Para detener el piloto, retira esos permisos a los grupos piloto y conserva los documentos y consecutivos web para conciliación. Antes de reanudar la emisión en OMNIS, Operación concilia los folios ya emitidos por ambos sistemas y confirma el consecutivo de reanudación.
 
+Para una serie de Pedidos exclusiva del ERP, configura
+`MEXICO_WEB_SALES_FOLIO_PREFIX` con una o dos letras libres en OMNIS y deja
+vacías `MEXICO_WEB_SALES_SERIES`, `MEXICO_WEB_SALES_OMNIS_SERIES` y
+`MEXICO_WEB_SALES_OMNIS_LAST_NUMBER`. El folio combina el prefijo con seis
+dígitos y se reserva en PostgreSQL. La comprobación de Ventas valida que
+el prefijo esté libre en OMNIS. Las series de Compras y Recepciones se
+comprueban por separado.
+
 ### Estado y logs
 
 Consultar estado y logs:

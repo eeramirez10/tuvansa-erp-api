@@ -1,5 +1,6 @@
 import { mexicoPilotSeriesEnv } from '../config/mexico-pilot-series-env.js';
 import { readDocumentBranch } from '../modules/companies/infrastructure/datasources/mysql-document-branch.js';
+import { LegacyMysqlOrderReferenceDataSource } from '../modules/sales/orders/infrastructure/datasources/legacy-mysql-order-reference-data-source.js';
 import {
   assertOmnisSeriesCode, readDefaultOmnisPurchaseOrderCode, readOmnisSeries, validateOmnisSeries,
   type OmnisSeriesKind,
@@ -14,6 +15,23 @@ interface PilotSeries {
   code: string;
   configured: string;
   confirmed: number | undefined;
+}
+
+async function checkIndependentSales(prefix: string) {
+  const issues: string[] = [];
+  let width: number | null = null;
+  try {
+    const series = await new LegacyMysqlOrderReferenceDataSource().orderNumberSeries(1);
+    width = prefix.length + series.digits;
+  } catch (error) {
+    if (!(error instanceof ConflictError)) throw error;
+    issues.push(error.message);
+  }
+  return {
+    módulo: 'Ventas web', clave: prefix, ancho: width, TINUM: null, 'Mayor folio histórico': null,
+    'Mayor consecutivo OMNIS': null, 'Clave confirmada': prefix, 'Consecutivo confirmado': null,
+    estado: issues.length ? 'PENDIENTE' : 'OK', issues,
+  };
 }
 
 async function checkSeries({ kind, label, code, configured, confirmed }: PilotSeries, webSalesCode: string) {
@@ -64,7 +82,9 @@ try {
       confirmed: config.MEXICO_WEB_PURCHASE_RECEPTION_OMNIS_LAST_NUMBER,
     },
   ];
-  const results = await Promise.all(series.map(item => checkSeries(item, config.MEXICO_WEB_SALES_SERIES)));
+  const results = await Promise.all(series.map(item => item.kind === 'sales' && config.MEXICO_WEB_SALES_FOLIO_PREFIX
+    ? checkIndependentSales(config.MEXICO_WEB_SALES_FOLIO_PREFIX)
+    : checkSeries(item, config.MEXICO_WEB_SALES_SERIES)));
   console.table(results.map(({ issues: _issues, ...row }) => row));
   for (const row of results) {
     for (const issue of row.issues) console.log(`- ${row.módulo}: ${issue}`);
@@ -73,7 +93,7 @@ try {
     console.log('Corte PENDIENTE.');
     process.exitCode = 1;
   } else {
-    console.log('Series verificadas. Operación debe confirmar el cierre de emisión en OMNIS.');
+    console.log('Series verificadas. Operación debe confirmar el cierre de emisión de las series que continúan OMNIS.');
   }
 } catch (error) {
   console.error('Corte PENDIENTE. Falló la comprobación de OMNIS.', error instanceof Error ? error.message : error);

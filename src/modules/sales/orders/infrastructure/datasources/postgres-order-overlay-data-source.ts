@@ -76,19 +76,20 @@ export class PostgresOrderOverlayDataSource implements OrderOverlayDataSource {
     });
   }
   private async seriesNumber(client: PostgresClient, series: OrderNumberSeries): Promise<string> {
+    const prefix = series.folioPrefix ?? series.code;
     if (series.webOnly) {
       // Keep every issued suffix reserved, including deletions and earlier widths.
       const { rows: [issued] } = await client.query<{ last: string | null }>(
         'SELECT max(substring(number,$1::int)::bigint)::text AS last FROM tuvansa.orders WHERE upper(number) ~ $2',
-        [series.code.length + 1, `^${series.code}[0-9]+$`],
+        [prefix.length + 1, `^${prefix}[0-9]+$`],
       );
       return nextOrderNumber(series, Number(issued?.last ?? 0));
     }
     const { rows: [latest] } = await client.query<{ number: string }>(
       'SELECT upper(number) AS number FROM tuvansa.orders WHERE upper(number) ~ $1 ORDER BY upper(number) DESC LIMIT 1',
-      [orderNumberPattern(series.code, series.digits)],
+      [orderNumberPattern(prefix, series.digits)],
     );
-    return nextOrderNumber(series, latest ? Number(latest.number.slice(series.code.length)) : 0);
+    return nextOrderNumber(series, latest ? Number(latest.number.slice(prefix.length)) : 0);
   }
 
   async previewNumber(series: OrderNumberSeries): Promise<string> {
@@ -152,7 +153,7 @@ export class PostgresOrderOverlayDataSource implements OrderOverlayDataSource {
     // Manual numbers in a series share its lock with automatic allocation.
     const seriesCode = typeof numbering === 'string'
       ? /^[A-Z]+(?=[0-9]+$)/.exec(numbering.toUpperCase())?.[0]
-      : numbering?.code;
+      : (numbering?.folioPrefix ?? numbering?.code);
     if (seriesCode) {
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended('sales-order-number:' || $1::text,0))", [seriesCode]);
     }

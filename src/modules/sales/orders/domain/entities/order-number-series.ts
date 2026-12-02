@@ -2,6 +2,7 @@ import { ConflictError } from '../../../../../shared/domain/errors/conflict-erro
 
 export interface OrderNumberSeries {
   code: string;
+  folioPrefix?: string;
   description: string;
   taxPercentage: number;
   digits: number;
@@ -16,5 +17,5 @@ export function nextOrderNumber(series: OrderNumberSeries, lastLocalNumber: numb
   if (next.length > series.digits) {
     throw new ConflictError('Se agotó el consecutivo del tipo de movimiento de pedidos.', 'ORDER_NUMBER_EXHAUSTED');
   }
-  return series.code + next.padStart(series.digits, '0');
+  return (series.folioPrefix ?? series.code) + next.padStart(series.digits, '0');
 }

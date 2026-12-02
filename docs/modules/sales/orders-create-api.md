@@ -62,7 +62,9 @@ En QA, configura una instancia separada de PostgreSQL en `NEON_DATABASE_URL` y u
 
 Antes de abrir una captura o guardar un folio, la API comprueba que México siga usando la clave, que ninguna otra multicía la tenga asignada y que el último folio de OMNIS coincida con el confirmado. Ancho, IVA y consecutivo base se leen de la ficha efectiva de **Datos Generales → Tipos de movimiento**. Las ediciones web de esa ficha se guardan en PostgreSQL. Todos los procesos web que emiten la serie comparten esa base, que reserva el siguiente sufijo en la misma transacción que el documento, incluso si hubo bajas o se cambió el ancho.
 
-La configuración `MEXICO_WEB_SALES_SERIES` sigue disponible para una serie que se cree en el catálogo web. La API comprueba que esté libre en OMNIS. Selecciona una sola modalidad. El piloto queda desactivado con ambas claves vacías.
+Para operar en paralelo, `MEXICO_WEB_SALES_FOLIO_PREFIX` permite un prefijo exclusivo para las altas web de México. Con `PW` y sin reservas previas, la primera alta obtiene `PW000001`. La API comprueba que el prefijo esté libre en OMNIS. PostgreSQL consulta los pedidos del prefijo, conserva los folios dados de baja y asigna el siguiente en la transacción de alta. El folio tiene seis dígitos y el pedido conserva su tipo comercial de México para precios e IVA. El prefijo se configura en el servidor.
+
+`MEXICO_WEB_SALES_SERIES` también permite una serie creada en el catálogo web. Configura una sola modalidad de numeración. Con las tres claves vacías el piloto queda desactivado.
 
 En **Datos Generales → Empresa**, confirma el almacén y las fechas **Del** y **Al** de captura. El inicio **Del** también corresponde al ejercicio fiscal. Usa un cliente, un agente y un producto aptos para el almacén. Da el permiso **Capturar cotizaciones y pedidos web de México** (`WEB_SALES_MX_CAPTURE`) al grupo capturista y usa `MPED5` en el grupo autorizador. El administrador del comportamiento 5 requiere el rol de administrador y acceso a **Comportamientos**.
 

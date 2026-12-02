@@ -40,6 +40,7 @@ export const facturamaIncome = z.strictObject({
     Quantity: z.number().positive(),
     UnitPrice: amount,
     Subtotal: amount,
+    Discount: amount.optional(),
     TaxObject: z.literal('02'),
     Taxes: z.tuple([z.strictObject({
       Name: z.literal('IVA'), Rate: z.literal(0.16), Base: amount, Total: amount, IsRetention: z.literal(false),
@@ -73,7 +74,7 @@ function verifyXml(xml: Buffer, expectedUuid: string, input: FacturamaIncome) {
   let issuerMatches = false;
   let receiverMatches = false;
   let certifierRfc: string | null = null;
-  const total = input.Items.reduce((sum, item) => sum + Math.round(item.Total * 100), 0);
+  const total = Math.round(input.Items.reduce((sum, item) => sum + item.Total, 0) * 100);
   const encoding = xml[0] === 255 && xml[1] === 254 ? 'utf-16le' : xml[0] === 254 && xml[1] === 255 ? 'utf-16be' : 'utf-8';
   parser.on('opentag', tag => {
     depth++;
@@ -195,7 +196,7 @@ export class FacturamaSandbox {
     return { id: match.Id, uuid: match.Uuid, status: match.Status, xml, certifierRfc };
   }
 
-  async issue(input: FacturamaIncome) {
+  async issue(input: unknown) {
     const body = facturamaIncome.parse(input);
     const existing = await this.lookup(body);
     if (existing) return { ...existing, recovered: true };

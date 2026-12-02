@@ -16,6 +16,21 @@
 @piecesKey = generar-uuid-por-cambio
 @ticketConversionKey = generar-uuid-por-conversion
 @invoiceTransferKey = generar-uuid-por-traspaso
+@sandboxInvoiceId = copiar-id-de-FEW-en-QA
+@webOrigin = http://localhost:5173
+
+### Consultar Sellar en una FEW de prueba
+GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal
+
+### Timbrar o recuperar el mismo comprobante de prueba con la sesión web
+POST {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama
+Origin: {{webOrigin}}
+Content-Type: application/json
+
+{}
+
+### Descargar el XML de sandbox desde PostgreSQL
+GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama/xml
 
 ### Preparar una Remisión México desde un pedido web autorizado y asignado
 GET {{baseUrl}}/sales/invoices/from-order?orderNumber={{orderNumber}}

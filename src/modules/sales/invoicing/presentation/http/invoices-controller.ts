@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import { requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
 import type { CancelSalesRemission } from '../../application/use-cases/cancel-sales-remission.js';
 import type { ConvertSalesTicket } from '../../application/use-cases/convert-sales-ticket.js';
 import type { CreateInvoiceFromOrder } from '../../application/use-cases/create-invoice-from-order.js';
@@ -155,7 +156,9 @@ export class InvoicesController {
     try {
       const { invoiceId } = invoiceParamsSchema.parse(request.params);
       if (key === 'ticket-to-invoice') response.set('Cache-Control', 'no-store');
-      response.json(await this.getInvoicePanel.execute(invoiceId, key));
+      const panel = await this.getInvoicePanel.execute(invoiceId, key);
+      if (panel.data.sandboxStamping) requireDocumentBranch(1, response);
+      response.json(panel);
     } catch (error) { next(error); }
   };
 

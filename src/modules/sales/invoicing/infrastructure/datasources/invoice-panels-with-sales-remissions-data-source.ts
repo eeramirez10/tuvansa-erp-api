@@ -2,6 +2,7 @@ import { customerCollectionReversalSql, customerCollectionReversalsAvailable } f
 import { readCustomerCollections } from '../../../../accounts-receivable/clients/infrastructure/datasources/postgres-customer-collections.js';
 import { invoicePieceVersion, originalPieceValue, type InvoicePieceStore } from '../../application/use-cases/edit-invoice-pieces.js';
 import type { SimulateSalesStamping } from '../../application/use-cases/simulate-sales-stamping.js';
+import type { SealSandboxInvoice } from '../../application/use-cases/seal-sandbox-invoice.js';
 import type { ConvertSalesTicket } from '../../application/use-cases/convert-sales-ticket.js';
 import type { InvoicePanelsDataSource } from '../../domain/datasources/invoice-panels-data-source.js';
 import type { InvoicePanelKey, InvoicePanelResult } from '../../domain/repositories/invoice-panels-repository.js';
@@ -18,6 +19,7 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
     private readonly stamping: SimulateSalesStamping,
     private readonly pieces?: InvoicePieceStore,
     private readonly conversion?: Pick<ConvertSalesTicket, 'preview'>,
+    private readonly sandboxStamp?: Pick<SealSandboxInvoice, 'inspect'>,
   ) {}
 
   async readPieceLines(id: number): Promise<InvoicePanelResult | null> {
@@ -168,6 +170,11 @@ export class InvoicePanelsWithSalesRemissionsDataSource implements InvoicePanels
     }
     if (key === 'seal') {
       const { status, cfdStatus, folio, canceled } = invoice;
+      const sandboxStamping = await this.sandboxStamp?.inspect(invoice);
+      if (sandboxStamping) return {
+        ...base, available: true, source: 'postgres', items: [],
+        readOnly: !sandboxStamping.canSubmit, sandboxStamping,
+      };
       const stampingSimulation = await this.stamping.inspect(invoice);
       return {
         ...base, available: Boolean(stampingSimulation), source: 'postgres', items: [{ status, cfdStatus, folio, canceled }],

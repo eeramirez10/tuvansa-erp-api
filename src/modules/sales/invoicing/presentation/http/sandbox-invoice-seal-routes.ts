@@ -1,0 +1,41 @@
+import { Router, type Response } from 'express';
+import { z } from 'zod';
+import { ApplicationError } from '../../../../../shared/domain/errors/application-error.js';
+import { requireDocumentBranch } from '../../../../companies/presentation/http/document-branch-access.js';
+import type { WebIdentity } from '../../../../general-data/users/domain/user-directory.js';
+import { sessionRequired } from '../../../../general-data/users/infrastructure/postgres-web-access.js';
+import { requireSessionOrigin } from '../../../../general-data/users/presentation/web-session-http.js';
+import type { SealSandboxInvoice } from '../../application/use-cases/seal-sandbox-invoice.js';
+
+const params = z.object({ invoiceId: z.coerce.number().int().positive() });
+
+function actor(res: Response) {
+  const user = res.locals.webIdentity as WebIdentity | undefined;
+  if (!user) throw sessionRequired();
+  requireDocumentBranch(1, res);
+  return user;
+}
+
+export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice): Router {
+  const router = Router();
+  const configured = () => {
+    if (!service) throw new ApplicationError('El timbrado Facturama de prueba está deshabilitado.', 'SANDBOX_STAMP_DISABLED', 503);
+    return service;
+  };
+
+  router.post('/:invoiceId/actions/seal/facturama', async (req, res) => {
+    const user = actor(res);
+    requireSessionOrigin(req);
+    const { invoiceId } = params.parse(req.params);
+    z.strictObject({}).parse(req.body ?? {});
+    res.set('Cache-Control', 'no-store').json({ data: await configured().execute(invoiceId, user.id) });
+  });
+
+  router.get('/:invoiceId/actions/seal/facturama/xml', async (req, res) => {
+    actor(res);
+    const { invoiceId } = params.parse(req.params);
+    const file = await configured().download(invoiceId);
+    res.set('Cache-Control', 'no-store').attachment(`${file.number}-sandbox.xml`).type('application/xml').send(file.xml);
+  });
+  return router;
+}

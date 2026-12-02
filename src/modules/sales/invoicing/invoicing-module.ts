@@ -14,6 +14,7 @@ import { GetInvoiceByNumber } from './application/use-cases/get-invoice-by-numbe
 import { GetInvoicePanel } from './application/use-cases/get-invoice-panel.js';
 import { NavigateInvoice } from './application/use-cases/navigate-invoice.js';
 import { SearchInvoices } from './application/use-cases/search-invoices.js';
+import { SealSandboxInvoice } from './application/use-cases/seal-sandbox-invoice.js';
 import { SimulateSalesStamping } from './application/use-cases/simulate-sales-stamping.js';
 import { InvoicePanelsWithSalesRemissionsDataSource } from './infrastructure/datasources/invoice-panels-with-sales-remissions-data-source.js';
 import { InvoicesWithSalesRemissionsDataSource, readSalesRemissionInvoice } from './infrastructure/datasources/invoices-with-sales-remissions-data-source.js';
@@ -26,11 +27,15 @@ import { isLocalSalesRemissionId, PostgresSalesRemissions } from './infrastructu
 import { PostgresInvoicePieces } from './infrastructure/datasources/postgres-invoice-pieces.js';
 import { PostgresSalesRemissionCancellations } from './infrastructure/datasources/postgres-sales-remission-cancellations.js';
 import { PostgresSalesStampingSimulations } from './infrastructure/datasources/postgres-sales-stamping-simulations.js';
+import { PostgresInvoiceSandboxStamps } from './infrastructure/datasources/postgres-invoice-sandbox-stamps.js';
+import { facturamaInvoiceDraft } from './infrastructure/datasources/facturama-invoice-draft.js';
+import { FacturamaSandbox, FacturamaSandboxError } from './infrastructure/services/facturama-sandbox.js';
 import { PostgresSalesTicketConversions } from './infrastructure/datasources/postgres-sales-ticket-conversions.js';
 import { InvoicePanelsRepositoryImpl } from './infrastructure/repositories/invoice-panels-repository-impl.js';
 import { InvoicesRepositoryImpl } from './infrastructure/repositories/invoices-repository-impl.js';
 import { InvoicesController } from './presentation/http/invoices-controller.js';
 import { createInvoicesRouter } from './presentation/http/invoices-routes.js';
+import { createSandboxInvoiceSealRouter } from './presentation/http/sandbox-invoice-seal-routes.js';
 import { createInvoiceTransferRouter } from './presentation/http/invoice-transfer-routes.js';
 import { createTruckReturnImportRouter } from './presentation/http/truck-return-import-routes.js';
 import { resolveTruckReturnProducts } from './infrastructure/datasources/mysql-truck-return-products.js';
@@ -44,12 +49,30 @@ export const createInvoicingModule = (): Router => {
   const pieces = new PostgresInvoicePieces();
   const conversion = new ConvertSalesTicket(new PostgresSalesTicketConversions(), mexicoSalesTicketConversionSettings);
   const repository = new InvoicesRepositoryImpl(new InvoicesWithSalesRemissionsDataSource(new LegacyMysqlInvoicesDataSource()), pieces);
+  const findLocal = async (id: number) => isLocalSalesRemissionId(id) ? (await readSalesRemissionInvoice(id))?.invoice ?? null : null;
   const stamping = new SimulateSalesStamping(
     new PostgresSalesStampingSimulations(),
-    async (id) => isLocalSalesRemissionId(id) ? (await readSalesRemissionInvoice(id))?.invoice ?? null : null,
+    findLocal,
     () => env.NODE_ENV !== 'production' && postgresConfigured(),
   );
-  const panels = new InvoicePanelsWithSalesRemissionsDataSource(new LegacyMysqlInvoicePanelsDataSource(), stamping, pieces, conversion);
+  const provider = env.FACTURAMA_SANDBOX_INVOICES && env.NODE_ENV !== 'production' &&
+    env.ERP_HISTORY_SOURCE === 'postgres' && env.FACTURAMA_SANDBOX_USER && env.FACTURAMA_SANDBOX_PASSWORD
+    ? new FacturamaSandbox(env.FACTURAMA_SANDBOX_USER, env.FACTURAMA_SANDBOX_PASSWORD) : undefined;
+  const sandbox = provider && new SealSandboxInvoice(findLocal, facturamaInvoiceDraft, new PostgresInvoiceSandboxStamps(),
+    async payload => {
+      try {
+        const result = await provider.issue(payload);
+        return result.status === 'active' ? result : {
+          state: 'rejected', reason: 'El folio recuperado existe en Facturama y su estado no es vigente.',
+        };
+      } catch (error) {
+        if (error instanceof FacturamaSandboxError && error.httpStatus === 400 && !error.uncertain) {
+          return { state: 'rejected', reason: 'Facturama rechazó los datos del comprobante. Consulta el folio en el sandbox.' };
+        }
+        return { state: 'uncertain', reason: 'Facturama no confirmó el resultado. Al reintentar se buscará primero el folio guardado.' };
+      }
+    });
+  const panels = new InvoicePanelsWithSalesRemissionsDataSource(new LegacyMysqlInvoicePanelsDataSource(), stamping, pieces, conversion, sandbox);
   const panelsRepository = new InvoicePanelsRepositoryImpl(panels);
   const getPanel = new GetInvoicePanel(panelsRepository);
   const controller = new InvoicesController(
@@ -75,6 +98,7 @@ export const createInvoicingModule = (): Router => {
     next();
   });
   router.use(createInvoiceTransferRouter(new PostgresInvoiceTransfers(), token => webAccess.invoiceTransferActor(token)));
+  router.use(createSandboxInvoiceSealRouter(sandbox));
   router.use(createTruckReturnImportRouter(
     getPanel, user => webAccess.requireTruckSettlement(user), resolveTruckReturnProducts, mysqlTruckSettlementReferences,
     readTruckSettlementPostingSource, new PostgresTruckSettlementConfirmation(),

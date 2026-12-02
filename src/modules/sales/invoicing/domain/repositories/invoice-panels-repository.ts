@@ -1,4 +1,5 @@
 import type { StampingSimulation } from '../datasources/stamping-simulation-data-source.js';
+import type { SandboxStampView } from '../datasources/sandbox-invoice-stamp.js';
 import type { SalesTicketConversionPreview } from '../datasources/sales-ticket-conversion-data-source.js';
 import type { TruckSettlementLoad } from '../truck-settlement.js';
 
@@ -22,6 +23,7 @@ export interface InvoicePanelResult {
   readOnly?: boolean;
   reason?: string;
   stampingSimulation?: { result: StampingSimulation | null };
+  sandboxStamping?: SandboxStampView;
   ticketConversion?: SalesTicketConversionPreview;
   truckSettlement?: TruckSettlementLoad;
 }

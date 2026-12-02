@@ -708,16 +708,41 @@ acuse que devolvió el sandbox contenía un UUID de ejemplo de 2021.
 El conector lo identifica como discrepante. Para la aceptación fiscal en
 producción se requiere un acuse correspondiente al UUID solicitado.
 
-Para conectar **Acciones → Sellar** a FEW, hace falta mapear la configuración
-fiscal del emisor, la ficha fiscal del cliente y las claves SAT de las partidas.
-La copia restaurada contiene `FCLI.CLIREGIMEN`, `FINV.ICODSAT` y
-`FUNIDAD.UCODSAT`. De 49,157 productos activos, 47,314 tienen clave de producto
-de ocho dígitos y 49,154 tienen una clave de unidad informada. La validación de
-las partidas debe comprobar que sus claves correspondan al catálogo SAT.
-La solicitud de emisión se debe persistir antes de contactar al proveedor.
-El timbre, el XML y los estados del proveedor se vincularán al ID de la
-factura, con evidencia de sandbox diferenciada de la emisión fiscal. La
-cobranza PPD requiere ensayar además el complemento de pagos 2.0. En
-Multiemisor, Facturama recibe los archivos y la contraseña del CSD al darlo
-de alta. [Carga de CSD](https://facturama.mx/docs/es/api-lite/cargar-csds) ·
+### Sellar una FEW en el sandbox
+
+Activa `FACTURAMA_SANDBOX_INVOICES=true` en el ambiente de QA con
+`ERP_HISTORY_SOURCE=postgres` y las credenciales de Facturama sandbox.
+El flujo está disponible en ambiente de desarrollo o prueba e identifica
+en pantalla el timbrado **Sin validez fiscal**.
+
+La FEW debe ser a crédito, con pesos e IVA de 16%. El CFDI usa el emisor
+de demostración EKU9003173C9, el lugar de expedición 42501 y método PPD.
+Se comprueba que la ficha corresponda al receptor de demostración URE180429TM6.
+Los conceptos usan `FINV.ICODSAT` y `FUNIDAD.UCODSAT`, precios, cantidades y
+descuentos de la FEW. El cálculo debe cuadrar con el subtotal, el descuento,
+el IVA y el total registrados.
+
+| Control | Endpoint relativo a `/api/sales/invoices` | Datos |
+| --- | --- | --- |
+| Sellar | `GET /:invoiceId/actions/seal` | Vista con elegibilidad y estado. Lee `FCLI.CLIRFC`, `FCLI.CLINOM`, `FCLI.CLICP`, `FCLI.CLIREGIMEN`, `FINV.ICODSAT` y `FUNIDAD.UCODSAT` cuando prepara una solicitud nueva. |
+| Timbrar en sandbox o Consultar y reintentar | `POST /:invoiceId/actions/seal/facturama` con `{}` | Persiste la solicitud en PostgreSQL antes del envío. Un reintento usa la misma solicitud, busca el folio en Facturama y guarda UUID, ID del proveedor, XML y SHA-256. |
+| Descargar XML | `GET /:invoiceId/actions/seal/facturama/xml` | Entrega los bytes guardados en `tuvansa.sales_facturama_sandbox_stamps`. |
+
+La tabla relaciona cada solicitud con `sales_ticket_conversions` mediante el
+ID de la FEW. Un envío en curso reserva temporalmente la fila. Una respuesta
+incierta conserva el folio, la fecha y las partidas y permite consultar y
+reintentar. Un rechazo de Facturama queda visible con ese estado. El timbre
+de prueba tiene su propio registro y el estado fiscal del ERP sigue pendiente.
+La cancelación fiscal y el complemento de pagos 2.0 son operaciones separadas.
 [Complemento de pago](https://facturama.mx/docs/es/complementos/complemento-pago)
+
+El 2 de diciembre de 2026 se probó **Sellar** desde Chromium con una copia
+aislada de PostgreSQL y el cliente de demostración. Para `FEW00000004`
+por $1,160 MXN se interrumpió la respuesta después de que Facturama registró
+el timbre. **Consultar y reintentar** recuperó el UUID
+`279d27a6-f94e-4834-bf9f-0056ee61073e`. La consulta del folio en Facturama
+devolvió un solo resultado. El XML descargado coincide por SHA-256 con el de
+PostgreSQL. Al reabrir la FEW se mostró el mismo timbre. Para
+`FEW00000005` se preparó una clave de producto de prueba inválida y Facturama
+devolvió un rechazo. La ficha registró el rechazo y dejó el UUID vacío.
+El XML requiere una sesión web.

@@ -37,7 +37,9 @@ export async function readHistory<T extends object>(
   }
 }
 
-export function historyNumbers<T extends object>(row: T, keys: readonly (keyof T)[]): T {
+export function historyNumbers<T extends object>(
+  row: T, keys: readonly (keyof T)[], { preserveNull = false } = {},
+): T {
   if (!usePostgresHistory()) return row;
-  return { ...row, ...Object.fromEntries(keys.map(key => [key, Number(row[key] ?? 0)])) };
+  return { ...row, ...Object.fromEntries(keys.map(key => [key, preserveNull && row[key] === null ? null : Number(row[key] ?? 0)])) };
 }

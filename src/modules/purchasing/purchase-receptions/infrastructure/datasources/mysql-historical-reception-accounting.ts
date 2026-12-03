@@ -1,9 +1,8 @@
-import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import type { ReceiptCancellationSource } from '../../domain/datasources/purchase-reception-cancellation-data-source.js';
 import type { PurchaseReceptionProps } from '../../domain/entities/purchase-reception.js';
 
-interface PayableRow extends RowDataPacket {
+interface PayableRow {
   type: string | null;
   supplierId: number | null;
   amount: number | null;
@@ -37,7 +36,7 @@ interface PayableRow extends RowDataPacket {
   movementAccount: string | null;
 }
 
-interface JournalRow extends RowDataPacket {
+interface JournalRow {
   policyId: number;
   policyDate: string;
   applied: number;
@@ -62,7 +61,7 @@ interface JournalRow extends RowDataPacket {
   accountBlocksPolicy: number | null;
 }
 
-interface ProductRow extends RowDataPacket {
+interface ProductRow {
   lineId: number;
   invoiceQuantity: number;
   price: number;
@@ -83,16 +82,16 @@ const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
 const blocked = (reason: string): HistoricalReceptionAccounting => ({ payable: null, accounting: null, reason });
 
 export async function readHistoricalReceptionAccounting(receipt: PurchaseReceptionProps): Promise<HistoricalReceptionAccounting> {
-  const [ledger] = await legacyMysqlPool.execute<PayableRow[]>(
-    `SELECT A.ATIPMV AS type,A.PRVSEQ AS supplierId,A.ACANT AS amount,A.AFECHA AS ledgerDate,
-       A.AREFPAG AS orderReference,A.ATIPOC AS exchangeRate,A.APOLIZA AS policyNumber,A.BASEQ AS bankEntry,A.ABCOD AS bankAccount,
-       D.DNUM AS receiptNumber,D.DFECHA AS receiptDate,D.DVENCE AS dueAt,D.DCANT AS balance,D.DCANTF AS total,
-       D.DMONEDA AS currencyId,D.DTIPOC AS receiptExchangeRate,D.PRVSEQ AS receiptSupplierId,P.PRVCTA AS supplierAccount,
-       D.DIVA AS vat,D.DPORCIVA AS vatRate,D.DIVARET AS vatWithholding,D.DISRRET AS incomeWithholding,
-       C.CIAPOLIZACONT AS policyType,SUBSTRING(C.CIAPLUGS,4,1) AS accountingEnabled,
-       SUBSTRING(C.CIACOMPORTA,78,1) AS cancellationPolicies,SUBSTRING(C.CIACOMPORTA,75,1) AS accountingStandardCost,
-       C.CIACTAIVAC AS vatAccount,C.CIACTAIVAC2 AS alternateVatAccount,C.CIATASAIVA AS standardVatRate,
-       M.TICONTA AS inventoryAccountMode,M.TICUENTA AS movementAccount
+  const ledger = await readHistory<PayableRow>(
+    `SELECT A.ATIPMV AS type,A.PRVSEQ AS "supplierId",A.ACANT AS amount,A.AFECHA AS "ledgerDate",
+       A.AREFPAG AS "orderReference",A.ATIPOC AS "exchangeRate",A.APOLIZA AS "policyNumber",A.BASEQ AS "bankEntry",A.ABCOD AS "bankAccount",
+       D.DNUM AS "receiptNumber",D.DFECHA AS "receiptDate",D.DVENCE AS "dueAt",D.DCANT AS balance,D.DCANTF AS total,
+       D.DMONEDA AS "currencyId",D.DTIPOC AS "receiptExchangeRate",D.PRVSEQ AS "receiptSupplierId",P.PRVCTA AS "supplierAccount",
+       D.DIVA AS vat,D.DPORCIVA AS "vatRate",D.DIVARET AS "vatWithholding",D.DISRRET AS "incomeWithholding",
+       C.CIAPOLIZACONT AS "policyType",SUBSTRING(C.CIAPLUGS,4,1) AS "accountingEnabled",
+       SUBSTRING(C.CIACOMPORTA,78,1) AS "cancellationPolicies",SUBSTRING(C.CIACOMPORTA,75,1) AS "accountingStandardCost",
+       C.CIACTAIVAC AS "vatAccount",C.CIACTAIVAC2 AS "alternateVatAccount",C.CIATASAIVA AS "standardVatRate",
+       M.TICONTA AS "inventoryAccountMode",M.TICUENTA AS "movementAccount"
      FROM FDOC D
      JOIN FCIA C ON C.CIASEQ=D.DMULTICIA AND C.CIASEQ=1 AND C.CIAALIAS='TUVANSA'
      LEFT JOIN FTIPMV M ON M.TICLA='RA' AND M.TIMULTICIA=D.DMULTICIA
@@ -105,7 +104,10 @@ export async function readHistoricalReceptionAccounting(receipt: PurchaseRecepti
   if (ledger.some(({ type }) => code(type) === 'K')) return blocked('La recepción ya tiene una cancelación en Omnis.');
   if (ledger.some(({ type }) => code(type) === 'PP')) return blocked('La recepción tiene pagos PP registrados en Omnis.');
 
-  const [original] = ledger;
+  const original = ledger[0] && historyNumbers(ledger[0], [
+    'supplierId', 'amount', 'exchangeRate', 'bankEntry', 'balance', 'total', 'currencyId', 'receiptExchangeRate',
+    'receiptSupplierId', 'vat', 'vatRate', 'vatWithholding', 'incomeWithholding', 'standardVatRate', 'inventoryAccountMode',
+  ], { preserveNull: true });
   const total = cents(receipt.totals.total);
   if (ledger.length !== 1 || !original || code(original.type) !== 'RA' || original.amount === null || total <= 0
     || cents(original.amount) !== total || cents(original.total) !== total || cents(original.balance) !== total
@@ -132,15 +134,15 @@ export async function readHistoricalReceptionAccounting(receipt: PurchaseRecepti
     return blocked('La recepción tiene cargos o impuestos que requieren su propia cancelación contable.');
   }
 
-  const [[journal], [products]] = await Promise.all([
-    legacyMysqlPool.execute<JournalRow[]>(
-      `SELECT P.POSEQ AS policyId,P.POFECHA AS policyDate,P.POAPLICADA AS applied,P.POEST AS status,P.POFAMILIA AS family,
+  const [nativeJournal, nativeProducts] = await Promise.all([
+    readHistory<JournalRow>(
+      `SELECT P.POSEQ AS "policyId",P.POFECHA AS "policyDate",P.POAPLICADA AS applied,P.POEST AS status,P.POFAMILIA AS family,
          EXISTS(SELECT 1 FROM FAX A JOIN FDOC D ON D.DSEQ=A.DSEQ
-           WHERE D.DMULTICIA=1 AND A.APOLIZA=P.PONUM AND A.DSEQ<>?) AS sharedPolicy,
-         M.BATIP AS movementType,M.PRVSEQ AS supplierId,M.BADNUM AS reference,M.BATIPOC AS exchangeRate,
+           WHERE D.DMULTICIA=1 AND A.APOLIZA=P.PONUM AND A.DSEQ<>?) AS "sharedPolicy",
+         M.BATIP AS "movementType",M.PRVSEQ AS "supplierId",M.BADNUM AS reference,M.BATIPOC AS "exchangeRate",
          M.BAIMPOR AS debit,M.BAIMPORNEG AS credit,M.BACENCOS AS department,M.BAOK AS reconciliation,M.BAOKTRANSITO AS transit,
-         B.BCOD AS account,B.BTIPO AS accountType,B.BMOVS AS accountMovements,B.BMONEDA AS accountCurrency,B.BCIA AS accountCompany,
-         B.BMULTICIA AS accountMultiCompany,B.BNOPOLIZA AS accountBlocksPolicy
+         B.BCOD AS account,B.BTIPO AS "accountType",B.BMOVS AS "accountMovements",B.BMONEDA AS "accountCurrency",B.BCIA AS "accountCompany",
+         B.BMULTICIA AS "accountMultiCompany",B.BNOPOLIZA AS "accountBlocksPolicy"
        FROM FPOLIZA P
        LEFT JOIN FBANMOV M ON M.POSEQ=P.POSEQ
        LEFT JOIN FBENC B ON B.BSEQ=M.BSEQ
@@ -148,15 +150,22 @@ export async function readHistoricalReceptionAccounting(receipt: PurchaseRecepti
        ORDER BY P.POSEQ,M.BASEQ`,
       [receipt.id, policyNumber],
     ),
-    legacyMysqlPool.execute<ProductRow[]>(
-      `SELECT A.AISEQ AS lineId,A.AICANTF AS invoiceQuantity,A.AIPRECIO AS price,A.AIDESCTO AS discount,
-         I.ICTA AS inventoryAccount,I.ICTADEV AS returnAccount,I.IPORCARANC AS tariff
+    readHistory<ProductRow>(
+      `SELECT A.AISEQ AS "lineId",A.AICANTF AS "invoiceQuantity",A.AIPRECIO AS price,A.AIDESCTO AS discount,
+         I.ICTA AS "inventoryAccount",I.ICTADEV AS "returnAccount",I.IPORCARANC AS tariff
        FROM FAXINV A LEFT JOIN FINV I ON I.ISEQ=A.ISEQ
        WHERE A.DSEQ=? AND A.AITIPMV='RA'
        ORDER BY A.AISEQ`,
       [receipt.id],
     ),
   ]);
+  const journal = nativeJournal.map(row => historyNumbers(row, [
+    'policyId', 'applied', 'status', 'sharedPolicy', 'supplierId', 'exchangeRate', 'debit', 'credit', 'department',
+    'accountType', 'accountMovements', 'accountCurrency', 'accountCompany', 'accountMultiCompany', 'accountBlocksPolicy',
+  ], { preserveNull: true }));
+  const products = nativeProducts.map(row => historyNumbers(row, [
+    'lineId', 'invoiceQuantity', 'price', 'discount', 'tariff',
+  ], { preserveNull: true }));
   const [policy] = journal;
   if (!policy || journal.some((row) => row.policyId !== policy.policyId) || policy.sharedPolicy
     || policy.status !== 0 || policy.applied !== 1 || code(policy.family) !== 'COMPRAS'

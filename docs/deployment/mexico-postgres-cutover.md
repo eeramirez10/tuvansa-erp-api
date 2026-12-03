@@ -43,6 +43,11 @@ El 2 de diciembre se reutilizó la restauración del ensayo de Ventas con ejerci
 - El alta por API guardó `O000008` por dos unidades. El comportamiento 68 bloqueó la recepción antes de confirmar la orden. Después de confirmar las dos unidades, el alta por API guardó `RA09300` por una unidad y $580. La orden conservó una unidad pendiente y se verificó la entrada a Inventarios en el almacén 01. Las dos solicitudes concurrentes con la misma clave de cada alta devolvieron el mismo documento.
 - En Chrome se abrieron ambas fichas. Desde Proveedores → Saldo → **Paga** se registró `TW00000001` por $580. El reintento devolvió el mismo pago, el saldo de la recepción quedó en cero y se verificaron el abono en Bancos y la póliza `2PW00000001`, con $580 de cargo, $580 de abono y diferencia cero.
 
+El 3 de diciembre se restauró el respaldo de México en una base local nueva y se arrancó la API con `ERP_HISTORY_SOURCE=postgres` y el acceso a MySQL deshabilitado. Desde **Cancelar recepción** en Chrome se compensó `RA09214`. La orden `OA05036` pasó de 3,614 a 3,620 unidades pendientes y la recepción quedó con saldo cero. `RA09190`, de la misma orden, conservó su saldo de $1,196.43.
+
+- Inventarios mostró una salida K de seis unidades del almacén 01. En el Auxiliar de la recepción y en Movimientos del proveedor se verificó la contrapartida con la póliza `3KR00000001`. La póliza mostró $1,013.03 de cargo, $1,013.03 de abono y diferencia cero.
+- El reintento con la misma clave devolvió la misma cancelación. El pago PP de `RA09260`, la existencia insuficiente de `RA09280` y una fecha de compensación fuera del periodo abierto bloquearon la confirmación. Con el ejercicio 2026 en la copia, la vista previa y la confirmación bloquearon la recepción original de 2025.
+
 ## Bloqueos para autorizar el pase
 
 | Requisito | Estado |
@@ -50,7 +55,7 @@ El 2 de diciembre se reutilizó la restauración del ensayo de Ventas con ejerci
 | Act. de Datos fiscales | Hace falta una versión/sesión QA que muestre la acción y permita medir el efecto en la ficha y `FYG.REGIMENES_DE_CAPITAL`. |
 | CFDI | Facturama sandbox se verificó desde **Sellar**, incluyendo rechazo y recuperación del timbre tras perder la respuesta. Falta confirmar el proveedor y el contrato productivos, ensayar el complemento de pagos y verificar la cancelación fiscal con un acuse que corresponda al UUID. [Ensayo de Sellar](../modules/sales/invoices.md#sellar-una-few-en-el-sandbox) |
 | Cheque en hoja preimpresa | La hoja PDF carta de prueba se cotejó con la posición del PDF nativo. Falta imprimir a tamaño real en la impresora y el papel de operación para confirmar el registro. |
-| Adaptadores y ensayos de circuito | El modo PostgreSQL cubre acceso, Datos Generales, referencias de series, captura y lectura de Inventarios, Ventas hasta Cobranza y su póliza, Compras hasta Pago y su póliza, y Conciliar. Quedan cancelación de Recepciones y las demás consultas de CxC, CxP, Contabilidad y reportes previstas para el corte. Se debe repetir el ensayo con la versión candidata y el histórico operativo conciliado. |
+| Adaptadores y ensayos de circuito | El modo PostgreSQL cubre acceso, Datos Generales, referencias de series, captura y lectura de Inventarios, Ventas hasta Cobranza y su póliza, Compras hasta Pago y su póliza, cancelación de recepciones históricas RA y Conciliar. Quedan consultas de CxC, CxP, Contabilidad y reportes previstos para el corte. Se debe repetir el ensayo con la versión candidata y el histórico operativo conciliado. |
 | Conciliación de la serie P | La consulta de producción del 2 de diciembre encontró siete folios emitidos en OMNIS y en la web. `P019411` tiene vinculada la remisión web `FAW00000033`. La comprobación de corte muestra las coincidencias con sus identificadores y documentos web vinculados. |
 | Ventana y respaldo operativo | Pendientes de la autorización de Operación y de identificar el destino y el respaldo definitivos. |
 

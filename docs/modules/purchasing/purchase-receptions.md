@@ -205,13 +205,17 @@ propios efectos.
 
 ### Recepciones RA de Omnis
 
+La vista previa y la confirmación ejecutan las consultas adaptadas de Omnis
+sobre el origen configurado por `ERP_HISTORY_SOURCE`. En modo `postgres`,
+leen `omnis_history` y registran la reversión en `tuvansa`.
+
 | Vista / acción | Origen de la comprobación | Efecto web |
 | --- | --- | --- |
-| Recepciones / Cancelar recepción | MySQL adaptado. `FDOC` y `FAX` por `DSEQ`. Un único cargo RA pendiente en pesos, dentro del periodo abierto | La ficha mantiene las partidas, muestra el estado cancelado y deja saldo cero. El Auxiliar agrega la contrapartida K |
-| Orden de compra vinculada | MySQL adaptado. `FDOC.DREFER`, `FPENC.PENUM`, `FAXINV.AIPED` y `FPLIN.PLSEQ` | Resta `AICANTF` del surtido y conserva la asignación y el importe histórico `PESURT` |
-| Inventarios / Existencias y Documentos | MySQL adaptado. `FAXINV.AICANT`, unidad y almacén originales, `FINV`, `FALM` y `FCAJAS` | Registra la salida inversa K por el mismo costo y almacén con referencia al folio original |
-| Proveedores / Saldos y Movimientos | MySQL adaptado. Cargo RA de `FAX`, sin pagos PP ni compensaciones previas | Retira el saldo abierto y agrega el abono K junto al cargo histórico, con enlace a su póliza |
-| Contabilidad / Pólizas | MySQL adaptado. `FAX.APOLIZA`, `FPOLIZA`, `FBANMOV`, `FBENC` y cuentas de `FCIA` | Registra póliza aplicada e inversa con las mismas cuentas y centros verificados de inventario, IVA y proveedor |
+| Recepciones / Cancelar recepción | `FDOC` y `FAX` por `DSEQ`. Un único cargo RA pendiente en pesos, dentro del periodo abierto | La ficha mantiene las partidas, muestra el estado cancelado y deja saldo cero. El Auxiliar agrega la contrapartida K |
+| Orden de compra vinculada | `FDOC.DREFER`, `FPENC.PENUM`, `FAXINV.AIPED` y `FPLIN.PLSEQ` | Resta `AICANTF` del surtido y conserva la asignación y el importe histórico `PESURT` |
+| Inventarios / Existencias y Documentos | `FAXINV.AICANT`, unidad y almacén originales, `FINV`, `FALM` y `FCAJAS` | Registra la salida inversa K por el mismo costo y almacén con referencia al folio original |
+| Proveedores / Saldos y Movimientos | Cargo RA de `FAX`, sin pagos PP ni compensaciones previas | Retira el saldo abierto y agrega el abono K junto al cargo histórico, con enlace a su póliza |
+| Contabilidad / Pólizas | `FAX.APOLIZA`, `FPOLIZA`, `FBANMOV`, `FBENC` y cuentas de `FCIA` | Registra póliza aplicada e inversa con las mismas cuentas y centros verificados de inventario, IVA y proveedor |
 
 La operación se guarda en una transacción de PostgreSQL independiente del
 registro de origen. Los efectos requieren una orden vigente con partidas

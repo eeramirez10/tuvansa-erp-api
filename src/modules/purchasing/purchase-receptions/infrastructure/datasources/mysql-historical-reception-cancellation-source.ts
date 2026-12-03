@@ -1,7 +1,7 @@
 import { queryEffectiveMovementTypes } from '../../../../general-data/movement-types/infrastructure/datasources/effective-movement-query.js';
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
-import { legacyMysqlPool } from '../../../../../shared/infrastructure/database/legacy-mysql-pool.js';
+import { historyNumbers, readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { LegacyMysqlMovementsDataSource } from '../../../../inventories/movements/infrastructure/datasources/legacy-mysql-movements-data-source.js';
 import { readLegacySaleStock } from '../../../../sales/orders/infrastructure/datasources/sales-order-inventory-stock.js';
 import type {
@@ -26,7 +26,7 @@ interface HistoricalHeaderRow extends RowDataPacket {
   configuredType: number;
 }
 
-interface HistoricalLineRow extends RowDataPacket {
+interface HistoricalLineRow {
   id: number;
   orderLine: number | null;
   orderId: number | null;
@@ -79,31 +79,31 @@ export class MysqlHistoricalReceptionCancellationSource implements HistoricalRec
   }
 
   async read(receiptId: number): Promise<ReceiptCancellationSource | null> {
-    const [legacy, movement, [headers], [lines]] = await Promise.all([
+    const [legacy, movement, [headers], nativeLines] = await Promise.all([
       this.receptions.findById(receiptId),
       this.movements.findById(receiptId),
       // Adaptada de MRECEP/25–26, /111 y /136–138. Comprueba la configuración actual del flujo.
       queryEffectiveMovementTypes<HistoricalHeaderRow[]>(
-        `SELECT d.DMONEDA AS currency,d.DTIPOC AS exchangeRate,d.DESCXC AS payableFlag,d.DESFACT AS receivedFlag,
-           d.DOTROSTXT='IMPORT' AS importExpense,
+        `SELECT d.DMONEDA AS currency,d.DTIPOC AS "exchangeRate",d.DESCXC AS "payableFlag",d.DESFACT AS "receivedFlag",
+           d.DOTROSTXT='IMPORT' AS "importExpense",
            EXISTS(SELECT 1 FROM FCAJAS WHERE CAJRECEPCION=d.DNUM) AS boxes,
-           EXISTS(SELECT 1 FROM FAX WHERE DSEQ=d.DSEQ AND ATIPMV='PP') AS hasPayments,
-           EXISTS(SELECT 1 FROM FAX WHERE DSEQ=d.DSEQ AND ATIPMV='K') AS hasCancellation,
-           SUBSTRING(c.CIACOMPORTA,37,1)='1' AS multiWarehouse,SUBSTRING(c.CIACOMPORTA,78,1)='1' AS cancellationPolicy,
-           SUBSTRING(c.CIAPLUGS,4,1)='X' AND c.CIAPOLIZACONT='3' AS accountingActive,
+           EXISTS(SELECT 1 FROM FAX WHERE DSEQ=d.DSEQ AND ATIPMV='PP') AS "hasPayments",
+           EXISTS(SELECT 1 FROM FAX WHERE DSEQ=d.DSEQ AND ATIPMV='K') AS "hasCancellation",
+           SUBSTRING(c.CIACOMPORTA,37,1)='1' AS "multiWarehouse",SUBSTRING(c.CIACOMPORTA,78,1)='1' AS "cancellationPolicy",
+           SUBSTRING(c.CIAPLUGS,4,1)='X' AND c.CIAPOLIZACONT='3' AS "accountingActive",
            EXISTS(SELECT 1 FROM {{FTIPMV}} m WHERE m.TIMULTICIA=1 AND m.TIMODULO=7 AND m.TICLA='RA'
-             AND m.TIAFINV=1 AND m.TIAFCXC=1 AND m.TIAFVTS=1) AS configuredType
+             AND m.TIAFINV=1 AND m.TIAFCXC=1 AND m.TIAFVTS=1) AS "configuredType"
          FROM FDOC d JOIN FCIA c ON c.CIASEQ=d.DMULTICIA AND c.CIAALIAS='TUVANSA'
          WHERE d.DSEQ=? AND d.DMULTICIA=1 AND d.DEST=0`, [receiptId],
-        { company: 1, modules: [7], codes: ['RA'] },
+        { company: 1, modules: [7], codes: ['RA'] }, true,
       ),
       // Adaptada del vínculo FDOC.DREFER → FPENC y FAXINV.AIPED → FPLIN.PLSEQ de MRECEP/25.
-      legacyMysqlPool.execute<HistoricalLineRow[]>(
-        `SELECT a.AISEQ AS id,a.AIPED AS orderLine,o.PESEQ AS orderId,o.PENUM AS orderNumber,o.PRVSEQ AS supplierId,
-           p.ISEQ AS orderedProduct,a.ISEQ AS productId,a.AITIPMV AS type,a.AIALMACEN AS warehouse,
-           i.ITIPO AS productType,i.INOCAPAS AS noLayers,i.IUM AS baseUnit,a.AIUNIDAD AS movementUnit,
-           p.PLUNIDAD AS orderedUnit,p.PLFACTOR AS factor,a.AICANT AS quantity,a.AICANTF AS orderedQuantity,
-           p.PLSURT AS shipped,p.PLASIGNADO AS assigned,o.PEPZASSURT AS receivedPieces
+      readHistory<HistoricalLineRow>(
+        `SELECT a.AISEQ AS id,a.AIPED AS "orderLine",o.PESEQ AS "orderId",o.PENUM AS "orderNumber",o.PRVSEQ AS "supplierId",
+           p.ISEQ AS "orderedProduct",a.ISEQ AS "productId",a.AITIPMV AS type,a.AIALMACEN AS warehouse,
+           i.ITIPO AS "productType",i.INOCAPAS AS "noLayers",i.IUM AS "baseUnit",a.AIUNIDAD AS "movementUnit",
+           p.PLUNIDAD AS "orderedUnit",p.PLFACTOR AS factor,a.AICANT AS quantity,a.AICANTF AS "orderedQuantity",
+           p.PLSURT AS shipped,p.PLASIGNADO AS assigned,o.PEPZASSURT AS "receivedPieces"
          FROM FAXINV a
          JOIN FDOC d ON d.DSEQ=a.DSEQ AND d.DMULTICIA=1 AND d.DEST=0
          LEFT JOIN FPLIN p ON p.PLSEQ=a.AIPED
@@ -112,8 +112,15 @@ export class MysqlHistoricalReceptionCancellationSource implements HistoricalRec
          WHERE a.DSEQ=? ORDER BY a.AISEQ`, [receiptId],
       ),
     ]);
-    const header = headers[0];
-    if (!legacy || !movement || !header) return null;
+    if (!legacy || !movement || !headers[0]) return null;
+    const header = historyNumbers(headers[0], [
+      'currency', 'exchangeRate', 'payableFlag', 'receivedFlag', 'importExpense', 'boxes', 'hasPayments',
+      'hasCancellation', 'multiWarehouse', 'cancellationPolicy', 'accountingActive', 'configuredType',
+    ], { preserveNull: true });
+    const lines = nativeLines.map(row => historyNumbers(row, [
+      'id', 'orderLine', 'orderId', 'supplierId', 'orderedProduct', 'productId', 'productType', 'noLayers',
+      'factor', 'quantity', 'orderedQuantity', 'shipped', 'assigned', 'receivedPieces',
+    ], { preserveNull: true }));
     const receipt = legacy.toPrimitives();
     const order = lineEffects(lines, movement, receipt.orderNumber, receipt.supplier.id);
     let reason: string | null = null;

@@ -10,7 +10,7 @@ const responseSchema = z.object({
 });
 
 export class FacturandolaClientFiscalVerification implements ClientFiscalVerificationProvider {
-  readonly sandbox = 'facturandola';
+  readonly mode = 'facturandola-sandbox';
 
   constructor(private readonly fetcher: typeof fetch = fetch) {}
 

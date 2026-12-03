@@ -18,6 +18,12 @@ La consulta es informativa y no modifica la ficha ni el marcador CLICFDI4CS.
   CFDI40161, el modal informa que el uso G03 de la prueba es incompatible.
   [Documentación de Factura Digital](https://www.facturadigital.com.mx/docs/validador#datos-fiscales-de-un-receptor)
 
+- `FACTURA_DIGITAL_PRODUCTION_API_KEY` selecciona Factura Digital Producción y tiene
+  prioridad sobre las opciones de sandbox. Usa `GET https://app.facturadigital.com.mx/api/v5/validator/fiscalinfo`
+  y autentica con la llave vigente de producción. Antes de activar, consulta
+  `GET /api/v5/validator/balance` en ese dominio para confirmar créditos del módulo Validador.
+  [Llave y ambientes de Factura Digital](https://www.facturadigital.com.mx/docs/autenticacion)
+
 La consulta se configura independientemente de las claves y los folios de timbrado
 de Facturama. Sustituye a `FACTURAMA_SANDBOX_CLIENT_VALIDATION`, cuyo validador
 está limitado al RFC de ejemplo en ese ambiente.
@@ -29,11 +35,12 @@ La ruta es `/api/accounts-receivable/clients/:clientId/actions/fiscal-verificati
 
 | Operación | Resultado |
 |---|---|
-| GET | `data: { values, version, issues, verificationAvailable, sandbox }`. Carga la ficha efectiva. `sandbox` identifica el servicio o es `null`. |
+| GET | `data: { values, version, issues, verificationAvailable, verificationMode, sandbox }`. Carga la ficha efectiva. `verificationMode` identifica el proveedor y su ambiente. `sandbox` conserva el indicador de compatibilidad para integraciones existentes. |
 | POST `{ expectedVersion }` | `data: { version, fields }`. Cada campo indica `true`, `false` o `null` si quedó sin cotejar. |
 | Conflicto | 409 `FISCAL_DATA_CHANGED`. Recargar y revisar los datos vigentes. |
 | Datos incompletos | 422 `FISCAL_DATA_INVALID`. La vista previa señala los campos requeridos por el proveedor activo. |
 | Régimen incompatible con la prueba | 422 `FISCAL_PROVIDER_UNSUPPORTED_REGIME`. |
+| Saldo de validador agotado | 503 `FISCAL_PROVIDER_NO_CREDITS`. |
 | Consulta deshabilitada o fallida | 501 cuando falta configuración, 503 por indisponibilidad y 502 por respuesta inválida. |
 
 El servidor comprueba los permisos y la versión de la ficha antes y después de

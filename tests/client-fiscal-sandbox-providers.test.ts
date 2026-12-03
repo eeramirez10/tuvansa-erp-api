@@ -30,7 +30,7 @@ it('distingue indisponibilidad, RFC ajeno, lista vacía y estado no reconocido',
 
 it('coteja los cuatro campos con Factura Digital y conserva el código postal como texto', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ code: 200, short: 'OK' }));
-  const adapter = new FacturaDigitalClientFiscalVerification('qa-key', fetcher);
+  const adapter = new FacturaDigitalClientFiscalVerification('qa-key', 'sandbox', fetcher);
   await expect(adapter.verify(values)).resolves.toEqual({
     status: 'checked', fields: { taxId: true, name: true, postalCode: true, fiscalRegime: true },
   });
@@ -41,11 +41,20 @@ it('coteja los cuatro campos con Factura Digital y conserva el código postal co
     } }));
 });
 
+it('usa exclusivamente el endpoint de producción con su llave y distingue el saldo agotado', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ code: '601' }, { status: 400 }));
+  const adapter = new FacturaDigitalClientFiscalVerification('qa-production', 'production', fetcher);
+  expect(adapter.mode).toBe('factura-digital-production');
+  await expect(adapter.verify(values)).resolves.toEqual({ status: 'unavailable', reason: 'no-credits' });
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith('https://app.facturadigital.com.mx/api/v5/validator/fiscalinfo',
+    expect.objectContaining({ redirect: 'error', headers: expect.objectContaining({ 'X-Api-Key': 'qa-production' }) }));
+});
+
 it('distingue una discrepancia fiscal de una incompatibilidad del uso G03', async () => {
   const fetcher = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ code: 400, short: 'Wrong Data', sat_code: 'CFDI40145' }, { status: 400 }))
     .mockResolvedValueOnce(Response.json({ code: 400, short: 'Wrong Data', sat_code: 'CFDI40161' }));
-  const adapter = new FacturaDigitalClientFiscalVerification('qa-key', fetcher);
+  const adapter = new FacturaDigitalClientFiscalVerification('qa-key', 'sandbox', fetcher);
   await expect(adapter.verify(values)).resolves.toEqual({
     status: 'checked', fields: { taxId: null, name: false, postalCode: null, fiscalRegime: null },
   });

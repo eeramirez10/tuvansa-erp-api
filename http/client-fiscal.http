@@ -28,7 +28,7 @@ Content-Type: application/json
 GET {{baseUrl}}/accounts-receivable/clients/{{clientId}}/actions/fiscal-verification/verify
 Cookie: {{webSessionCookie}}
 
-### Cotejar los campos admitidos por el sandbox seleccionado
+### Cotejar los campos admitidos por el proveedor configurado
 POST {{baseUrl}}/accounts-receivable/clients/{{clientId}}/actions/fiscal-verification/verify
 Cookie: {{webSessionCookie}}
 Origin: {{webOrigin}}

@@ -36,7 +36,7 @@ export class ClientFiscalUseCases {
   async get(clientId: number) {
     const data = await this.repository.find(clientId);
     if (data === null) throw new NotFoundError('Cliente');
-    return { data: { ...data, verificationAvailable: this.provider.sandbox !== null } };
+    return { data: { ...data, verificationAvailable: this.provider.mode !== null } };
   }
 
   async save(clientId: number, input: SaveClientFiscal) {
@@ -47,7 +47,7 @@ export class ClientFiscalUseCases {
     }
     if (result.status !== 'saved') throw new Error('Unexpected fiscal save result');
     return {
-      data: { ...result.data, verificationAvailable: this.provider.sandbox !== null },
+      data: { ...result.data, verificationAvailable: this.provider.mode !== null },
       message: 'Datos guardados. Verificación pendiente en PROSCAI.',
     };
   }
@@ -56,7 +56,8 @@ export class ClientFiscalUseCases {
     const fiscal = await this.readEffectiveFiscal(clientId);
     if (!fiscal) return null;
     const { values: { taxId, name, postalCode, fiscalRegime } } = fiscal;
-    const version = createHash('sha256').update(JSON.stringify([clientId, taxId, name, postalCode, fiscalRegime])).digest('hex');
+    const version = createHash('sha256')
+      .update(JSON.stringify([clientId, taxId, name, postalCode, fiscalRegime, this.provider.mode])).digest('hex');
     return { values: fiscal.values, version };
   }
 
@@ -66,9 +67,11 @@ export class ClientFiscalUseCases {
     return {
       data: {
         ...snapshot,
-        issues: fiscalIssues(snapshot.values, this.provider.sandbox === 'facturandola'),
-        sandbox: this.provider.sandbox,
-        verificationAvailable: this.provider.sandbox !== null,
+        issues: fiscalIssues(snapshot.values, this.provider.mode === 'facturandola-sandbox'),
+        verificationMode: this.provider.mode,
+        sandbox: this.provider.mode === 'facturandola-sandbox' ? 'facturandola'
+          : this.provider.mode === 'factura-digital-sandbox' ? 'factura-digital' : null,
+        verificationAvailable: this.provider.mode !== null,
       },
     };
   }
@@ -83,7 +86,13 @@ export class ClientFiscalUseCases {
       throw new ApplicationError('Corrige los datos fiscales señalados en la ficha del cliente.', 'FISCAL_DATA_INVALID', 422);
     }
     const result = await this.provider.verify(original.values).catch(() => { throw unavailable(); });
-    if (result.status === 'unavailable') throw unavailable();
+    if (result.status === 'unavailable') {
+      if (result.reason === 'no-credits') {
+        throw new ApplicationError('Factura Digital no tiene créditos disponibles del módulo Validador.',
+          'FISCAL_PROVIDER_NO_CREDITS', 503);
+      }
+      throw unavailable();
+    }
     if (result.status === 'unsupported-regime') {
       throw new ApplicationError('Factura Digital no puede cotejar este régimen con el uso G03 de su prueba (CFDI40161).',
         'FISCAL_PROVIDER_UNSUPPORTED_REGIME', 422);

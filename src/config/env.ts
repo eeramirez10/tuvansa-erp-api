@@ -64,6 +64,7 @@ const envSchema = z.object({
   QA_MOVEMENT_TYPE_REMOVAL: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   FACTURANDOLA_SANDBOX_CLIENT_VALIDATION: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   FACTURA_DIGITAL_SANDBOX_API_KEY: z.string().trim().default(''),
+  FACTURA_DIGITAL_PRODUCTION_API_KEY: z.string().trim().default(''),
   FACTURAMA_SANDBOX_INVOICES: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   FACTURAMA_SANDBOX_USER: z.string().trim().default(''),
   FACTURAMA_SANDBOX_PASSWORD: z.string().default(''),

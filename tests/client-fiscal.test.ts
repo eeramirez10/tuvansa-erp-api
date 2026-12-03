@@ -104,7 +104,7 @@ describe('Consulta fiscal previa', () => {
 
   it('carga la ficha efectiva sin llamar al proveedor y valida los datos de la ficha', async () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>().mockResolvedValue(checked);
-    const { app, db, row } = fixture({ sandbox: 'factura-digital', verify });
+    const { app, db, row } = fixture({ mode: 'factura-digital-sandbox', verify });
     const preview = await request(app).get(path).expect(200);
     const { values, version, issues, verificationAvailable } = preview.body.data;
     expect(verificationAvailable).toBe(true);
@@ -128,7 +128,7 @@ describe('Consulta fiscal previa', () => {
 
   it('rechaza valores aportados por el navegador y datos incompletos antes de consultar', async () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>();
-    const { app, row } = fixture({ sandbox: 'factura-digital', verify });
+    const { app, row } = fixture({ mode: 'factura-digital-sandbox', verify });
     row.CLICP = '1000';
     const preview = await request(app).get(path).expect(200);
     expect(preview.body.data.issues).toEqual({ postalCode: expect.any(String) });
@@ -143,17 +143,17 @@ describe('Consulta fiscal previa', () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>().mockResolvedValue({
       status: 'checked', fields: { taxId: true, name: null, postalCode: null, fiscalRegime: null },
     });
-    const { app, row } = fixture({ sandbox: 'facturandola', verify });
+    const { app, row } = fixture({ mode: 'facturandola-sandbox', verify });
     row.CLICP = '';
     const { body: { data } } = await request(app).get(path).expect(200);
-    expect(data).toMatchObject({ sandbox: 'facturandola', issues: {} });
+    expect(data).toMatchObject({ sandbox: 'facturandola', verificationMode: 'facturandola-sandbox', issues: {} });
     await request(app).post(path).send({ expectedVersion: data.version }).expect(200);
     expect(verify).toHaveBeenCalledOnce();
   });
 
   it('detecta datos obsoletos antes de consultar al proveedor', async () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>();
-    const { app, row } = fixture({ sandbox: 'factura-digital', verify });
+    const { app, row } = fixture({ mode: 'factura-digital-sandbox', verify });
     const preview = await request(app).get(path).expect(200);
     row.CLINOM = 'EDITADO';
     await request(app).post(path).send({ expectedVersion: preview.body.data.version }).expect(409);
@@ -162,7 +162,7 @@ describe('Consulta fiscal previa', () => {
 
   it('descarta el resultado si el cliente cambió mientras respondía el proveedor', async () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>();
-    const { app, row } = fixture({ sandbox: 'factura-digital', verify });
+    const { app, row } = fixture({ mode: 'factura-digital-sandbox', verify });
     const preview = await request(app).get(path).expect(200);
     verify.mockImplementation(async () => { row.CLINOM = 'EDITADO DURANTE CONSULTA'; return checked; });
     const response = await request(app).post(path).send({ expectedVersion: preview.body.data.version }).expect(409);
@@ -173,18 +173,21 @@ describe('Consulta fiscal previa', () => {
   it('sanea errores de red y respuestas mal formadas', async () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>()
       .mockRejectedValueOnce(new Error('private transport detail'))
-      .mockResolvedValueOnce({ status: 'invalid-response' });
-    const { app } = fixture({ sandbox: 'factura-digital', verify });
+      .mockResolvedValueOnce({ status: 'invalid-response' })
+      .mockResolvedValueOnce({ status: 'unavailable', reason: 'no-credits' });
+    const { app } = fixture({ mode: 'factura-digital-sandbox', verify });
     const { body } = await request(app).get(path).expect(200);
     const input = { expectedVersion: body.data.version };
     const result = await request(app).post(path).send(input).expect(503);
     expect(JSON.stringify(result.body)).not.toContain('private transport detail');
     await request(app).post(path).send(input).expect(502);
+    const exhausted = await request(app).post(path).send(input).expect(503);
+    expect(exhausted.body.error.code).toBe('FISCAL_PROVIDER_NO_CREDITS');
   });
 
   it('mantiene la sesión, el origen y el alcance de clientes en las dos rutas', async () => {
     const verify = vi.fn<ClientFiscalVerificationProvider['verify']>().mockResolvedValue(checked);
-    const { router } = fixture({ sandbox: 'factura-digital', verify });
+    const { router } = fixture({ mode: 'factura-digital-sandbox', verify });
     const token = 'a'.repeat(43);
     const cookie = `${cookieName}=${token}`;
     const app = express().use(express.json()).use('/api', postgresWriteBoundary,

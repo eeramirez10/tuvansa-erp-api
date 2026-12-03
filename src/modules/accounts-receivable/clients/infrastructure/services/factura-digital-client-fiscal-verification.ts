@@ -2,7 +2,18 @@ import { z } from 'zod';
 import type { FiscalValues } from '../../domain/entities/client-fiscal.js';
 import type { ClientFiscalVerificationProvider, FiscalProviderResult } from '../../domain/services/client-fiscal-verification-provider.js';
 
-const responseSchema = z.object({ code: z.number(), short: z.string(), sat_code: z.string().optional() });
+type FacturaDigitalEnvironment = 'sandbox' | 'production';
+
+const endpoint = {
+  sandbox: 'https://sandbox-app.facturadigital.com.mx/api/v5/validator/fiscalinfo',
+  production: 'https://app.facturadigital.com.mx/api/v5/validator/fiscalinfo',
+};
+
+const responseSchema = z.object({
+  code: z.union([z.number(), z.string().regex(/^\d{3}$/).transform(Number)]),
+  short: z.string().optional(),
+  sat_code: z.string().optional(),
+});
 const mismatches: Readonly<Partial<Record<string, keyof FiscalValues>>> = {
   CFDI40143: 'taxId',
   CFDI40144: 'name',
@@ -15,12 +26,18 @@ const mismatches: Readonly<Partial<Record<string, keyof FiscalValues>>> = {
 };
 
 export class FacturaDigitalClientFiscalVerification implements ClientFiscalVerificationProvider {
-  readonly sandbox = 'factura-digital';
+  readonly mode: 'factura-digital-sandbox' | 'factura-digital-production';
 
-  constructor(private readonly apiKey: string, private readonly fetcher: typeof fetch = fetch) {}
+  constructor(
+    private readonly apiKey: string,
+    private readonly environment: FacturaDigitalEnvironment,
+    private readonly fetcher: typeof fetch = fetch,
+  ) {
+    this.mode = `factura-digital-${environment}`;
+  }
 
   async verify(values: Readonly<FiscalValues>): Promise<FiscalProviderResult> {
-    const response = await this.fetcher('https://sandbox-app.facturadigital.com.mx/api/v5/validator/fiscalinfo', {
+    const response = await this.fetcher(endpoint[this.environment], {
       redirect: 'error',
       signal: AbortSignal.timeout(62_000),
       headers: {
@@ -39,6 +56,8 @@ export class FacturaDigitalClientFiscalVerification implements ClientFiscalVerif
     const parsed = responseSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) return { status: 'invalid-response' };
     const { code, short, sat_code: satCode } = parsed.data;
+    if (response.status === 400 && code === 601) return { status: 'unavailable', reason: 'no-credits' };
+    if (response.status === 400 && code === 501) return { status: 'unavailable', reason: 'temporary' };
     if (response.ok && code === 200 && short === 'OK') {
       return { status: 'checked', fields: { taxId: true, name: true, postalCode: true, fiscalRegime: true } };
     }

@@ -2,7 +2,7 @@ import { ApplicationError } from '../../../../../shared/domain/errors/applicatio
 import { ConflictError } from '../../../../../shared/domain/errors/conflict-error.js';
 import { NotFoundError } from '../../../../../shared/domain/errors/not-found-error.js';
 import type {
-  SandboxInvoiceStampStore, SandboxStampDraft, SandboxStampEntry, SandboxStampResult, SandboxStampReview, SandboxStampView,
+  SandboxInvoiceStampStore, SandboxStampDraft, SandboxStampEntry, SandboxStampProvider, SandboxStampResult, SandboxStampReview, SandboxStampView,
 } from '../../domain/datasources/sandbox-invoice-stamp.js';
 import { invoiceFolioParts, isLocalSalesRemissionId, type InvoiceProps } from '../../domain/entities/invoice.js';
 
@@ -13,10 +13,10 @@ const eligible = (invoice: InvoiceProps) => isLocalSalesRemissionId(invoice.id) 
   && invoice.cfdStatus === '1' && !invoice.folio && !invoice.canceled;
 
 function view(entry: SandboxStampEntry, enabled = true): SandboxStampView {
-  const { state, providerId, uuid, issuedAt, reason, canRetry } = entry;
+  const { state, provider, providerId, uuid, issuedAt, reason, canRetry } = entry;
   return {
     state: state === 'sending' && canRetry ? 'uncertain' : state,
-    canSubmit: enabled && canRetry, providerId, uuid, issuedAt, reason,
+    canSubmit: enabled && canRetry, provider, providerId, uuid, issuedAt, reason,
   };
 }
 
@@ -28,6 +28,7 @@ export class SealSandboxInvoice {
     private readonly submit: (payload: unknown) => Promise<SubmitResult>,
     private readonly allowsInvoice: (invoice: InvoiceProps) => boolean = () => true,
     private readonly allowsArchive: (invoice: InvoiceProps) => boolean = allowsInvoice,
+    private readonly providerFor: (invoice: InvoiceProps) => SandboxStampProvider = () => 'facturama',
   ) {}
 
   async inspect(invoice: InvoiceProps): Promise<SandboxStampView | undefined> {
@@ -35,12 +36,13 @@ export class SealSandboxInvoice {
     const enabled = this.allowsInvoice(invoice);
     if (!enabled && !this.allowsArchive(invoice)) return undefined;
     const saved = await this.store.find(invoice.id);
-    if (saved) return view(saved, enabled);
+    if (saved) return view(saved, enabled && saved.provider === this.providerFor(invoice));
     if (!enabled) return undefined;
     const draft = await this.draft(invoice);
+    const provider = this.providerFor(invoice);
     return 'reason' in draft
-      ? { ...blank, state: 'blocked', canSubmit: false, reason: draft.reason }
-      : { ...blank, state: 'ready', canSubmit: true, reason: null, preview: draft.preview };
+      ? { ...blank, provider, state: 'blocked', canSubmit: false, reason: draft.reason }
+      : { ...blank, provider, state: 'ready', canSubmit: true, reason: null, preview: draft.preview };
   }
 
   private async invoice(id: number, allowed: (invoice: InvoiceProps) => boolean) {
@@ -53,6 +55,9 @@ export class SealSandboxInvoice {
     const invoice = await this.invoice(id, this.allowsInvoice);
     const old = await this.store.find(id);
     if (old?.state === 'stamped' || old?.state === 'rejected') return view(old);
+    if (old && old.provider !== this.providerFor(invoice)) {
+      throw new ConflictError('Consulta el envío con el proveedor de timbrado original.', 'SANDBOX_STAMP_PROVIDER_CHANGED');
+    }
     let body: object | null = null;
     if (!old) {
       if (!review) throw new ApplicationError('Revisa los datos y elige el Uso de CFDI.', 'SANDBOX_STAMP_REVIEW_REQUIRED', 422);

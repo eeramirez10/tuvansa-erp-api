@@ -26,11 +26,11 @@ function actor(res: Response, administratorOnly: boolean) {
 export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice, administratorOnly = false): Router {
   const router = Router();
   const configured = () => {
-    if (!service) throw new ApplicationError('El timbrado Facturama de prueba está deshabilitado.', 'SANDBOX_STAMP_DISABLED', 503);
+    if (!service) throw new ApplicationError('El timbrado de prueba está deshabilitado.', 'SANDBOX_STAMP_DISABLED', 503);
     return service;
   };
 
-  router.post('/:invoiceId/actions/seal/facturama', async (req, res) => {
+  router.post(['/:invoiceId/actions/seal/sandbox', '/:invoiceId/actions/seal/facturama'], async (req, res) => {
     const user = actor(res, administratorOnly);
     requireSessionOrigin(req);
     const { invoiceId } = params.parse(req.params);
@@ -38,7 +38,7 @@ export function createSandboxInvoiceSealRouter(service?: SealSandboxInvoice, adm
     res.set('Cache-Control', 'no-store').json({ data: await configured().execute(invoiceId, user.id, review) });
   });
 
-  router.get('/:invoiceId/actions/seal/facturama/xml', async (req, res) => {
+  router.get(['/:invoiceId/actions/seal/sandbox/xml', '/:invoiceId/actions/seal/facturama/xml'], async (req, res) => {
     actor(res, administratorOnly);
     const { invoiceId } = params.parse(req.params);
     const file = await configured().download(invoiceId);

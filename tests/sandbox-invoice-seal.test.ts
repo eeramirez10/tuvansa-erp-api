@@ -55,6 +55,12 @@ it('persists the request before sending, keeps it on retry, and archives exactly
     await expect(seal.execute(invoice.id, 'other-user')).rejects.toMatchObject({ code: 'SANDBOX_STAMP_IN_PROGRESS' });
     loseResponse();
     await expect(send).resolves.toMatchObject({ state: 'uncertain', canSubmit: true });
+    const switched = new SealSandboxInvoice(async () => invoice, draft, store, submit,
+      () => true, () => true, () => 'factura-digital');
+    await expect(switched.inspect(invoice)).resolves.toMatchObject({
+      provider: 'facturama', state: 'uncertain', canSubmit: false,
+    });
+    await expect(switched.execute(invoice.id, 'other-user')).rejects.toMatchObject({ code: 'SANDBOX_STAMP_PROVIDER_CHANGED' });
     await expect(seal.execute(invoice.id, 'other-user')).resolves.toMatchObject({
       state: 'stamped', uuid: stamped.uuid, providerId: stamped.id, canSubmit: false,
     });

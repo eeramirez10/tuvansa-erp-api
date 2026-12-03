@@ -20,7 +20,7 @@ const fiscalParty = z.strictObject({
   Name: z.string().trim().min(1),
   FiscalRegime: z.string().regex(/^\d{3}$/),
 });
-export const facturamaIncome = z.strictObject({
+export const sandboxIncome = z.strictObject({
   NameId: z.literal('1'),
   CfdiType: z.literal('I'),
   Currency: z.literal('MXN'),
@@ -31,7 +31,7 @@ export const facturamaIncome = z.strictObject({
   Exportation: z.literal('01'),
   PaymentMethod: z.enum(['PUE', 'PPD']),
   PaymentForm: z.string().regex(/^\d{2}$/),
-  Issuer: fiscalParty.extend({ Rfc: z.literal(facturamaSandboxIssuerRfc) }),
+  Issuer: fiscalParty.partial({ Name: true }),
   Receiver: fiscalParty.extend({ CfdiUse: z.string().regex(/^[A-Z]{1,2}\d{2}$/), TaxZipCode: z.string().regex(/^\d{5}$/) }),
   Items: z.array(z.strictObject({
     ProductCode: z.string().regex(/^\d{8}$/),
@@ -49,7 +49,11 @@ export const facturamaIncome = z.strictObject({
     Total: amount,
   })).min(1),
 });
+export const facturamaIncome = sandboxIncome.extend({
+  Issuer: fiscalParty.extend({ Rfc: z.literal(facturamaSandboxIssuerRfc) }),
+});
 export type FacturamaIncome = z.infer<typeof facturamaIncome>;
+type SandboxIncome = z.infer<typeof sandboxIncome>;
 
 const status = z.enum(['active', 'pending', 'cancel', 'canceled'])
   .transform(value => value === 'cancel' ? 'canceled' : value);
@@ -74,7 +78,7 @@ function numberMatches(value: string | undefined, expected: number, digits = 6) 
 }
 
 type XmlField = (name: string) => string | undefined;
-type CfdiItem = FacturamaIncome['Items'][number];
+type CfdiItem = SandboxIncome['Items'][number];
 function matchesConcept(field: XmlField, item: CfdiItem) {
   return field('ClaveProdServ') === item.ProductCode && field('NoIdentificacion') === item.IdentificationNumber
     && field('ClaveUnidad') === item.UnitCode && xmlText(field('Descripcion')) === xmlText(item.Description)
@@ -110,8 +114,8 @@ function rejectionReason(error: unknown) {
   return reason ? `Facturama rechazó la solicitud. ${reason}` : undefined;
 }
 
-function verifyXml(xml: Buffer, expectedUuid: string, input: FacturamaIncome) {
-  if (fiscalUuid(xml) !== expectedUuid) throw new FacturamaSandboxError('El XML y el UUID devueltos por Facturama no coinciden.');
+export function verifySandboxIncomeXml(xml: Buffer, expectedUuid: string, input: SandboxIncome, checkIssuerDetails = false) {
+  if (fiscalUuid(xml) !== expectedUuid) throw new FacturamaSandboxError('El XML y el UUID devueltos por el proveedor no coinciden.');
   const namespace = 'http://www.sat.gob.mx/cfd/4';
   const parser = new SaxesParser({ xmlns: true });
   const path: string[] = [];
@@ -145,7 +149,13 @@ function verifyXml(xml: Buffer, expectedUuid: string, input: FacturamaIncome) {
         headerMatches &&= numberMatches(field('SubTotal'), subtotal, 2) && numberMatches(field('Descuento') ?? '0', discount, 2);
       }
     }
-    if (depth === 2 && tag.local === 'Emisor') issuerMatches = field('Rfc') === input.Issuer.Rfc;
+    if (checkIssuerDetails && depth === 1 && tag.local === 'Comprobante') {
+      headerMatches &&= field('LugarExpedicion') === input.ExpeditionPlace && field('Exportacion') === input.Exportation;
+    }
+    if (depth === 2 && tag.local === 'Emisor') {
+      issuerMatches = field('Rfc') === input.Issuer.Rfc
+        && (!checkIssuerDetails || field('RegimenFiscal') === input.Issuer.FiscalRegime);
+    }
     if (depth === 2 && tag.local === 'Receptor') {
       receiverMatches = field('Rfc') === input.Receiver.Rfc && (!reviewed || (
         xmlText(field('Nombre')) === xmlText(input.Receiver.Name)
@@ -273,7 +283,7 @@ export class FacturamaSandbox {
       throw new FacturamaSandboxError('La consulta por folio de Facturama devolvió un resultado ambiguo.');
     }
     const xml = await this.downloadXml(match.Id, match.Uuid);
-    const certifierRfc = verifyXml(xml, match.Uuid, input);
+    const certifierRfc = verifySandboxIncomeXml(xml, match.Uuid, input);
     return { id: match.Id, uuid: match.Uuid, status: match.Status, xml, certifierRfc };
   }
 
@@ -286,7 +296,7 @@ export class FacturamaSandbox {
       const response = await this.request(cfdiV4, 'POST', 'el timbrado', body);
       const result = await this.json(response, stampResponse);
       const xml = Buffer.from(result.XmlBase64, 'base64');
-      const certifierRfc = verifyXml(xml, result.TaxStamp.Uuid, body);
+      const certifierRfc = verifySandboxIncomeXml(xml, result.TaxStamp.Uuid, body);
       return { id: result.Id, uuid: result.TaxStamp.Uuid, status: 'active' as const, xml, certifierRfc, recovered: false };
     } catch (error) {
       if (!(error instanceof FacturamaSandboxError) || (!error.uncertain && error.httpStatus !== 400)) throw error;

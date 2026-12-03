@@ -1,3 +1,5 @@
+export type SandboxStampProvider = 'facturama' | 'factura-digital';
+
 export interface SandboxStampResult {
   id: string;
   uuid: string;
@@ -29,6 +31,7 @@ export interface SandboxStampReview {
 }
 
 export interface SandboxStampView {
+  provider: SandboxStampProvider;
   state: SandboxStampState;
   canSubmit: boolean;
   reason: string | null;
@@ -39,6 +42,7 @@ export interface SandboxStampView {
 }
 
 export interface SandboxStampEntry {
+  provider: SandboxStampProvider;
   state: 'sending' | 'uncertain' | 'rejected' | 'stamped';
   reason: string | null;
   canRetry: boolean;

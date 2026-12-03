@@ -93,14 +93,13 @@ export const createClientsModule = (): Router => {
     (id, blocked, reason) => clientsDataSource.block(id, blocked, reason),
   );
 
-  const facturaDigital = env.FACTURA_DIGITAL_PRODUCTION_API_KEY
-    ? new FacturaDigitalClientFiscalVerification(env.FACTURA_DIGITAL_PRODUCTION_API_KEY, 'production')
-    : env.FACTURA_DIGITAL_SANDBOX_API_KEY
-      ? new FacturaDigitalClientFiscalVerification(env.FACTURA_DIGITAL_SANDBOX_API_KEY, 'sandbox')
-      : null;
-  const fiscalProvider = facturaDigital ?? (env.FACTURANDOLA_SANDBOX_CLIENT_VALIDATION
-    ? new FacturandolaClientFiscalVerification()
-    : new UnconfiguredClientFiscalVerificationProvider());
+  const facturaDigitalKey = env.FACTURA_DIGITAL_ENVIRONMENT === 'production'
+    ? env.FACTURA_DIGITAL_PRODUCTION_API_KEY : env.FACTURA_DIGITAL_SANDBOX_API_KEY;
+  const fiscalProvider = env.FACTURA_DIGITAL_CLIENT_VALIDATION && facturaDigitalKey
+    ? new FacturaDigitalClientFiscalVerification(facturaDigitalKey, env.FACTURA_DIGITAL_ENVIRONMENT)
+    : env.FACTURANDOLA_SANDBOX_CLIENT_VALIDATION
+      ? new FacturandolaClientFiscalVerification()
+      : new UnconfiguredClientFiscalVerificationProvider();
   const router = createClientsRouter(controller);
   router.use('/:clientId/actions/fiscal-verification', createClientFiscalRouter(
     new ClientFiscalController(new ClientFiscalUseCases(

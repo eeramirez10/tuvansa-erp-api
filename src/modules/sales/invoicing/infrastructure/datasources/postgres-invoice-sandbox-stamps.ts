@@ -31,7 +31,8 @@ const migrations = [{ id: 'sales_facturama_sandbox_stamps', sql: `
 
 const fields = `state, reason,
   (state='uncertain' OR (state='sending' AND attempt_until<=now())) AS "canRetry",
-  provider_id AS "providerId", uuid, payload->>'Date' AS "issuedAt"`;
+  CASE WHEN payload->>'provider'='factura-digital' THEN 'factura-digital' ELSE 'facturama' END AS provider,
+  provider_id AS "providerId", uuid, COALESCE(payload->>'Date',payload->'input'->>'Date') AS "issuedAt"`;
 
 export class PostgresInvoiceSandboxStamps implements SandboxInvoiceStampStore {
   private initialization: Promise<void> | undefined;
@@ -65,10 +66,12 @@ export class PostgresInvoiceSandboxStamps implements SandboxInvoiceStampStore {
       const statement = payload ? `
         INSERT INTO tuvansa.sales_facturama_sandbox_stamps AS attempt
           (invoice_id,payload,state,actor,last_actor,attempt_token,attempt_until)
-        VALUES ($1,$4::jsonb,'sending',$2,$2,$3,now()+interval '2 minutes')
+        VALUES ($1,$4::jsonb,'sending',$2,$2,$3,now()+
+          CASE WHEN $4::jsonb->>'provider'='factura-digital' THEN interval '4 minutes' ELSE interval '2 minutes' END)
         ON CONFLICT (invoice_id) DO NOTHING RETURNING payload` : `
         UPDATE tuvansa.sales_facturama_sandbox_stamps SET
-          state='sending',reason=NULL,attempt_token=$3,attempt_until=now()+interval '2 minutes',
+          state='sending',reason=NULL,attempt_token=$3,attempt_until=now()+
+            CASE WHEN payload->>'provider'='factura-digital' THEN interval '4 minutes' ELSE interval '2 minutes' END,
           last_actor=$2,attempts=attempts+1,updated_at=now()
         WHERE invoice_id=$1 AND (state='uncertain' OR (state='sending' AND attempt_until<=now()))
         RETURNING payload`;

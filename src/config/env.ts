@@ -63,6 +63,13 @@ const envSchema = z.object({
   ERP_HISTORY_SOURCE: z.enum(['mysql', 'postgres']).default('mysql'),
   QA_MOVEMENT_TYPE_REMOVAL: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   FACTURANDOLA_SANDBOX_CLIENT_VALIDATION: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  FACTURA_DIGITAL_ENVIRONMENT: z.enum(['sandbox', 'production']).default('sandbox'),
+  FACTURA_DIGITAL_CLIENT_VALIDATION: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  FACTURA_DIGITAL_SANDBOX_INVOICES: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  FACTURA_DIGITAL_SANDBOX_PILOT_FOLIO: z.string().trim().toUpperCase().regex(/^(?:FQ[0-9]{1,13})?$/).default(''),
+  FACTURA_DIGITAL_SANDBOX_ISSUER_RFC: z.string().trim().toUpperCase().regex(/^(?:[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})?$/).default(''),
+  FACTURA_DIGITAL_SANDBOX_ISSUER_REGIME: z.string().trim().regex(/^(?:\d{3})?$/).default(''),
+  FACTURA_DIGITAL_SANDBOX_EXPEDITION_POSTAL_CODE: z.string().trim().regex(/^(?:\d{5})?$/).default(''),
   FACTURA_DIGITAL_SANDBOX_API_KEY: z.string().trim().default(''),
   FACTURA_DIGITAL_PRODUCTION_API_KEY: z.string().trim().default(''),
   FACTURAMA_SANDBOX_INVOICES: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
@@ -80,6 +87,14 @@ const envSchema = z.object({
 }).refine(({ MEXICO_WEB_SALES_TEST_FLOW, MEXICO_WEB_SALES_SERIES, NEON_DATABASE_URL }) =>
   !MEXICO_WEB_SALES_TEST_FLOW || Boolean(MEXICO_WEB_SALES_SERIES && NEON_DATABASE_URL), {
   path: ['MEXICO_WEB_SALES_TEST_FLOW'], message: 'El circuito de prueba requiere PostgreSQL y una serie de pedidos exclusiva de la web.',
+}).refine(settings => !settings.FACTURA_DIGITAL_SANDBOX_INVOICES || Boolean(
+  settings.FACTURA_DIGITAL_ENVIRONMENT === 'sandbox' && settings.FACTURA_DIGITAL_SANDBOX_API_KEY
+  && settings.FACTURA_DIGITAL_SANDBOX_ISSUER_RFC && settings.FACTURA_DIGITAL_SANDBOX_ISSUER_REGIME
+  && settings.FACTURA_DIGITAL_SANDBOX_EXPEDITION_POSTAL_CODE && settings.NEON_DATABASE_URL
+  && (settings.NODE_ENV !== 'production' || (settings.MEXICO_WEB_SALES_TEST_FLOW && settings.FACTURA_DIGITAL_SANDBOX_PILOT_FOLIO)),
+), {
+  path: ['FACTURA_DIGITAL_SANDBOX_INVOICES'],
+  message: 'El timbrado de Factura Digital requiere la llave y los datos del emisor del sandbox, PostgreSQL y el folio de prueba si el ERP está en producción.',
 }).refine(({ FACTURAMA_SANDBOX_PRODUCTION_FOLIO, FACTURAMA_SANDBOX_INVOICES, FACTURAMA_SANDBOX_USER, FACTURAMA_SANDBOX_PASSWORD,
   MEXICO_WEB_SALES_TEST_FLOW, NEON_DATABASE_URL }) => !FACTURAMA_SANDBOX_PRODUCTION_FOLIO ||
   Boolean(FACTURAMA_SANDBOX_INVOICES && FACTURAMA_SANDBOX_USER && FACTURAMA_SANDBOX_PASSWORD

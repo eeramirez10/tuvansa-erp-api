@@ -26,7 +26,7 @@ GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal
 Cookie: {{webSessionCookie}}
 
 ### Timbrar con los datos revisados y la sesión web
-POST {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama
+POST {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/sandbox
 Cookie: {{webSessionCookie}}
 Origin: {{webOrigin}}
 Content-Type: application/json
@@ -37,7 +37,7 @@ Content-Type: application/json
 }
 
 ### Consultar y reintentar un envío incierto
-POST {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama
+POST {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/sandbox
 Cookie: {{webSessionCookie}}
 Origin: {{webOrigin}}
 Content-Type: application/json
@@ -45,7 +45,7 @@ Content-Type: application/json
 {}
 
 ### Descargar el XML de sandbox desde PostgreSQL
-GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/facturama/xml
+GET {{baseUrl}}/sales/invoices/{{sandboxInvoiceId}}/actions/seal/sandbox/xml
 Cookie: {{webSessionCookie}}
 
 ### Consultar el formato y el contexto de impresión de una FEW de sandbox

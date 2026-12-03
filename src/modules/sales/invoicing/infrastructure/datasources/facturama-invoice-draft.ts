@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 import { readEffectiveClientFiscal } from '../../../../accounts-receivable/clients/infrastructure/datasources/effective-client-fiscal.js';
-import type { SandboxStampDraft } from '../../domain/datasources/sandbox-invoice-stamp.js';
+import type { SandboxStampDraft, SandboxStampProvider } from '../../domain/datasources/sandbox-invoice-stamp.js';
 import { invoiceFolioParts, type InvoiceProps } from '../../domain/entities/invoice.js';
-import { facturamaIncome, facturamaSandboxIssuerRfc, type FacturamaIncome } from '../services/facturama-sandbox.js';
+import { facturamaIncome, facturamaSandboxIssuerRfc, sandboxIncome, type FacturamaIncome } from '../services/facturama-sandbox.js';
 import { compatibleCfdiUses, validPostalCode, validProductCode, validReceiverRfc, validUnitCode } from '../services/sat-invoice-catalog.js';
 
 const mexicoClock = new Intl.DateTimeFormat('sv-SE', {
@@ -79,7 +79,14 @@ async function itemsFor(invoice: InvoiceProps, day: string) {
   return { items };
 }
 
-export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<SandboxStampDraft | { reason: string }> {
+type SandboxIssuer = { taxId: string; fiscalRegime: string; postalCode: string };
+
+export function facturamaInvoiceDraft(invoice: InvoiceProps) {
+  return invoiceSandboxDraft(invoice, 'facturama', { taxId: facturamaSandboxIssuerRfc, fiscalRegime: '601', postalCode: '42501' });
+}
+
+export async function invoiceSandboxDraft(invoice: InvoiceProps, provider: SandboxStampProvider,
+  issuer: SandboxIssuer): Promise<SandboxStampDraft | { reason: string }> {
   const folio = invoiceFolioParts(invoice.number);
   const { issuedAt, dueAt } = invoice.dates;
   const { total, freight, insurance, other, exciseTax } = invoice.totals;
@@ -89,20 +96,27 @@ export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<Sand
   }
   const date = mexicoClock.format(new Date()).replace(' ', 'T');
   const day = date.slice(0, 10);
+  if (provider === 'factura-digital' && (!validPostalCode(issuer.postalCode, day) || !compatibleCfdiUses(issuer.taxId, issuer.fiscalRegime, day)?.length)) {
+    return { reason: 'Revisa el código postal de expedición y el régimen fiscal del emisor de prueba.' };
+  }
   const customer = await receiverFor(invoice, day);
   if (customer.reason !== undefined) return { reason: customer.reason };
   const lines = await itemsFor(invoice, day);
   if (lines.reason !== undefined) return { reason: lines.reason };
+  if (provider === 'factura-digital' && lines.items.some(item => Buffer.byteLength(item.Description, 'utf8') > 999)) {
+    return { reason: 'Factura Digital Sandbox admite descripciones de partida de hasta 999 bytes.' };
+  }
   const { receiver, cfdiUses } = customer;
   const input = {
     NameId: '1', CfdiType: 'I', Currency: 'MXN',
-    Folio: folio.folio, Serie: folio.series, ExpeditionPlace: '42501', Exportation: '01',
+    Folio: folio.folio, Serie: folio.series, ExpeditionPlace: issuer.postalCode, Exportation: '01',
     PaymentMethod: 'PPD', PaymentForm: '99',
-    Issuer: { Rfc: facturamaSandboxIssuerRfc, Name: 'ESCUELA KEMPER URGATE', FiscalRegime: '601' },
+    Issuer: { Rfc: issuer.taxId, FiscalRegime: issuer.fiscalRegime,
+      ...(provider === 'facturama' && { Name: 'ESCUELA KEMPER URGATE' }) },
     Receiver: { Rfc: receiver.taxId, Name: receiver.name, FiscalRegime: receiver.fiscalRegime, TaxZipCode: receiver.postalCode },
     Items: lines.items,
   };
-  const version = createHash('sha256').update(JSON.stringify([invoice.id, invoice.customer.id, input, cfdiUses])).digest('hex');
+  const version = createHash('sha256').update(JSON.stringify([invoice.id, invoice.customer.id, provider, input, cfdiUses])).digest('hex');
   return {
     preview: {
       version, receiver, cfdiUses,
@@ -112,6 +126,9 @@ export async function facturamaInvoiceDraft(invoice: InvoiceProps): Promise<Sand
         tax: item.Taxes[0].Total, total: item.Total,
       })),
     },
-    request: cfdiUse => facturamaIncome.parse({ ...input, Date: date, Receiver: { ...input.Receiver, CfdiUse: cfdiUse } }),
+    request: cfdiUse => {
+      const request = { ...input, Date: date, Receiver: { ...input.Receiver, CfdiUse: cfdiUse } };
+      return provider === 'factura-digital' ? { provider, input: sandboxIncome.parse(request) } : facturamaIncome.parse(request);
+    },
   };
 }

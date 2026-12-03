@@ -6,7 +6,7 @@ import type { SealSandboxInvoice } from '../src/modules/sales/invoicing/applicat
 import { createSandboxInvoiceSealRouter } from '../src/modules/sales/invoicing/presentation/http/sandbox-invoice-seal-routes.js';
 import { errorHandler } from '../src/shared/infrastructure/http/error-handler.js';
 
-it('rechaza el timbrado de producci처n cuando el usuario carece de administraci처n', async () => {
+it.each(['facturama', 'sandbox'])('requiere administraci처n en producci처n para la ruta %s', async endpoint => {
   const execute = vi.fn();
   const app = express();
   const router = Router();
@@ -17,7 +17,7 @@ it('rechaza el timbrado de producci처n cuando el usuario carece de administraci�
   router.use(createSandboxInvoiceSealRouter({ execute } as unknown as SealSandboxInvoice, true));
   app.use('/invoices', router);
   app.use(errorHandler);
-  const result = await request(app).post('/invoices/7100000000000/actions/seal/facturama').send({}).expect(403);
+  const result = await request(app).post(`/invoices/7100000000000/actions/seal/${endpoint}`).send({}).expect(403);
   expect(result.body.error.code).toBe('SANDBOX_STAMP_FORBIDDEN');
   expect(execute).not.toHaveBeenCalled();
 });

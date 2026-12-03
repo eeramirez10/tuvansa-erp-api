@@ -84,7 +84,7 @@ export const postgresWriteBoundary: RequestHandler = (req, _res, next) => {
   const cancelSalesRemission = env.NEON_DATABASE_URL !== '' && req.method === 'POST' &&
     /^\/sales\/invoices\/[1-9]\d*\/actions\/cancel-remission$/.test(path);
   const sealSalesInvoice = env.NEON_DATABASE_URL !== '' && req.method === 'POST' &&
-    /^\/sales\/invoices\/[1-9]\d*\/actions\/seal\/(simulation|facturama)$/.test(path);
+    /^\/sales\/invoices\/[1-9]\d*\/actions\/seal\/(simulation|facturama|sandbox)$/.test(path);
   const createCustomerCollection = env.NEON_DATABASE_URL !== '' && req.method === 'POST' &&
     /^\/accounts-receivable\/clients\/[1-9]\d*\/collections\/[1-9]\d*$/.test(path);
   const writeClient = env.NEON_DATABASE_URL !== '' &&

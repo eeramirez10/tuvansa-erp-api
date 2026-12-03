@@ -28,8 +28,10 @@ import { PostgresInvoicePieces } from './infrastructure/datasources/postgres-inv
 import { PostgresSalesRemissionCancellations } from './infrastructure/datasources/postgres-sales-remission-cancellations.js';
 import { PostgresSalesStampingSimulations } from './infrastructure/datasources/postgres-sales-stamping-simulations.js';
 import { PostgresInvoiceSandboxStamps } from './infrastructure/datasources/postgres-invoice-sandbox-stamps.js';
-import { facturamaInvoiceDraft } from './infrastructure/datasources/facturama-invoice-draft.js';
+import { facturamaInvoiceDraft, invoiceSandboxDraft } from './infrastructure/datasources/facturama-invoice-draft.js';
 import { FacturamaSandbox, FacturamaSandboxError } from './infrastructure/services/facturama-sandbox.js';
+import { FacturaDigitalSandbox } from './infrastructure/services/factura-digital-sandbox.js';
+import type { InvoiceProps } from './domain/entities/invoice.js';
 import { PostgresSalesTicketConversions } from './infrastructure/datasources/postgres-sales-ticket-conversions.js';
 import { InvoicePanelsRepositoryImpl } from './infrastructure/repositories/invoice-panels-repository-impl.js';
 import { InvoicesRepositoryImpl } from './infrastructure/repositories/invoices-repository-impl.js';
@@ -61,8 +63,21 @@ export const createInvoicingModule = (): Router => {
   const provider = sandboxAvailable && env.FACTURAMA_SANDBOX_INVOICES &&
     env.FACTURAMA_SANDBOX_USER && env.FACTURAMA_SANDBOX_PASSWORD
     ? new FacturamaSandbox(env.FACTURAMA_SANDBOX_USER, env.FACTURAMA_SANDBOX_PASSWORD) : undefined;
-  const sandbox = sandboxAvailable ? new SealSandboxInvoice(findLocal, facturamaInvoiceDraft, new PostgresInvoiceSandboxStamps(),
+  const facturaDigital = sandboxAvailable && env.FACTURA_DIGITAL_ENVIRONMENT === 'sandbox' && env.FACTURA_DIGITAL_SANDBOX_INVOICES
+    ? new FacturaDigitalSandbox(env.FACTURA_DIGITAL_SANDBOX_API_KEY, env.FACTURA_DIGITAL_SANDBOX_ISSUER_RFC) : undefined;
+  const digitalFor = (invoice: InvoiceProps) => Boolean(facturaDigital)
+    && (!production || (invoice.movementType === 'FQ' && invoice.number === env.FACTURA_DIGITAL_SANDBOX_PILOT_FOLIO));
+  const sandbox = sandboxAvailable ? new SealSandboxInvoice(findLocal,
+    invoice => digitalFor(invoice) ? invoiceSandboxDraft(invoice, 'factura-digital', {
+      taxId: env.FACTURA_DIGITAL_SANDBOX_ISSUER_RFC,
+      fiscalRegime: env.FACTURA_DIGITAL_SANDBOX_ISSUER_REGIME,
+      postalCode: env.FACTURA_DIGITAL_SANDBOX_EXPEDITION_POSTAL_CODE,
+    }) : facturamaInvoiceDraft(invoice), new PostgresInvoiceSandboxStamps(),
     async payload => {
+      if (payload && typeof payload === 'object' && 'provider' in payload && payload.provider === 'factura-digital') {
+        return facturaDigital ? facturaDigital.issue(payload)
+          : { state: 'uncertain', reason: 'El timbrado con Factura Digital Sandbox está deshabilitado.' };
+      }
       try {
         if (!provider) return { state: 'uncertain', reason: 'El servicio de timbrado en sandbox está deshabilitado.' };
         const result = await provider.issue(payload);
@@ -75,8 +90,9 @@ export const createInvoicingModule = (): Router => {
         }
         return { state: 'uncertain', reason: 'Facturama no confirmó el resultado. Al reintentar se buscará primero el folio guardado.' };
       }
-    }, invoice => Boolean(provider) && (!production || (invoice.number === pilotFolio && invoice.movementType === 'FQ')),
-    invoice => !production || invoice.movementType === 'FQ') : undefined;
+    }, invoice => digitalFor(invoice) || (Boolean(provider) && (!production || (invoice.number === pilotFolio && invoice.movementType === 'FQ'))),
+    invoice => !production || invoice.movementType === 'FQ',
+    invoice => digitalFor(invoice) ? 'factura-digital' : 'facturama') : undefined;
   const panels = new InvoicePanelsWithSalesRemissionsDataSource(new LegacyMysqlInvoicePanelsDataSource(), stamping, pieces, conversion, sandbox);
   const panelsRepository = new InvoicePanelsRepositoryImpl(panels);
   const getPanel = new GetInvoicePanel(panelsRepository);

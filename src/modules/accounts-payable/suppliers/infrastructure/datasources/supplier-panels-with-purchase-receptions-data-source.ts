@@ -158,11 +158,21 @@ export class SupplierPanelsWithPurchaseReceptionsDataSource extends LegacyMysqlS
       };
     }
     if (result && key === 'invoices') {
-      const groupings = await readSupplierGroupingMovements({ supplierId });
+      if (!result.items.length) return result;
+      const [groupings, cancellations] = await Promise.all([
+        readSupplierGroupingMovements({ supplierId }), readHistoricalReceptionCancellations({ supplierIds: [supplierId] }),
+      ]);
       const settled = new Map(groupings.filter(({ amount }) => amount < 0).map((movement) => [movement.receiptId, movement]));
+      const canceled = new Map(cancellations.map(cancellation => [cancellation.receiptId, cancellation]));
       return { ...result, items: result.items.map((row) => {
-        const movement = settled.get(Number(row.id));
-        return movement && movement.document === row.document && (!row.paidAt || row.paidAt === '1900-12-31')
+        const receiptId = Number(row.id);
+        const hasPaidAt = Boolean(row.paidAt && row.paidAt !== '1900-12-31' && row.paidAt !== '0000-00-00');
+        const cancellation = canceled.get(receiptId);
+        if (cancellation && cancellation.number === row.document) {
+          return { ...row, amount: 0, paidAt: hasPaidAt ? row.paidAt : cancellation.result.date };
+        }
+        const movement = settled.get(receiptId);
+        return movement && movement.document === row.document && !hasPaidAt
           ? { ...row, paidAt: movement.date } : row;
       }) };
     }

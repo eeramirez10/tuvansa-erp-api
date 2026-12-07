@@ -144,7 +144,7 @@ Evidencia `ev_2ec5e78cb47890169581647b9120242185ac3ffd32710869d82410d901074581`.
 | --- | --- | --- |
 | Saldo | `/:id/balance` | `FDOC`, `DEST=0`, `DMULTICIA=1`, `DESCXC=2` |
 | Movimientos | `/:id/movements` | `FAX + FDOC`, `AMES=1`, `DEST=0`, `DMULTICIA=1` |
-| Facturas | `/:id/invoices` | `FDOC`, `DESFACT IN (2,3)`, `DEST=0` |
+| Facturas | `/:id/invoices` | `FDOC + FPRV`, `DESFACT IN (2,3)`, `DEST=0`, `DMULTICIA=1` |
 | Productos ordenados CT | `/:id/products/ordered` | `FPLIN + FINV + FPENC`, `PESPEDIDO<>5` |
 | Fill · Rate | `/:id/fill-rate` | `FPENC` por proveedor |
 | Productos cotizados | `/:id/products/quoted` | `FPLIN + FINV + FPENC`, `PESPEDIDO=5` |
@@ -157,6 +157,36 @@ Evidencia `ev_2ec5e78cb47890169581647b9120242185ac3ffd32710869d82410d901074581`.
 | W.I.P. CT | `/:id/work-in-progress` | OMNIS abrió la tabla sin emitir SQL para el caso capturado; la API lo documenta y devuelve lista vacía |
 
 Todas las rutas anteriores se montan bajo `/api/accounts-payable/suppliers`.
+
+### Facturas
+
+La consulta adaptada usa el origen indicado por `ERP_HISTORY_SOURCE`.
+En PostgreSQL lee `FDOC` y `FPRV` de `omnis_history`. Conserva el orden
+por `DSEQ`, el importe `DCANTF` y la fecha de **Pago** de `DFECHAPAGO`.
+**Retraso** corresponde a `DFECHA` menos `DFECHAPEDIDO` en días, incluso
+cuando la recepción se adelantó. El endpoint expone ese valor en
+`delayDays` y conserva `status` para el valor de `DESFACT`.
+
+En German pruebas, el proveedor 35341 mostró `RA09214` con importe cero,
+**Pago** del 7 de diciembre de 2026 y **Retraso** de 22 días tras la baja.
+La póliza pendiente se cotejó en Contabilidad. `RA09190` apareció con
+$1,196.43 y 8 días de retraso, y `RA08601` mostró −2 días. La captura
+nativa se guardó en `captures/ui/closure-rea-facturas-proveedor-20261207-casos.png`.
+
+Una baja de RA registrada en la web se proyecta sobre su fila por `DSEQ` y
+folio, con importe cero y su fecha de cierre cuando falta una fecha histórica
+de pago. El abono K y la póliza se consultan desde **Movimientos**. El
+agrupamiento de saldos sigue aportando la fecha de liquidación a su
+documento de origen cuando corresponde.
+
+Se comprobó la consulta con MySQL local y en Chrome con PostgreSQL y
+MySQL deshabilitado. En la restauración aislada se probó `RA09214` con
+los campos observados tras la baja nativa y, por separado, con una baja
+registrada por el ERP web sobre el histórico original. En ambos casos
+la respuesta fue 200 y la fila mostró importe cero, la fecha de cierre
+y 22 días de retraso. REA registró los escenarios
+`ev_df8e8e79ef513ac3557551eff84295e736dcbb146bba3a853ba0aa5435c142a0`
+y `ev_7fbfdbef2e1d4ca5aafefa5eb5f20b15b86e32cfae4522b21eeb5c9599308ec6`.
 
 ### Saldo · Agrupar documentos
 

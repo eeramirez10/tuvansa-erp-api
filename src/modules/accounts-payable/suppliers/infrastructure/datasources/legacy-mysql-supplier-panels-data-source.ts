@@ -18,12 +18,28 @@ interface IdentityRow {
   currentBalance: number;
 }
 
+interface InvoiceRow {
+  id: number;
+  company: number;
+  document: string;
+  date: string | null;
+  dueDate: string | null;
+  amount: number | null;
+  reference: string;
+  secondaryReference: string;
+  status: number;
+  paidAt: string | null;
+  orderedAt: string | null;
+}
+
 const classificationLabels = [
   'AGENTE', 'TIPO CLIENTE', 'SUCURSAL', '', '', 'TIPO', 'FLETE', 'TIPO DE PROVEEDOR', 'PROYECTO',
 ] as const;
 
 const toRecords = (rows: object[]): Array<Record<string, unknown>> =>
   rows.map((row) => ({ ...row }));
+
+const historyDay = (column: string) => usePostgresHistory() ? `LEFT(${column}, 10)` : `DATE(${column})`;
 
 export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSource {
   private async findSupplier(supplierId: number): Promise<SupplierPanelIdentity | null> {
@@ -102,6 +118,7 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
 
     const rows = key === 'balance' ? await readHistoricalSupplierBalances(supplierId)
       : key === 'movements' ? await this.readMovements(supplierId)
+      : key === 'invoices' ? await this.readInvoices(supplierId)
       : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
     const items = toRecords(rows);
     const summary = this.buildSummary(key, items);
@@ -109,9 +126,8 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
   }
 
   private async readMovements(supplierId: number) {
-    const date = usePostgresHistory() ? 'LEFT(AFECHA, 10)' : 'DATE(AFECHA)';
     const rows = await readHistory<RowDataPacket>(`
-      SELECT FAX.ASEQ AS id, FDOC.DSEQ AS "receiptId", 0 AS company, ${date} AS date, DNUM AS document,
+      SELECT FAX.ASEQ AS id, FDOC.DSEQ AS "receiptId", 0 AS company, ${historyDay('AFECHA')} AS date, DNUM AS document,
              ACANT AS amount, ATIPMV AS "movementType", AREFPAG AS "paymentReference",
              AUSEQ AS "userId", ADIFCAMBIAR AS "exchangeDifference",
              ATIPOC AS "exchangeRate", APOLIZA AS policy,
@@ -126,23 +142,29 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     ]));
   }
 
+  private async readInvoices(supplierId: number) {
+    const rows = await readHistory<InvoiceRow>(`
+      SELECT FDOC.DSEQ AS id, DMULTICIA AS company, DNUM AS document,
+             ${historyDay('DFECHA')} AS date, ${historyDay('DVENCE')} AS "dueDate", DCANTF AS amount,
+             DREFERELLOS AS reference, DREFER AS "secondaryReference", DESFACT AS status,
+             ${historyDay('DFECHAPAGO')} AS "paidAt", ${historyDay('DFECHAPEDIDO')} AS "orderedAt"
+      FROM FDOC LEFT JOIN FPRV ON FDOC.PRVSEQ = FPRV.PRVSEQ
+      WHERE FPRV.PRVSEQ = ? AND DESFACT IN (2, 3) AND DEST = 0 AND DMULTICIA = 1
+      ORDER BY FPRV.PRVSEQ, FDOC.DSEQ
+    `, [supplierId]);
+    return rows.map(row => {
+      const days = (Date.parse(row.date ?? '') - Date.parse(row.orderedAt ?? '')) / 86_400_000;
+      return { ...historyNumbers(row, ['id', 'company', 'amount', 'status'], { preserveNull: true }),
+        delayDays: Number.isFinite(days) ? days : null };
+    });
+  }
+
   private executePanelQuery(
     supplierId: number,
     supplierCode: string,
-    key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts' | 'balance' | 'movements'>,
+    key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts' | 'balance' | 'movements' | 'invoices'>,
   ): Promise<[RowDataPacket[], unknown]> {
     switch (key) {
-      case 'invoices':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FDOC.DSEQ AS id, DMULTICIA AS company, DNUM AS document,
-                 DATE(DFECHA) AS date, DATE(DVENCE) AS dueDate, DCANTF AS amount,
-                 DREFERELLOS AS reference, DREFER AS secondaryReference,
-                 DESFACT AS status, DATE(DFECHAPAGO) AS paidAt,
-                 DATE(DFECHAPEDIDO) AS orderedAt
-          FROM FDOC LEFT JOIN FPRV ON FDOC.PRVSEQ = FPRV.PRVSEQ
-          WHERE FPRV.PRVSEQ = ? AND DESFACT IN (2, 3) AND DEST = 0 AND DMULTICIA = 1
-          ORDER BY FPRV.PRVSEQ, FDOC.DSEQ
-        `, [supplierId]);
       case 'ordered-products':
         return legacyMysqlPool.execute<RowDataPacket[]>(`
           SELECT FPLIN.PLSEQ AS id, ICOD AS productCode, IDESCR AS description,

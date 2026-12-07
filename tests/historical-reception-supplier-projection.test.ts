@@ -50,6 +50,23 @@ class LegacySuppliers extends LegacyMysqlSuppliersDataSource {
 afterEach(() => vi.restoreAllMocks());
 
 describe('CxP de recepción histórica cancelada', () => {
+  it('refleja la cancelación en Facturas sólo para la recepción identificada por DSEQ y folio', async () => {
+    const original = { id: historical.receiptId, document: historical.number, amount: 100, paidAt: '1900-12-31', status: 2 };
+    const other = { ...original, id: 411, amount: 30 };
+    const native = { id: 412, document: 'RA102', amount: 0, paidAt: '2025-12-16', status: 2 };
+    const legacy = vi.spyOn(LegacyMysqlSupplierPanelsDataSource.prototype, 'findPanel');
+    legacy.mockResolvedValueOnce({ supplier, items: [original, other, native] });
+    const panel = new SupplierPanelsWithPurchaseReceptionsDataSource();
+
+    expect((await panel.findPanel(supplier.id, 'invoices'))?.items).toEqual([
+      { ...original, amount: 0, paidAt: historical.result.date }, other, native,
+    ]);
+
+    const differentFolio = { ...original, document: 'RA200' };
+    legacy.mockResolvedValueOnce({ supplier, items: [differentFolio] });
+    expect((await panel.findPanel(supplier.id, 'invoices'))?.items).toEqual([differentFolio]);
+  });
+
   it('descuenta del encabezado y de ambos totales sólo la cuenta por pagar con el DSEQ cancelado', async () => {
     const remaining = { id: 411, document: historical.number, amount: 40, originalAmount: 50 };
     vi.spyOn(LegacyMysqlSupplierPanelsDataSource.prototype, 'findPanel').mockResolvedValue({

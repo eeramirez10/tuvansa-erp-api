@@ -55,7 +55,7 @@ vi.mock('../src/shared/infrastructure/database/legacy-mysql-pool.js', () => ({
     if (!sql.trimStart().startsWith('SELECT')) throw new Error('Historical SQL must stay read-only');
     const documents = historical.get(supplierId) ?? [];
     if (sql.includes('FROM FDOC JOIN FPRV')) return [documents.filter(({ id }) => !ids.length || ids.includes(id))];
-    if (sql.includes('AS paidAt')) return [documents.map(({ id, document }) => ({ id, document, paidAt: '1900-12-31' }))];
+    if (sql.includes('AS "paidAt"')) return [documents.map(({ id, document }) => ({ id, document, paidAt: '1900-12-31' }))];
     if (sql.includes('FDOC.DNUM AS number FROM FDOC')) {
       const row = [...historical.values()].flat().find(({ id }) => id === supplierId);
       return [row ? [{ id: row.id, number: row.document }] : []];

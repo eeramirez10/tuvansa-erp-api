@@ -158,6 +158,56 @@ Evidencia `ev_2ec5e78cb47890169581647b9120242185ac3ffd32710869d82410d901074581`.
 
 Todas las rutas anteriores se montan bajo `/api/accounts-payable/suppliers`.
 
+### Productos comprados y Productos comprados desg.
+
+| Vista y botón | Endpoint GET | Evidencia German pruebas | Origen adaptado |
+| --- | --- | --- | --- |
+| Catálogo de proveedores / Productos comprados CT | `/:id/products/purchased` | `closure-rea-productos-comprados-ct-final.png` | `FAXINV + FPRV + FINV + FDOC`, agrupado por código y descripción |
+| Catálogo de proveedores / Productos comprados desg. | `/:id/products/purchased-detail` | `closure-rea-productos-comprados-desg-final.png` | Las mismas partidas, en orden de `FAXINV.AISEQ` |
+
+La consulta usa el origen indicado por `ERP_HISTORY_SOURCE`. Ambas rutas
+atribuyen las partidas al proveedor de `FAXINV.PRVSEQ` y conservan
+`FDOC.DEST = 0`, `FDOC.DMULTICIA = 1` y `FAXINV.AIMES = 1`.
+El acumulado ordena por código y suma en SQL la cantidad facturada por
+el precio de cada partida. El desglose conserva **Pzas** de `AIPZAS`.
+
+En PostgreSQL, la lectura cruza las bajas web de recepciones históricas
+en la misma consulta, por compañía, `DSEQ` y folio. La partida sigue
+visible con cantidad y precio cero, y su contribución al acumulado es
+cero. Las bajas nativas conservan sus valores de origen. Las devoluciones
+conservan su signo.
+
+El 7 de diciembre de 2026 se abrieron ambos paneles en German pruebas
+para el proveedor `35341`. La consulta de sólo lectura en su MySQL
+confirmó que las partidas de `RA09190` y `RA09214` para `01629163`
+cumplían el filtro. La primera aportó 3 unidades a $145.55 por unidad,
+para un importe de $436.65. La segunda tenía cantidad y precio cero.
+La evidencia previa de la baja
+(`20261207-german-ra09214-before.json` y `20261207-german-ra09214-final.json`)
+registra el cambio de 6 a 0 en la cantidad facturada. Se verificó
+`general_log = OFF`.
+
+En la copia aislada `tuvansa_erp_supplier_products_pg_qa` de PostgreSQL
+17.12, ambas rutas devolvieron HTTP 200 con MySQL deshabilitado. Al
+aplicar la baja web de `RA09214`, `01629163` pasó de 63 unidades y
+$9,169.65 a 57 unidades y $8,296.35. Al reproducir por separado los
+ceros históricos de la baja nativa en la copia, ambas rutas devolvieron
+los mismos resultados. El desglose conservó la fila de `RA09214`,
+las 3 unidades y $145.55 por unidad de `RA09190` y las −495 unidades
+de `MA00592`. El proveedor `30001` devolvió listas vacías. Con la baja
+aplicada, MySQL y PostgreSQL coincidieron en 160 productos, 589 partidas
+y $3,322,727.04 de importe total.
+
+REA abrió ambos paneles en Chrome desde el frontend `d6e55c7` en el
+puerto `5187`, con la API de QA en `3017`. El acumulado mostró 57 unidades
+y $8,296.35. En el desglose, REA comprobó los valores de ambas recepciones.
+En la ventana web inicial, la columna **Pzas** queda a la derecha del
+área visible y se ve al maximizar. Las capturas de ambos paneles quedaron
+en `captures/ui/productos-comprados-postgres-*.png`. El archivo privado
+`captures/20261207-productos-comprados-postgres-rea.json` conserva los escenarios
+`ev_196b0780c2e3ac6b56a3f404ea3399fd1d79b696dc7622fdc38004f6a83b1e98`
+y `ev_0ccb1b726f9c64dcb6432c6438a4f5144b855a8e2abafa765a9609d9fe056002`.
+
 ### Facturas
 
 La consulta adaptada usa el origen indicado por `ERP_HISTORY_SOURCE`.

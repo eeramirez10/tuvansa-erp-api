@@ -10,6 +10,7 @@ import type {
 } from '../../domain/repositories/supplier-panels-repository.js';
 import { readSupplierActivity, readSupplierClassifications, readSupplierClassifiers } from './mysql-supplier-catalog-references.js';
 import { readHistoricalSupplierBalances } from './mysql-historical-supplier-balances.js';
+import { readSupplierPurchasedProducts } from './supplier-purchased-products.js';
 
 interface IdentityRow {
   id: number;
@@ -119,6 +120,8 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     const rows = key === 'balance' ? await readHistoricalSupplierBalances(supplierId)
       : key === 'movements' ? await this.readMovements(supplierId)
       : key === 'invoices' ? await this.readInvoices(supplierId)
+      : key === 'purchased-products' || key === 'purchased-products-detail'
+        ? await readSupplierPurchasedProducts(supplierId, key === 'purchased-products-detail')
       : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
     const items = toRecords(rows);
     const summary = this.buildSummary(key, items);
@@ -162,7 +165,8 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
   private executePanelQuery(
     supplierId: number,
     supplierCode: string,
-    key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts' | 'balance' | 'movements' | 'invoices'>,
+    key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts'
+      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail'>,
   ): Promise<[RowDataPacket[], unknown]> {
     switch (key) {
       case 'ordered-products':
@@ -204,27 +208,6 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
           LEFT JOIN FPENC ON FPLIN.PESEQ = FPENC.PESEQ
           WHERE FPRV.PRVSEQ = ? AND PESPEDIDO = 5 AND PEMULTICIA = 1
           ORDER BY FPRV.PRVSEQ, FPLIN.PLSEQ
-        `, [supplierId]);
-      case 'purchased-products':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT MIN(FAXINV.AISEQ) AS id, ICOD AS productCode, IDESCR AS description,
-                 SUM(AICANTF) AS quantity, SUM(AICANTF * AIPRECIO) AS amount
-          FROM FAXINV LEFT JOIN FPRV ON FAXINV.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FINV ON FAXINV.ISEQ = FINV.ISEQ
-          LEFT JOIN FDOC ON FAXINV.DSEQ = FDOC.DSEQ
-          WHERE FPRV.PRVSEQ = ? AND DEST = 0 AND DMULTICIA = 1 AND AIMES = 1
-          GROUP BY ICOD, IDESCR ORDER BY ICOD
-        `, [supplierId]);
-      case 'purchased-products-detail':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FAXINV.AISEQ AS id, ICOD AS productCode, IDESCR AS description,
-                 AICANTF AS quantity, AIPRECIO AS price, DNUM AS document,
-                 DATE(DFECHA) AS date, AIPZAS AS pieces
-          FROM FAXINV LEFT JOIN FPRV ON FAXINV.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FINV ON FAXINV.ISEQ = FINV.ISEQ
-          LEFT JOIN FDOC ON FAXINV.DSEQ = FDOC.DSEQ
-          WHERE FPRV.PRVSEQ = ? AND DEST = 0 AND DMULTICIA = 1 AND AIMES = 1
-          ORDER BY FPRV.PRVSEQ, FAXINV.AISEQ
         `, [supplierId]);
       case 'price-history':
         return legacyMysqlPool.execute<RowDataPacket[]>(`

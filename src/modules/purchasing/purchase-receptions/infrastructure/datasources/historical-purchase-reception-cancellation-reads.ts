@@ -14,13 +14,19 @@ export interface HistoricalReceiptCancellation {
 
 type HistoricalReceiptFilter = { receiptIds: number[] } | { supplierIds: number[] };
 
+export const historicalReceptionCancellationSchemaSql = `
+  SELECT EXISTS (
+    SELECT 1 FROM information_schema.columns WHERE table_schema='tuvansa'
+      AND table_name='purchase_reception_cancellations' AND column_name='legacy_receipt_id'
+  ) AS available
+`;
+
 export async function historicalReceptionCancellationsOn(client: PostgresClient, filter: HistoricalReceiptFilter) {
   const receiptIds = 'receiptIds' in filter ? filter.receiptIds : undefined;
   const ids = receiptIds ?? ('supplierIds' in filter ? filter.supplierIds : []);
   if (!ids.length) return [];
   const { rows: [schema] } = await client.query<{ available: boolean }>(
-    `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='tuvansa'
-      AND table_name='purchase_reception_cancellations' AND column_name='legacy_receipt_id') AS available`,
+    historicalReceptionCancellationSchemaSql,
   );
   if (!schema?.available) return [];
   const field = receiptIds ? 'legacy_receipt_id' : "(historical_source->>'supplierId')::bigint";

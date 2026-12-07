@@ -10,7 +10,7 @@ import type {
 } from '../../domain/repositories/supplier-panels-repository.js';
 import { readSupplierActivity, readSupplierClassifications, readSupplierClassifiers } from './mysql-supplier-catalog-references.js';
 import { readHistoricalSupplierBalances } from './mysql-historical-supplier-balances.js';
-import { readSupplierPurchasedProducts } from './supplier-purchased-products.js';
+import { readSupplierAnnualPurchases, readSupplierPurchasedProducts } from './supplier-purchased-products.js';
 import { readSupplierFillRate, readSupplierOrderProducts } from './supplier-order-panels.js';
 
 interface IdentityRow {
@@ -126,7 +126,7 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
       : key === 'purchased-expenses' ? await this.readPurchasedExpenses(supplierId)
       : key === 'purchased-products' || key === 'purchased-products-detail' || key === 'price-history' || key === 'grouped-price-history'
         ? await readSupplierPurchasedProducts(supplierId, key)
-      : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
+      : await readSupplierAnnualPurchases(supplierId, key === 'annual-purchases-summary');
     const items = toRecords(rows);
     const summary = this.buildSummary(key, items);
     return { supplier, items, ...(summary === undefined ? {} : { summary }) };
@@ -164,60 +164,6 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
       return { ...historyNumbers(row, ['id', 'company', 'amount', 'status'], { preserveNull: true }),
         delayDays: Number.isFinite(days) ? days : null };
     });
-  }
-
-  private executePanelQuery(
-    supplierId: number,
-    supplierCode: string,
-    key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts'
-      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail' | 'price-history' | 'grouped-price-history'
-      | 'ordered-products' | 'quoted-products' | 'fill-rate' | 'purchased-expenses'>,
-  ): Promise<[RowDataPacket[], unknown]> {
-    switch (key) {
-      case 'annual-purchases':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT MIN(FAXINV.AISEQ) AS id, ICOD AS productCode, MAX(IDESCR) AS description,
-                 YEAR(DFECHA) AS year,
-                 SUM(CASE WHEN MONTH(DFECHA)=1 THEN AICANTF ELSE 0 END) AS january,
-                 SUM(CASE WHEN MONTH(DFECHA)=2 THEN AICANTF ELSE 0 END) AS february,
-                 SUM(CASE WHEN MONTH(DFECHA)=3 THEN AICANTF ELSE 0 END) AS march,
-                 SUM(CASE WHEN MONTH(DFECHA)=4 THEN AICANTF ELSE 0 END) AS april,
-                 SUM(CASE WHEN MONTH(DFECHA)=5 THEN AICANTF ELSE 0 END) AS may,
-                 SUM(CASE WHEN MONTH(DFECHA)=6 THEN AICANTF ELSE 0 END) AS june,
-                 SUM(CASE WHEN MONTH(DFECHA)=7 THEN AICANTF ELSE 0 END) AS july,
-                 SUM(CASE WHEN MONTH(DFECHA)=8 THEN AICANTF ELSE 0 END) AS august,
-                 SUM(CASE WHEN MONTH(DFECHA)=9 THEN AICANTF ELSE 0 END) AS september,
-                 SUM(CASE WHEN MONTH(DFECHA)=10 THEN AICANTF ELSE 0 END) AS october,
-                 SUM(CASE WHEN MONTH(DFECHA)=11 THEN AICANTF ELSE 0 END) AS november,
-                 SUM(CASE WHEN MONTH(DFECHA)=12 THEN AICANTF ELSE 0 END) AS december,
-                 SUM(AICANTF) AS total
-          FROM FAXINV LEFT JOIN FPRV ON FAXINV.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FDOC ON FAXINV.DSEQ = FDOC.DSEQ
-          LEFT JOIN FINV ON FAXINV.ISEQ = FINV.ISEQ
-          WHERE FPRV.PRVSEQ = ? AND AIMES = 1 AND DEST = 0
-          GROUP BY ICOD, YEAR(DFECHA) ORDER BY ICOD, year
-        `, [supplierId]);
-      case 'annual-purchases-summary':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT MIN(FDOC.DSEQ) AS id, YEAR(DFECHA) AS year,
-                 SUM(CASE WHEN MONTH(DFECHA)=1 THEN DBRUTO-DDESC ELSE 0 END) AS january,
-                 SUM(CASE WHEN MONTH(DFECHA)=2 THEN DBRUTO-DDESC ELSE 0 END) AS february,
-                 SUM(CASE WHEN MONTH(DFECHA)=3 THEN DBRUTO-DDESC ELSE 0 END) AS march,
-                 SUM(CASE WHEN MONTH(DFECHA)=4 THEN DBRUTO-DDESC ELSE 0 END) AS april,
-                 SUM(CASE WHEN MONTH(DFECHA)=5 THEN DBRUTO-DDESC ELSE 0 END) AS may,
-                 SUM(CASE WHEN MONTH(DFECHA)=6 THEN DBRUTO-DDESC ELSE 0 END) AS june,
-                 SUM(CASE WHEN MONTH(DFECHA)=7 THEN DBRUTO-DDESC ELSE 0 END) AS july,
-                 SUM(CASE WHEN MONTH(DFECHA)=8 THEN DBRUTO-DDESC ELSE 0 END) AS august,
-                 SUM(CASE WHEN MONTH(DFECHA)=9 THEN DBRUTO-DDESC ELSE 0 END) AS september,
-                 SUM(CASE WHEN MONTH(DFECHA)=10 THEN DBRUTO-DDESC ELSE 0 END) AS october,
-                 SUM(CASE WHEN MONTH(DFECHA)=11 THEN DBRUTO-DDESC ELSE 0 END) AS november,
-                 SUM(CASE WHEN MONTH(DFECHA)=12 THEN DBRUTO-DDESC ELSE 0 END) AS december,
-                 SUM(DBRUTO-DDESC) AS total
-          FROM FDOC LEFT JOIN FPRV ON FDOC.PRVSEQ = FPRV.PRVSEQ
-          WHERE FPRV.PRVSEQ = ? AND DESFACT = 2 AND DEST = 0
-          GROUP BY YEAR(DFECHA) ORDER BY year
-        `, [supplierId]);
-    }
   }
 
   private async readPurchasedExpenses(supplierId: number) {

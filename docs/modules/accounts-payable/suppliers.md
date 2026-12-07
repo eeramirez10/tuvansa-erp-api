@@ -162,9 +162,9 @@ Todas las rutas anteriores se montan bajo `/api/accounts-payable/suppliers`.
 
 | Vista y botón | Endpoint GET | Evidencia | Lectura adaptada |
 | --- | --- | --- | --- |
-| Catálogo de proveedores / Productos ordenados | `/:id/products/ordered` | `closure-supplier-consultations-ordered-back.png`; Chrome `ev_2f352e94acb0d401cd209b7de582f7bc8cfca881a4caa8bbe98d44db08f11ce5` | `FPLIN + FPRV + FINV + FPENC`, `PESPEDIDO <> 5` |
+| Catálogo de proveedores / Productos ordenados | `/:id/products/ordered` | `closure-supplier-consultations-ordered-back.png`, Chrome `ev_2f352e94acb0d401cd209b7de582f7bc8cfca881a4caa8bbe98d44db08f11ce5` | `FPLIN + FPRV + FINV + FPENC`, `PESPEDIDO <> 5` |
 | Catálogo de proveedores / Productos cotizados | `/:id/products/quoted` | Chrome `ev_336a03e0c9d56cc86a40418ee0ecd4268d33380dac0d25aceac461919b622cf2` | Mismas partidas, `PESPEDIDO = 5` |
-| Catálogo de proveedores / Fill · Rate | `/:id/fill-rate` | `closure-supplier-consultations-fill.png`; Chrome `ev_47575ff6e1516588ea57462c3bd290726c89c676963304e518c798f54fab1ceb` | `FPENC + FPRV`, en orden de `PESEQ` |
+| Catálogo de proveedores / Fill · Rate | `/:id/fill-rate` | `closure-supplier-consultations-fill.png`, Chrome `ev_47575ff6e1516588ea57462c3bd290726c89c676963304e518c798f54fab1ceb` | `FPENC + FPRV`, en orden de `PESEQ` |
 
 Las tres rutas consultan la compañía 1 desde `ERP_HISTORY_SOURCE`. En
 PostgreSQL aislado con MySQL deshabilitado, `35341` devolvió 599 partidas
@@ -176,6 +176,9 @@ en **Importe** y **Surtido** con 100 en **% Surt**. La ruta web conserva
 cabeceras para el proveedor durante el cotejo. En Chrome se comprobaron
 las dos partidas de `OA03660` para `30014A` y las tres rutas devolvieron
 listas vacías para `30001`.
+
+Una consulta de sólo lectura en MySQL de German confirmó las 599 partidas,
+las 45 cabeceras del contrato web y ambas partidas de `OA03660`.
 
 ### Gastos comprados
 
@@ -190,6 +193,65 @@ deshabilitado se comprobaron 195 movimientos para `35341`, con
 $6,405,979.38 de importe y $73,537.44 de importe negativo. En Chrome,
 el movimiento `578141` mostró $2,071.20 en la cuenta `1115002`.
 `30003` devolvió una lista vacía y los dos totales en cero.
+
+Una consulta de sólo lectura en MySQL de German confirmó el mismo movimiento
+y el mismo importe positivo total. German contiene además los movimientos
+`1896532` y `1896533`, que suman $1,012.73 a `BAIMPORNEG` y explican el
+total de $74,550.17 en esa base. En Chrome se verificó el vacío para
+`30003` en `ev_4ca51933266e8c2d59a1171ec57898afc77d9519d51c5e0bf709ce80d21ed96e`.
+
+### Compras anuales y Compras anuales resumen
+
+| Vista y botón | Endpoint GET | Evidencia en Chrome | Lectura adaptada |
+| --- | --- | --- | --- |
+| Catálogo de proveedores / Compras anuales | `/:id/purchases/annual` | `ev_a58f4836f149254a5194f13456f58ea3199fd8cc250e71a033d13fae11f74e00` | `FAXINV + FPRV + FDOC + FINV`, `AIMES = 1`, `DEST = 0`, cantidad `AICANTF` |
+| Catálogo de proveedores / Compras anuales resumen | `/:id/purchases/annual-summary` | `ev_b34bdd0fbd4b0a1badfb28a1c7bee09bf33512259f367fb2c8a0fb9ab81b30eb` | `FDOC + FPRV`, `DESFACT = 2`, `DEST = 0`, neto `DBRUTO - DDESC` |
+
+Ambas rutas calculan mes y año a partir de `FDOC.DFECHA`. En PostgreSQL
+las bajas web aportan cero si coinciden compañía, `DSEQ` y folio. El
+detalle conserva la atribución de `FAXINV.PRVSEQ` y el resumen usa
+`FDOC.PRVSEQ`. Se conservan los signos de las devoluciones.
+
+Con MySQL deshabilitado, la baja de `RA09214` redujo febrero de 2025 de
+48 a 42 unidades para `01629163` y de $342,584.21 a $341,710.91 en el
+resumen de `35341`. Al reproducir por separado los ceros de la baja
+nativa, ambos cortes devolvieron las mismas cifras. El MySQL de German
+confirmó 42 unidades y $341,710.91 con la baja nativa. `30003` no tiene
+resultados en ambas rutas. Las pruebas automatizadas comprobaron las
+devoluciones, montos con descuento, cambios de mes y año, y coincidencias
+parciales de identidad que deben quedar fuera de la proyección.
+
+### Validación de la migración
+
+El 7 de diciembre de 2026, REA recorrió las 12 consultas de Proveedores en
+Chrome desde `tuvansa-erp-frontend` en `5173`, usando la API de QA en
+`3018` y PostgreSQL aislado `tuvansa_erp_supplier_products_pg_qa`. Ambas
+carpetas principales estaban en `feat/supplier-consultations-postgres`.
+Se comprobó el acceso directo y desde **Cuentas x pagar** en el encabezado
+(`ev_812bbc9146d80f06444f0ead648a3d1348ba4527bf5c170653cc78abeb21c754`).
+El recorrido incluyó Saldo, Movimientos, Facturas y los dos paneles de
+Productos comprados. W.I.P. mostró el motivo documentado y una tabla
+vacía (`ev_7d2c4f12a480ac886074dc0154aa968a327a4eb94a78db2269dca901d7227589`).
+El paquete privado quedó en `captures/20261207-supplier-consultations-postgres-rea.json`.
+
+En German se observó el Historial de precios abierto y se recorrieron
+Productos ordenados y Fill · Rate. La evidencia previa conserva la fila
+agrupada de Historial de precios y los valores antes y después de la
+baja nativa de `RA09214`. La lectura de German confirmó los casos de
+Cotizados, Gastos y Compras anuales, con `general_log = OFF`.
+Quedaron por abrir en German los paneles de Productos cotizados,
+Gastos comprados, Compras anuales y Compras anuales resumen tras la
+desconexión de RDP.
+
+El proceso principal de API en `3000` respondió a `/health` desde
+`tuvansa-erp-api`, con MySQL y el entorno privado de esa carpeta.
+El proceso llevaba en ejecución desde el 3 de diciembre, antes de la
+migración. Factura Digital reportó entorno sandbox, timbrado y validación
+desactivados y llave sandbox vacía. La revisión se limitó a la
+configuración cargada por el proceso.
+
+La API pasó lint, compilación y las 562 pruebas de la suite con dos
+workers. El frontend pasó lint, comprobación de tipos y compilación.
 
 ### Productos comprados y Productos comprados desg.
 

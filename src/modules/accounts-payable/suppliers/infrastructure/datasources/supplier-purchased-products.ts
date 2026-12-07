@@ -26,9 +26,10 @@ const purchasePanels = {
   },
 };
 
-export async function readSupplierPurchasedProducts(supplierId: number, key: keyof typeof purchasePanels) {
-  const postgres = usePostgresHistory();
-  const [schema] = postgres ? await readHistory<{ available: boolean }>(historicalReceptionCancellationSchemaSql) : [];
+async function purchaseCancellationProjection() {
+  const [schema] = usePostgresHistory()
+    ? await readHistory<{ available: boolean }>(historicalReceptionCancellationSchemaSql)
+    : [];
   const cancellationJoin = schema?.available ? `
     LEFT JOIN tuvansa.purchase_reception_cancellations cancellation
       ON cancellation.company_id = FDOC.DMULTICIA
@@ -38,8 +39,12 @@ export async function readSupplierPurchasedProducts(supplierId: number, key: key
   const effective = (column: string) => schema?.available
     ? `CASE WHEN cancellation.legacy_receipt_id IS NOT NULL THEN 0 ELSE ${column} END`
     : column;
-  const date = postgres ? 'LEFT(DFECHA, 10)' : 'DATE(DFECHA)';
+  return { cancellationJoin, effective };
+}
 
+export async function readSupplierPurchasedProducts(supplierId: number, key: keyof typeof purchasePanels) {
+  const { cancellationJoin, effective } = await purchaseCancellationProjection();
+  const date = usePostgresHistory() ? 'LEFT(DFECHA, 10)' : 'DATE(DFECHA)';
   const panel = purchasePanels[key];
   const rows = await readHistory<Record<string, unknown>>(`
     SELECT ${panel.projection}
@@ -57,4 +62,42 @@ export async function readSupplierPurchasedProducts(supplierId: number, key: key
   `, [supplierId]);
 
   return rows.map(row => historyNumbers(row, panel.numericFields, { preserveNull: true }));
+}
+
+const months = [
+  'january', 'february', 'march', 'april', 'may', 'june',
+  'july', 'august', 'september', 'october', 'november', 'december',
+];
+
+export async function readSupplierAnnualPurchases(supplierId: number, summary: boolean) {
+  const { cancellationJoin, effective } = await purchaseCancellationProjection();
+  const postgres = usePostgresHistory();
+  const year = postgres ? "CAST(NULLIF(LEFT(DFECHA, 4), '') AS INTEGER)" : 'YEAR(DFECHA)';
+  const month = postgres ? "CAST(NULLIF(SUBSTRING(DFECHA, 6, 2), '') AS INTEGER)" : 'MONTH(DFECHA)';
+  const source = summary ? `
+    SELECT FDOC.DSEQ AS id, ${year} AS year, ${month} AS purchase_month,
+           ${effective('DBRUTO - DDESC')} AS purchase_value
+    FROM FDOC LEFT JOIN FPRV ON FDOC.PRVSEQ = FPRV.PRVSEQ
+    ${cancellationJoin}
+    WHERE FPRV.PRVSEQ = ? AND DESFACT = 2 AND DEST = 0
+  ` : `
+    SELECT FAXINV.AISEQ AS id, ICOD AS product_code, IDESCR AS description,
+           ${year} AS year, ${month} AS purchase_month, ${effective('AICANTF')} AS purchase_value
+    FROM FAXINV LEFT JOIN FPRV ON FAXINV.PRVSEQ = FPRV.PRVSEQ
+    LEFT JOIN FDOC ON FAXINV.DSEQ = FDOC.DSEQ
+    LEFT JOIN FINV ON FAXINV.ISEQ = FINV.ISEQ
+    ${cancellationJoin}
+    WHERE FPRV.PRVSEQ = ? AND AIMES = 1 AND DEST = 0
+  `;
+  const product = summary ? '' : 'product_code, ';
+  const columns = summary ? '' : 'product_code AS "productCode", MAX(description) AS description, ';
+  const monthlyTotals = months.map((name, index) =>
+    `SUM(CASE WHEN purchase_month = ${index + 1} THEN purchase_value ELSE 0 END) AS ${name}`,
+  ).join(', ');
+  const rows = await readHistory<Record<string, unknown>>(`
+    SELECT MIN(id) AS id, ${columns}year, ${monthlyTotals}, SUM(purchase_value) AS total
+    FROM (${source}) purchases
+    GROUP BY ${product}year ORDER BY ${product}year
+  `, [supplierId]);
+  return rows.map(row => historyNumbers(row, ['id', 'year', ...months, 'total'], { preserveNull: true }));
 }

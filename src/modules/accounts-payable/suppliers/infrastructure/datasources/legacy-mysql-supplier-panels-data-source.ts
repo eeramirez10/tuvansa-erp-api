@@ -120,7 +120,7 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     const rows = key === 'balance' ? await readHistoricalSupplierBalances(supplierId)
       : key === 'movements' ? await this.readMovements(supplierId)
       : key === 'invoices' ? await this.readInvoices(supplierId)
-      : key === 'purchased-products' || key === 'purchased-products-detail' || key === 'price-history'
+      : key === 'purchased-products' || key === 'purchased-products-detail' || key === 'price-history' || key === 'grouped-price-history'
         ? await readSupplierPurchasedProducts(supplierId, key)
       : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
     const items = toRecords(rows);
@@ -166,7 +166,7 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     supplierId: number,
     supplierCode: string,
     key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts'
-      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail' | 'price-history'>,
+      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail' | 'price-history' | 'grouped-price-history'>,
   ): Promise<[RowDataPacket[], unknown]> {
     switch (key) {
       case 'ordered-products':

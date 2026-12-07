@@ -218,6 +218,9 @@ GET {{baseUrl}}/accounts-payable/suppliers/{{supplierId}}/products/purchased-det
 GET {{baseUrl}}/accounts-payable/suppliers/{{supplierId}}/products/price-history
 
 ###
+GET {{baseUrl}}/accounts-payable/suppliers/{{supplierId}}/products/price-history?view=grouped
+
+###
 GET {{baseUrl}}/accounts-payable/suppliers/{{supplierId}}/expenses/purchased
 
 ###

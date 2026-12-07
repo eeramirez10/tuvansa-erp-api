@@ -13,6 +13,7 @@ export type SupplierPanelKey =
   | 'purchased-products'
   | 'purchased-products-detail'
   | 'price-history'
+  | 'grouped-price-history'
   | 'purchased-expenses'
   | 'annual-purchases'
   | 'annual-purchases-summary'

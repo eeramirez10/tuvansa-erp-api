@@ -24,6 +24,8 @@ const classificationQuerySchema = z.object({
   position: z.coerce.number().int().min(1).max(9).default(1),
 });
 
+const priceHistoryQuerySchema = z.object({ view: z.literal('grouped').optional() });
+
 const paymentParams = supplierParamsSchema.extend({ receiptId: z.coerce.number().int().positive() });
 const paymentBody = z.strictObject({
   requestKey: z.uuid(),
@@ -88,7 +90,8 @@ export class SuppliersController {
   panel = (key: SupplierPanelKey): RequestHandler => async (request, response, next) => {
     try {
       const { supplierId } = supplierParamsSchema.parse(request.params);
-      response.json(await this.getSupplierPanel.execute(supplierId, key));
+      const grouped = key === 'price-history' && priceHistoryQuerySchema.parse(request.query).view === 'grouped';
+      response.json(await this.getSupplierPanel.execute(supplierId, grouped ? 'grouped-price-history' : key));
     } catch (error) { next(error); }
   };
 

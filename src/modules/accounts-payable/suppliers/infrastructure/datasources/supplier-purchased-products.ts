@@ -18,6 +18,12 @@ const purchasePanels = {
     clause: 'WHERE quantity > 1 ORDER BY id',
     numericFields: ['id', 'quantity', 'price'],
   },
+  'grouped-price-history': {
+    projection: `MIN(id) AS id, product_code AS "productCode", MAX(description) AS description,
+                 SUM(quantity) AS quantity, price, MIN(date) AS "fromDate", MAX(date) AS "toDate"`,
+    clause: 'WHERE quantity > 1 GROUP BY product_code, price ORDER BY product_code, price',
+    numericFields: ['id', 'quantity', 'price'],
+  },
 };
 
 export async function readSupplierPurchasedProducts(supplierId: number, key: keyof typeof purchasePanels) {

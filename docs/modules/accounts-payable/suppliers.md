@@ -150,7 +150,7 @@ Evidencia `ev_2ec5e78cb47890169581647b9120242185ac3ffd32710869d82410d901074581`.
 | Productos cotizados | `/:id/products/quoted` | `FPLIN + FINV + FPENC`, `PESPEDIDO=5` |
 | Productos comprados CT | `/:id/products/purchased` | `FAXINV + FINV + FDOC`, agrupado por producto |
 | Productos comprados desg. | `/:id/products/purchased-detail` | `FAXINV + FINV + FDOC` |
-| Historial de precios | `/:id/products/price-history` | `FAXINV + FINV + FDOC`, cantidad facturada efectiva mayor que 1 |
+| Historial de precios | `/:id/products/price-history`, `?view=grouped` para la ventana web | `FAXINV + FINV + FDOC`, cantidad facturada efectiva mayor que 1 |
 | Gastos comprados | `/:id/expenses/purchased` | `FBANMOV + FBENC` |
 | Compras anuales | `/:id/purchases/annual` | `FAXINV + FDOC + FINV`, agrupado por producto/año/mes |
 | Compras anuales resumen | `/:id/purchases/annual-summary` | `FDOC`, compras netas agrupadas por año/mes |
@@ -213,17 +213,17 @@ y `ev_0ccb1b726f9c64dcb6432c6438a4f5144b855a8e2abafa765a9609d9fe056002`.
 La consulta adaptada reutiliza las partidas de **Productos comprados**,
 con la atribución por `FAXINV.PRVSEQ` y los filtros de México. El endpoint
 entrega una fila por partida en orden de `AISEQ`, con código, descripción,
-cantidad, precio y fecha. Con PostgreSQL aplica el filtro de cantidad
-mayor que 1 después de proyectar las bajas web. La baja sigue disponible
-en **Productos comprados desg.** con cantidad y precio cero.
+cantidad, precio y fecha. La ventana web pide `?view=grouped`. Esta vista
+suma las cantidades por producto y precio, y devuelve la primera fecha
+en **Del.** y la última en **Al**. Ambas vistas filtran la cantidad mayor
+que 1 antes de agrupar, tras proyectar las bajas web en PostgreSQL.
 
 El 7 de diciembre de 2026, German pruebas mostró para el proveedor
 `35341` y el producto `01629163` una fila agrupada de 57 unidades a
 $145.55, del 16 de enero al 5 de febrero de 2025. La consulta de sólo
 lectura en MySQL cotejó las 3 partidas que componen ese grupo y comprobó
 que `RA09214` tenía cantidad cero. Se verificó `general_log = OFF`.
-La ventana web conserva el detalle por partida y muestra la misma fecha
-de la partida en **Del.** y **Al**. La captura nativa quedó en
+La captura nativa quedó en
 `captures/ui/closure-rea-historial-precios-final-lista.png`.
 
 En la copia aislada de PostgreSQL 17.12, con MySQL deshabilitado, el
@@ -240,6 +240,12 @@ y abrió el Historial de precios nuevo en Chrome
 (`ev_c95e285d987968fe404f33a544200ab53fa9283980911c08dcac2057479a79e8`).
 El paquete privado quedó en `captures/20261207-historial-precios-postgres-rea.json`
 y la captura web en `captures/ui/historial-precios-postgres.png`.
+
+El cotejo de la vista agrupada en Chrome sobre PostgreSQL aislado, con
+MySQL deshabilitado, confirmó 57 unidades a $145.55 para `01629163`,
+del 16 de enero al 5 de febrero de 2025. La ruta por partida devolvió
+las tres filas del grupo y `30001` obtuvo una lista agrupada vacía.
+Evidencia REA `ev_746bb56432a1947cc4c7d5b3edc2eae4991d31c2e1ea0fbdabd8d86498e9222c`.
 
 ### Facturas
 

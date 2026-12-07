@@ -65,6 +65,17 @@ it('concilia las compras, el desglose y el historial de precios en PostgreSQL', 
     const fractionalPrice = { id: 108, productCode: '01102566', description: 'Cople', quantity: 1.125, price: 8, date: '2025-02-12' };
     const pricesBefore = await api.get(`${products(9)}/price-history`).expect(200);
     expect(pricesBefore.body.data.items).toEqual([activePrice, originalPrice, fractionalPrice]);
+    const grouped = `${products(9)}/price-history?view=grouped`;
+    const fractionalGroup = {
+      id: 108, productCode: '01102566', description: 'Cople', quantity: 1.125, price: 8,
+      fromDate: '2025-02-12', toDate: '2025-02-12',
+    };
+    const connectorGroup = {
+      id: 100, productCode: '01629163', description: 'Conector', quantity: 9, price: 145.55,
+      fromDate: '2025-01-25', toDate: '2025-02-08',
+    };
+    const groupedBefore = await api.get(grouped).expect(200);
+    expect(groupedBefore.body.data.items).toEqual([fractionalGroup, connectorGroup]);
 
     await db.exec(`
       CREATE SCHEMA tuvansa;
@@ -101,6 +112,10 @@ it('concilia las compras, el desglose y el historial de precios en PostgreSQL', 
 
     const pricesAfter = await api.get(`${products(9)}/price-history`).expect(200);
     expect(pricesAfter.body.data.items).toEqual([activePrice, fractionalPrice]);
+    const groupedAfter = await api.get(grouped).expect(200);
+    expect(groupedAfter.body.data.items).toEqual([
+      fractionalGroup, { ...connectorGroup, quantity: 3, toDate: '2025-01-25' },
+    ]);
 
     await db.exec(`
       DELETE FROM tuvansa.purchase_reception_cancellations WHERE legacy_receipt_id=21;
@@ -108,6 +123,8 @@ it('concilia las compras, el desglose y el historial de precios en PostgreSQL', 
     `);
     const pricesNative = await api.get(`${products(9)}/price-history`).expect(200);
     expect(pricesNative.body.data.items).toEqual(pricesAfter.body.data.items);
+    const groupedNative = await api.get(grouped).expect(200);
+    expect(groupedNative.body.data.items).toEqual(groupedAfter.body.data.items);
 
     const empty = await api.get(`${products(10)}/purchased`).expect(200);
     expect(empty.body.data).toMatchObject({ items: [], summary: { amount: 0 } });
@@ -115,6 +132,8 @@ it('concilia las compras, el desglose y el historial de precios en PostgreSQL', 
     expect(emptyDetail.body.data.items).toEqual([]);
     const emptyPrices = await api.get(`${products(10)}/price-history`).expect(200);
     expect(emptyPrices.body.data.items).toEqual([]);
+    const emptyGrouped = await api.get(`${products(10)}/price-history?view=grouped`).expect(200);
+    expect(emptyGrouped.body.data.items).toEqual([]);
     expect(mysql).not.toHaveBeenCalled();
   } finally {
     mysql.mockRestore();

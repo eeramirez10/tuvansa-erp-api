@@ -48,6 +48,14 @@ El 3 de diciembre se restauró el respaldo de México en una base local nueva y 
 - Inventarios mostró una salida K de seis unidades del almacén 01. En el Auxiliar de la recepción y en Movimientos del proveedor se verificó la contrapartida con la póliza `3KR00000001`. La póliza mostró $1,013.03 de cargo, $1,013.03 de abono y diferencia cero.
 - El reintento con la misma clave devolvió la misma cancelación. El pago PP de `RA09260`, la existencia insuficiente de `RA09280` y una fecha de compensación fuera del periodo abierto bloquearon la confirmación. Con el ejercicio 2026 en la copia, la vista previa y la confirmación bloquearon la recepción original de 2025.
 
+### Validación de la rama consolidada con REA
+
+El 7 de diciembre se validaron la API `525d783` y el frontend `7eef3ec` desde sus ramas `integrate/erp-consolidado`. Se restauró el respaldo de México en una base local nueva con las 47 tablas nativas y el manifiesto `omnis_history.snapshot`. La API de ensayo usó el puerto 3314, el histórico en PostgreSQL y MySQL deshabilitado. El frontend usó el puerto 5184.
+
+- Como referencia nativa se cotejaron las exportaciones conservadas de German. `MCONTROL/6` llama a `MRECEP/25`, que descuenta el surtido mediante `MBASE/124`, ajusta el inventario, genera la contrapartida K y emite la póliza. La observación en vivo de la cancelación nativa queda pendiente de una sesión de pruebas identificada.
+- REA ejecutó **Cancelar recepción** en Chrome y capturó la vista previa y el POST 201 de `RA09214` (`ev_fe0aa0f9974f1afb0b13d2d9b49a6d5f5eb56ab3b43f803fb65eb485bea2db11`). Una segunda captura abrió la póliza `3KR00000001` desde **Ver cancelación** (`ev_23b337531bc3a76b3c90a30890e4eb0387a4d3d297a27bdea7af28f54b40c596`). Las recargas que quedaron en curso al cerrar las capturas se verificaron por API. El archivo privado de evidencia quedó bajo `captures/`.
+- Las consultas posteriores confirmaron saldo cero, seis unidades devueltas al pendiente de `OA05036`, salida K del almacén 01 y póliza con $1,013.03 de cargo, $1,013.03 de abono y diferencia cero. La recepción hermana conservó su saldo. También se comprobaron el reintento idempotente y los bloqueos por pago PP, falta de existencias y periodo contable cerrado. Pasaron lint, compilación y las 558 pruebas de la API.
+
 ## Bloqueos para autorizar el pase
 
 | Requisito | Estado |

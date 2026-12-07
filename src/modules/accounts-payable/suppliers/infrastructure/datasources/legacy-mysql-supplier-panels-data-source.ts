@@ -11,6 +11,7 @@ import type {
 import { readSupplierActivity, readSupplierClassifications, readSupplierClassifiers } from './mysql-supplier-catalog-references.js';
 import { readHistoricalSupplierBalances } from './mysql-historical-supplier-balances.js';
 import { readSupplierPurchasedProducts } from './supplier-purchased-products.js';
+import { readSupplierFillRate, readSupplierOrderProducts } from './supplier-order-panels.js';
 
 interface IdentityRow {
   id: number;
@@ -120,6 +121,8 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     const rows = key === 'balance' ? await readHistoricalSupplierBalances(supplierId)
       : key === 'movements' ? await this.readMovements(supplierId)
       : key === 'invoices' ? await this.readInvoices(supplierId)
+      : key === 'ordered-products' || key === 'quoted-products' ? await readSupplierOrderProducts(supplierId, key === 'quoted-products')
+      : key === 'fill-rate' ? await readSupplierFillRate(supplierId)
       : key === 'purchased-products' || key === 'purchased-products-detail' || key === 'price-history' || key === 'grouped-price-history'
         ? await readSupplierPurchasedProducts(supplierId, key)
       : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
@@ -166,49 +169,10 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     supplierId: number,
     supplierCode: string,
     key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts'
-      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail' | 'price-history' | 'grouped-price-history'>,
+      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail' | 'price-history' | 'grouped-price-history'
+      | 'ordered-products' | 'quoted-products' | 'fill-rate'>,
   ): Promise<[RowDataPacket[], unknown]> {
     switch (key) {
-      case 'ordered-products':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FPLIN.PLSEQ AS id, ICOD AS productCode, IDESCR AS description,
-                 PLCANT AS orderedQuantity, PLSURT AS fulfilledQuantity,
-                 PLCANT - PLSURT AS remainingQuantity, ISTKACT AS stock,
-                 PENUM AS orderNumber, DATE(PEFECHA) AS orderDate,
-                 DATE(PEDATE2) AS expectedAt, PEDESDE AS source,
-                 PESPEDIDO AS status, PLCLASE AS class, IUM AS unit,
-                 PLPRECI AS price, PLUNIDAD AS priceUnit, PLFACTOR AS factor,
-                 PLASIGNPZAS AS assignedPieces, PLASIGNADO AS assigned,
-                 PEPAR2 AS notes, PEALMACEN AS warehouse
-          FROM FPLIN LEFT JOIN FPRV ON FPLIN.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FINV ON FPLIN.ISEQ = FINV.ISEQ
-          LEFT JOIN FPENC ON FPLIN.PESEQ = FPENC.PESEQ
-          WHERE FPRV.PRVSEQ = ? AND PESPEDIDO <> 5 AND PEMULTICIA = 1
-          ORDER BY FPRV.PRVSEQ, FPLIN.PLSEQ
-        `, [supplierId]);
-      case 'fill-rate':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FPENC.PESEQ AS id, PENUM AS orderNumber, DATE(PEFECHA) AS date,
-                 DATE(PEVENCE) AS dueDate, PEDESDE AS source, PESURT AS fulfilled,
-                 PENUMELLOS AS supplierOrder, PECANT AS amount, PEBRUTO AS gross,
-                 PEDESC AS discount, PESPEDIDO AS status
-          FROM FPENC LEFT JOIN FPRV ON FPENC.PRVSEQ = FPRV.PRVSEQ
-          WHERE FPRV.PRVSEQ = ? AND PEMULTICIA = 1
-          ORDER BY FPRV.PRVSEQ, FPENC.PESEQ
-        `, [supplierId]);
-      case 'quoted-products':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FPLIN.PLSEQ AS id, ICOD AS productCode, IDESCR AS description,
-                 PLCANT AS quotedQuantity, PLSURT AS fulfilledQuantity,
-                 PLCANT - PLSURT AS remainingQuantity, ISTKACT AS stock,
-                 PENUM AS quoteNumber, DATE(PEFECHA) AS date,
-                 PLPRECI AS price, IUM AS unit
-          FROM FPLIN LEFT JOIN FPRV ON FPLIN.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FINV ON FPLIN.ISEQ = FINV.ISEQ
-          LEFT JOIN FPENC ON FPLIN.PESEQ = FPENC.PESEQ
-          WHERE FPRV.PRVSEQ = ? AND PESPEDIDO = 5 AND PEMULTICIA = 1
-          ORDER BY FPRV.PRVSEQ, FPLIN.PLSEQ
-        `, [supplierId]);
       case 'purchased-expenses':
         return legacyMysqlPool.execute<RowDataPacket[]>(`
           SELECT FBANMOV.BASEQ AS id, BCOD AS expenseCode, BNOMBRE AS description,

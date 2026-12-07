@@ -158,6 +158,25 @@ Evidencia `ev_2ec5e78cb47890169581647b9120242185ac3ffd32710869d82410d901074581`.
 
 Todas las rutas anteriores se montan bajo `/api/accounts-payable/suppliers`.
 
+### Productos ordenados, Productos cotizados y Fill · Rate
+
+| Vista y botón | Endpoint GET | Evidencia | Lectura adaptada |
+| --- | --- | --- | --- |
+| Catálogo de proveedores / Productos ordenados | `/:id/products/ordered` | `closure-supplier-consultations-ordered-back.png`; Chrome `ev_2f352e94acb0d401cd209b7de582f7bc8cfca881a4caa8bbe98d44db08f11ce5` | `FPLIN + FPRV + FINV + FPENC`, `PESPEDIDO <> 5` |
+| Catálogo de proveedores / Productos cotizados | `/:id/products/quoted` | Chrome `ev_336a03e0c9d56cc86a40418ee0ecd4268d33380dac0d25aceac461919b622cf2` | Mismas partidas, `PESPEDIDO = 5` |
+| Catálogo de proveedores / Fill · Rate | `/:id/fill-rate` | `closure-supplier-consultations-fill.png`; Chrome `ev_47575ff6e1516588ea57462c3bd290726c89c676963304e518c798f54fab1ceb` | `FPENC + FPRV`, en orden de `PESEQ` |
+
+Las tres rutas consultan la compañía 1 desde `ERP_HISTORY_SOURCE`. En
+PostgreSQL aislado con MySQL deshabilitado, `35341` devolvió 599 partidas
+ordenadas y 45 cabeceras de Fill · Rate. German pruebas mostró
+`OA01681` en las dos consultas. Para ese folio, German mostró $565,340.68
+en **Importe** y **Surtido** con 100 en **% Surt**. La ruta web conserva
+`PECANT` ($655,795.19), `PESURT` ($565,340.68) y `PEBRUTO`
+($565,340.68) según su contrato anterior. La ventana nativa mostró cuatro
+cabeceras para el proveedor durante el cotejo. En Chrome se comprobaron
+las dos partidas de `OA03660` para `30014A` y las tres rutas devolvieron
+listas vacías para `30001`.
+
 ### Productos comprados y Productos comprados desg.
 
 | Vista y botón | Endpoint GET | Evidencia German pruebas | Origen adaptado |

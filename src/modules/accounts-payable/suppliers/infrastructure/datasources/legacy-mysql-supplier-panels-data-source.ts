@@ -123,6 +123,7 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
       : key === 'invoices' ? await this.readInvoices(supplierId)
       : key === 'ordered-products' || key === 'quoted-products' ? await readSupplierOrderProducts(supplierId, key === 'quoted-products')
       : key === 'fill-rate' ? await readSupplierFillRate(supplierId)
+      : key === 'purchased-expenses' ? await this.readPurchasedExpenses(supplierId)
       : key === 'purchased-products' || key === 'purchased-products-detail' || key === 'price-history' || key === 'grouped-price-history'
         ? await readSupplierPurchasedProducts(supplierId, key)
       : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
@@ -170,18 +171,9 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     supplierCode: string,
     key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts'
       | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail' | 'price-history' | 'grouped-price-history'
-      | 'ordered-products' | 'quoted-products' | 'fill-rate'>,
+      | 'ordered-products' | 'quoted-products' | 'fill-rate' | 'purchased-expenses'>,
   ): Promise<[RowDataPacket[], unknown]> {
     switch (key) {
-      case 'purchased-expenses':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FBANMOV.BASEQ AS id, BCOD AS expenseCode, BNOMBRE AS description,
-                 BAIMPOR AS amount, BAIMPORNEG AS negativeAmount
-          FROM FBANMOV LEFT JOIN FPRV ON FBANMOV.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FBENC ON FBANMOV.BSEQ = FBENC.BSEQ
-          WHERE FPRV.PRVSEQ = ? AND BAMES = 1 AND BCOD <> PRVCTA
-          ORDER BY FPRV.PRVSEQ, FBANMOV.BASEQ
-        `, [supplierId]);
       case 'annual-purchases':
         return legacyMysqlPool.execute<RowDataPacket[]>(`
           SELECT MIN(FAXINV.AISEQ) AS id, ICOD AS productCode, MAX(IDESCR) AS description,
@@ -226,6 +218,18 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
           GROUP BY YEAR(DFECHA) ORDER BY year
         `, [supplierId]);
     }
+  }
+
+  private async readPurchasedExpenses(supplierId: number) {
+    const rows = await readHistory<Record<string, unknown>>(`
+      SELECT FBANMOV.BASEQ AS id, BCOD AS "expenseCode", BNOMBRE AS description,
+             BAIMPOR AS amount, BAIMPORNEG AS "negativeAmount"
+      FROM FBANMOV LEFT JOIN FPRV ON FBANMOV.PRVSEQ = FPRV.PRVSEQ
+      LEFT JOIN FBENC ON FBANMOV.BSEQ = FBENC.BSEQ
+      WHERE FPRV.PRVSEQ = ? AND BAMES = '1' AND BCOD <> PRVCTA
+      ORDER BY FPRV.PRVSEQ, FBANMOV.BASEQ
+    `, [supplierId]);
+    return rows.map(row => historyNumbers(row, ['id', 'amount', 'negativeAmount'], { preserveNull: true }));
   }
 
   private buildSummary(key: SupplierPanelKey, items: Array<Record<string, unknown>>): Record<string, unknown> | undefined {

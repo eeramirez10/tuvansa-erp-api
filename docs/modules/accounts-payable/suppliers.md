@@ -177,6 +177,20 @@ cabeceras para el proveedor durante el cotejo. En Chrome se comprobaron
 las dos partidas de `OA03660` para `30014A` y las tres rutas devolvieron
 listas vacías para `30001`.
 
+### Gastos comprados
+
+| Vista y botón | Endpoint GET | Evidencia | Lectura adaptada |
+| --- | --- | --- | --- |
+| Catálogo de proveedores / Gastos comprados | `/:id/expenses/purchased` | Chrome `ev_8aa2f0ecea401fdc9131d131e03c9eba01d12931d1f30eafb3e0d65c3f438b1b` | `FBANMOV + FPRV + FBENC`, `BAMES = 1`, `BCOD <> PRVCTA` |
+
+En PostgreSQL, `BAMES` se importa como texto. El filtro conserva el
+valor activo `1`. La ruta mantiene `BAIMPOR` y `BAIMPORNEG` con su
+signo de origen y calcula los dos totales. En la copia aislada con MySQL
+deshabilitado se comprobaron 195 movimientos para `35341`, con
+$6,405,979.38 de importe y $73,537.44 de importe negativo. En Chrome,
+el movimiento `578141` mostró $2,071.20 en la cuenta `1115002`.
+`30003` devolvió una lista vacía y los dos totales en cero.
+
 ### Productos comprados y Productos comprados desg.
 
 | Vista y botón | Endpoint GET | Evidencia German pruebas | Origen adaptado |

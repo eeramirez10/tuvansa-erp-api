@@ -120,8 +120,8 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     const rows = key === 'balance' ? await readHistoricalSupplierBalances(supplierId)
       : key === 'movements' ? await this.readMovements(supplierId)
       : key === 'invoices' ? await this.readInvoices(supplierId)
-      : key === 'purchased-products' || key === 'purchased-products-detail'
-        ? await readSupplierPurchasedProducts(supplierId, key === 'purchased-products-detail')
+      : key === 'purchased-products' || key === 'purchased-products-detail' || key === 'price-history'
+        ? await readSupplierPurchasedProducts(supplierId, key)
       : (await this.executePanelQuery(supplierId, supplier.code, key))[0];
     const items = toRecords(rows);
     const summary = this.buildSummary(key, items);
@@ -166,7 +166,7 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     supplierId: number,
     supplierCode: string,
     key: Exclude<SupplierPanelKey, 'block-status' | 'discounts' | 'various' | 'work-in-progress' | 'events' | 'contacts'
-      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail'>,
+      | 'balance' | 'movements' | 'invoices' | 'purchased-products' | 'purchased-products-detail' | 'price-history'>,
   ): Promise<[RowDataPacket[], unknown]> {
     switch (key) {
       case 'ordered-products':
@@ -208,17 +208,6 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
           LEFT JOIN FPENC ON FPLIN.PESEQ = FPENC.PESEQ
           WHERE FPRV.PRVSEQ = ? AND PESPEDIDO = 5 AND PEMULTICIA = 1
           ORDER BY FPRV.PRVSEQ, FPLIN.PLSEQ
-        `, [supplierId]);
-      case 'price-history':
-        return legacyMysqlPool.execute<RowDataPacket[]>(`
-          SELECT FAXINV.AISEQ AS id, ICOD AS productCode, IDESCR AS description,
-                 AICANTF AS quantity, AIPRECIO AS price, DATE(DFECHA) AS date
-          FROM FAXINV LEFT JOIN FPRV ON FAXINV.PRVSEQ = FPRV.PRVSEQ
-          LEFT JOIN FINV ON FAXINV.ISEQ = FINV.ISEQ
-          LEFT JOIN FDOC ON FAXINV.DSEQ = FDOC.DSEQ
-          WHERE FPRV.PRVSEQ = ? AND DEST = 0 AND DMULTICIA = 1
-            AND AIMES = 1 AND AICANTF > 1
-          ORDER BY FPRV.PRVSEQ, FAXINV.AISEQ
         `, [supplierId]);
       case 'purchased-expenses':
         return legacyMysqlPool.execute<RowDataPacket[]>(`

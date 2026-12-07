@@ -14,7 +14,7 @@ vi.mock('../src/shared/infrastructure/database/postgres-pool.js', async (importO
   ...await importOriginal<object>(), connectPostgres: vi.fn(),
 }));
 
-it('concilia las partidas históricas y las bajas web en ambos endpoints sin MySQL', async () => {
+it('concilia las compras, el desglose y el historial de precios en PostgreSQL', async () => {
   const db = new PGlite();
   const mysql = vi.spyOn(legacyMysqlPool, 'execute');
   vi.mocked(connectPostgres).mockResolvedValue({
@@ -37,7 +37,8 @@ it('concilia las partidas históricas y las bajas web en ambos endpoints sin MyS
         (22,9,'RA09215','2025-02-09',0,1),
         (23,9,'MA00592','2025-02-28',0,1),
         (24,9,'RA09216','2025-02-10',0,2),
-        (25,9,'RA09217','2025-02-11',1,1);
+        (25,9,'RA09217','2025-02-11',1,1),
+        (26,9,'RA09218','2025-02-12',0,1);
       CREATE TABLE omnis_history.faxinv (
         aiseq bigint, prvseq bigint, iseq bigint, dseq bigint, aimes int, aicantf numeric, aiprecio numeric, aipzas text
       );
@@ -48,14 +49,22 @@ it('concilia las partidas históricas y las bajas web en ambos endpoints sin MyS
         (102,9,2,22,1,0,0,'1'),
         (104,9,1,24,1,99,99,''),
         (105,9,1,25,1,99,99,''),
-        (106,9,1,20,2,99,99,'');
+        (106,9,1,20,2,99,99,''),
+        (107,9,2,26,1,1,8,''),
+        (108,9,2,26,1,1.125,8,'');
     `);
 
     const active = await api.get(`${products(9)}/purchased`).expect(200);
     expect(active.body.data.items).toEqual([
-      { id: 102, productCode: '01102566', description: 'Cople', quantity: 0, amount: 0 },
+      { id: 102, productCode: '01102566', description: 'Cople', quantity: 2.125, amount: 17 },
       { id: 100, productCode: '01629163', description: 'Conector', quantity: 8, amount: 1164.4 },
     ]);
+
+    const activePrice = { id: 100, productCode: '01629163', description: 'Conector', quantity: 3, price: 145.55, date: '2025-01-25' };
+    const originalPrice = { ...activePrice, id: 101, quantity: 6, date: '2025-02-08' };
+    const fractionalPrice = { id: 108, productCode: '01102566', description: 'Cople', quantity: 1.125, price: 8, date: '2025-02-12' };
+    const pricesBefore = await api.get(`${products(9)}/price-history`).expect(200);
+    expect(pricesBefore.body.data.items).toEqual([activePrice, originalPrice, fractionalPrice]);
 
     await db.exec(`
       CREATE SCHEMA tuvansa;
@@ -68,9 +77,9 @@ it('concilia las partidas históricas y las bajas web en ambos endpoints sin MyS
         (1,99,'{"number":"MA00592"}');
     `);
     const cancelled = await api.get(`${products(9)}/purchased`).expect(200);
-    expect(cancelled.body.data.summary).toEqual({ amount: 291.1 });
+    expect(cancelled.body.data.summary).toEqual({ amount: 308.1 });
     expect(cancelled.body.data.items).toEqual([
-      { id: 102, productCode: '01102566', description: 'Cople', quantity: 0, amount: 0 },
+      { id: 102, productCode: '01102566', description: 'Cople', quantity: 2.125, amount: 17 },
       { id: 100, productCode: '01629163', description: 'Conector', quantity: 2, amount: 291.1 },
     ]);
 
@@ -84,12 +93,28 @@ it('concilia las partidas históricas y las bajas web en ambos endpoints sin MyS
         document: 'RA09215', date: '2025-02-09', pieces: '1' },
       { id: 103, productCode: '01629163', description: 'Conector', quantity: -1, price: 145.55,
         document: 'MA00592', date: '2025-02-28', pieces: '' },
+      { id: 107, productCode: '01102566', description: 'Cople', quantity: 1, price: 8,
+        document: 'RA09218', date: '2025-02-12', pieces: '' },
+      { id: 108, productCode: '01102566', description: 'Cople', quantity: 1.125, price: 8,
+        document: 'RA09218', date: '2025-02-12', pieces: '' },
     ]);
+
+    const pricesAfter = await api.get(`${products(9)}/price-history`).expect(200);
+    expect(pricesAfter.body.data.items).toEqual([activePrice, fractionalPrice]);
+
+    await db.exec(`
+      DELETE FROM tuvansa.purchase_reception_cancellations WHERE legacy_receipt_id=21;
+      UPDATE omnis_history.faxinv SET aicantf=0, aiprecio=0 WHERE aiseq=101;
+    `);
+    const pricesNative = await api.get(`${products(9)}/price-history`).expect(200);
+    expect(pricesNative.body.data.items).toEqual(pricesAfter.body.data.items);
 
     const empty = await api.get(`${products(10)}/purchased`).expect(200);
     expect(empty.body.data).toMatchObject({ items: [], summary: { amount: 0 } });
     const emptyDetail = await api.get(`${products(10)}/purchased-detail`).expect(200);
     expect(emptyDetail.body.data.items).toEqual([]);
+    const emptyPrices = await api.get(`${products(10)}/price-history`).expect(200);
+    expect(emptyPrices.body.data.items).toEqual([]);
     expect(mysql).not.toHaveBeenCalled();
   } finally {
     mysql.mockRestore();

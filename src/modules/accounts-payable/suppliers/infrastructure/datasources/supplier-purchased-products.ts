@@ -1,7 +1,26 @@
 import { historicalReceptionCancellationSchemaSql } from '../../../../purchasing/purchase-receptions/infrastructure/datasources/historical-purchase-reception-cancellation-reads.js';
 import { historyNumbers, readHistory, usePostgresHistory } from '../../../../../shared/infrastructure/datasources/omnis-history/read-history.js';
 
-export async function readSupplierPurchasedProducts(supplierId: number, detail: boolean) {
+const purchasePanels = {
+  'purchased-products': {
+    projection: `MIN(id) AS id, product_code AS "productCode", description,
+                 SUM(quantity) AS quantity, SUM(quantity * price) AS amount`,
+    clause: 'GROUP BY product_code, description ORDER BY product_code',
+    numericFields: ['id', 'quantity', 'amount'],
+  },
+  'purchased-products-detail': {
+    projection: 'id, product_code AS "productCode", description, quantity, price, document, date, pieces',
+    clause: 'ORDER BY id',
+    numericFields: ['id', 'quantity', 'price'],
+  },
+  'price-history': {
+    projection: 'id, product_code AS "productCode", description, quantity, price, date',
+    clause: 'WHERE quantity > 1 ORDER BY id',
+    numericFields: ['id', 'quantity', 'price'],
+  },
+};
+
+export async function readSupplierPurchasedProducts(supplierId: number, key: keyof typeof purchasePanels) {
   const postgres = usePostgresHistory();
   const [schema] = postgres ? await readHistory<{ available: boolean }>(historicalReceptionCancellationSchemaSql) : [];
   const cancellationJoin = schema?.available ? `
@@ -15,13 +34,9 @@ export async function readSupplierPurchasedProducts(supplierId: number, detail: 
     : column;
   const date = postgres ? 'LEFT(DFECHA, 10)' : 'DATE(DFECHA)';
 
-  const projection = detail
-    ? 'SELECT id, product_code AS "productCode", description, quantity, price, document, date, pieces'
-    : `SELECT MIN(id) AS id, product_code AS "productCode", description,
-         SUM(quantity) AS quantity, SUM(quantity * price) AS amount`;
-  const order = detail ? 'ORDER BY id' : 'GROUP BY product_code, description ORDER BY product_code';
+  const panel = purchasePanels[key];
   const rows = await readHistory<Record<string, unknown>>(`
-    ${projection}
+    SELECT ${panel.projection}
     FROM (
       SELECT FAXINV.AISEQ AS id, ICOD AS product_code, IDESCR AS description,
              ${effective('AICANTF')} AS quantity, ${effective('AIPRECIO')} AS price,
@@ -32,9 +47,8 @@ export async function readSupplierPurchasedProducts(supplierId: number, detail: 
       ${cancellationJoin}
       WHERE FPRV.PRVSEQ = ? AND DEST = 0 AND DMULTICIA = 1 AND AIMES = 1
     ) purchases
-    ${order}
+    ${panel.clause}
   `, [supplierId]);
 
-  const numericFields = detail ? ['id', 'quantity', 'price'] : ['id', 'quantity', 'amount'];
-  return rows.map(row => historyNumbers(row, numericFields, { preserveNull: true }));
+  return rows.map(row => historyNumbers(row, panel.numericFields, { preserveNull: true }));
 }

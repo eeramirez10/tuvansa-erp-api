@@ -185,7 +185,7 @@ La API conserva el orden por `PLSEQ` y la precisión original de los precios.
 
 ### Gastos comprados
 
-| Vista y botón | Endpoint GET | Evidencia | Lectura adaptada |
+| Vista y botón | Endpoint GET | Evidencia | Lectura web |
 | --- | --- | --- | --- |
 | Catálogo de proveedores / Gastos comprados | `/:id/expenses/purchased` | `closure-supplier-consultations-20261208-expenses-replay.png`, Chrome `ev_8aa2f0ecea401fdc9131d131e03c9eba01d12931d1f30eafb3e0d65c3f438b1b` | `FBANMOV + FPRV + FBENC`, `BAMES = 1`, `BCOD <> PRVCTA` |
 
@@ -213,6 +213,43 @@ no registró paquetes útiles. Quedó pendiente identificar cómo ese
 botón selecciona las filas en la sesión nativa. Captura de Monterrey
 `closure-supplier-consultations-20261208-expenses-monterrey-final.png`
 y control `closure-supplier-consultations-20261208-expenses-reference-stable.png`.
+
+El cotejo posterior en German pruebas volvió a mostrar la ventana vacía y los
+dos totales en 0.00 para `35341` en México. En el diseñador de esa misma
+biblioteca, `EPRV#15/0` inicializa **Compras por gasto** y llama a
+`EPRV#15/240` (**LOAD DOCTOS**). El procedimiento carga `FBANMOV` por
+coincidencia exacta de `PRVSEQ` con `MSQL/276`. El filtro observado en el
+diseñador es `(PRVSEQ<>0)&(DEST=CIAKYT)&(DMULTICIA=LVCIA)&(BAMES=1)&(BCOD<>PRVCTA)`.
+Después ordena por `BCOD` y acumula `BAIMPOR` y `BAIMPORNEG` por cuenta.
+Las capturas privadas son `supplier-expenses-approved-plan-native-baseline.png`
+y `closure-supplier-expenses-approved-plan-eprv15-filter.png`.
+
+`DEST` y `DMULTICIA` pertenecen a `FDOC`. La evidencia previa de `MSQL/276`
+muestra que su rama SQL enlaza archivos por su campo de secuencia. El informe
+[Gastos por prv. de Bancos](../treasury/banking.md) usa el mismo vínculo
+`FBANMOV.DSEQ = FDOC.DSEQ`. En el MySQL de German y en el PostgreSQL aislado,
+`FBANMOV` carece de `DSEQ`. Una consulta diagnóstica de sólo lectura que
+probó ese enlace en German devolvió el error MySQL 1054. En cambio, el
+movimiento `578141` pasa los filtros de la web con `BAMES = '1'`,
+`BCOD = 1115002` y `PRVCTA = 2001001`. El `POCIA = 2` de su póliza
+identifica Monterrey. El filtro de German usa la compañía del documento.
+
+La falta de `FBANMOV.DSEQ` es la explicación probable del vacío. La cuenta
+disponible carece de permisos para controlar `general_log`. MySQL reportó
+`OFF` antes y después del cotejo. Queda pendiente observar la sentencia
+literal del clic y su resultado con el operador autorizado. Adoptar el filtro
+nativo requiere un vínculo verificable al documento y cambiaría qué filas ve
+el usuario. Adoptar el agrupamiento por `BCOD` también cambiaría el desglose.
+Para `35341`, las 195 filas web abarcan ocho cuentas en PostgreSQL aislado.
+
+En Chrome con REA, el frontend en `5173` consultó la API de QA en `3018` con
+MySQL deshabilitado. Para `35341` se comprobaron la cuenta `1115002` y el
+importe de $2,071.20, con totales de $6,405,979.38 y $73,537.44. La lectura
+HTTP cotejó esa fila por el identificador `578141`. Para `30003` la ventana
+mostró el estado vacío y los dos totales en cero. Evidencia Chrome
+`ev_d2be8baae6f7f7fc730072d76c15a017012f7a5c9cef1c5479283a5f018553c5`
+y `ev_314beba07b47d1f035542fae1b397d08ec7042ee748b202d9926b1eaf79cd1d5`,
+en `captures/20261208-supplier-expenses-approved-plan-rea.json`.
 
 ### Compras anuales y Compras anuales resumen
 

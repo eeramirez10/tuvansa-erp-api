@@ -78,6 +78,9 @@ function change(method: 'post' | 'patch' | 'delete', path: string, cookie?: stri
 async function login(identification: string) {
   const response = await change('post', '/api/session').send({ identification, password }).expect(200);
   const cookies = response.headers['set-cookie'] as unknown as string[];
+  expect(cookies[0]).toMatch(/^tuvansa_session=[A-Za-z0-9_-]{43};/);
+  expect(cookies[0]).toContain('Max-Age=28800;');
+  expect(cookies[0]).toContain('Path=/;');
   expect(cookies[0]).toContain('HttpOnly');
   expect(cookies[0]).toContain('SameSite=Strict');
   return cookies[0]!.split(';')[0]!;
@@ -95,6 +98,44 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => { await db.close(); });
+
+it('mantiene un vencimiento fijo de ocho horas y respeta el plazo de las sesiones anteriores', async () => {
+  const cookie = await login('administrador-web');
+  const digest = tokenDigest(cookieToken(cookie));
+  const session = () => request(app).get('/api/session').set('Cookie', cookie).expect(200);
+  const deadline = async () => (await db.query<{ idle_until: Date; expires_at: Date; seconds: number }>(`
+    SELECT idle_until, expires_at, extract(epoch FROM expires_at - now())::float8 AS seconds
+    FROM tuvansa.web_sessions WHERE digest=$1`, [digest])).rows[0]!;
+  const issued = await deadline();
+  expect(issued.idle_until).toEqual(issued.expires_at);
+  expect(issued.seconds).toBeGreaterThan(28795);
+  expect(issued.seconds).toBeLessThanOrEqual(28800);
+
+  const ageSession = (interval: string) => db.query(`UPDATE tuvansa.web_sessions
+    SET idle_until=idle_until-$2::interval, expires_at=expires_at-$2::interval WHERE digest=$1`, [digest, interval]);
+  await ageSession('31 minutes');
+  const aged = await deadline();
+  const stillActive = await session();
+  expect(stillActive.body.data.user.legacyId).toBe(1);
+  expect(stillActive.headers['set-cookie']).toBeUndefined();
+  expect((await deadline()).idle_until).toEqual(aged.idle_until);
+  expect((await deadline()).expires_at).toEqual(aged.expires_at);
+
+  await ageSession('7 hours 28 minutes');
+  expect((await session()).body.data.user.legacyId).toBe(1);
+  await ageSession('1 minute');
+  expect((await session()).body).toEqual({ data: null });
+
+  const legacyCookie = await login('administrador-web');
+  const legacyDigest = tokenDigest(cookieToken(legacyCookie));
+  const legacySession = () => request(app).get('/api/session').set('Cookie', legacyCookie).expect(200);
+  const stored = await db.query<{ idle_until: Date }>(`UPDATE tuvansa.web_sessions
+    SET idle_until=now()+interval '10 minutes' WHERE digest=$1 RETURNING idle_until`, [legacyDigest]);
+  expect((await legacySession()).body.data.user.legacyId).toBe(1);
+  expect((await db.query('SELECT idle_until FROM tuvansa.web_sessions WHERE digest=$1', [legacyDigest])).rows).toEqual(stored.rows);
+  await db.query('UPDATE tuvansa.web_sessions SET idle_until=now() WHERE digest=$1', [legacyDigest]);
+  expect((await legacySession()).body).toEqual({ data: null });
+});
 
 it('habilita las altas de Compras por separado y aplica la revocación a la sesión abierta', async () => {
   const group = 38;
@@ -329,7 +370,7 @@ it('acepta la sesión de Firebase con una cookie particionada y la revoca al cer
     const [setCookie] = loggedIn.headers['set-cookie'] as unknown as string[];
     expect(setCookie).toMatch(/^__Secure-tuvansa_session_beta=[A-Za-z0-9_-]{43};/);
     expect(setCookie).toEqual(expect.stringContaining(`Path=${publicApiPath}`));
-    for (const attribute of ['HttpOnly', 'Secure', 'SameSite=None', 'Partitioned']) {
+    for (const attribute of ['Max-Age=28800', 'HttpOnly', 'Secure', 'SameSite=None', 'Partitioned']) {
       expect(setCookie).toContain(`; ${attribute}`);
     }
     expect(setCookie).not.toContain('Domain=');

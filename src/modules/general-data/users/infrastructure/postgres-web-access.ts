@@ -13,6 +13,7 @@ import {
   type DirectoryUser, type DirectoryUserDetail, type LegacyUserDirectory, type NativeUser, type PermissionChange,
   userActionPermissions, type UserAction, type UserProfile, type UserSettings, type WebIdentity,
 } from '../domain/user-directory.js';
+import { webSessionLifetimeSeconds } from '../domain/web-session.js';
 import { hashPassword, newToken, tokenDigest, verifyPassword } from './web-credentials.js';
 
 const requiredCatalog = [generalDataPermission, userCatalogPermission];
@@ -167,10 +168,9 @@ export class PostgresWebAccess {
   async authenticate(token?: string) {
     if (!token) return null;
     return this.connection(async client => {
-      const { rows } = await client.query<{ userId: string }>(`UPDATE tuvansa.web_sessions
-        SET idle_until=least(now()+interval '30 minutes',expires_at)
-        WHERE digest=$1 AND idle_until>now() AND expires_at>now()
-        RETURNING user_id AS "userId"`, [tokenDigest(token)]);
+      const { rows } = await client.query<{ userId: string }>(`SELECT user_id AS "userId"
+        FROM tuvansa.web_sessions
+        WHERE digest=$1 AND idle_until>now() AND expires_at>now()`, [tokenDigest(token)]);
       if (!rows[0]) return null;
       const user = await this.identity(await this.getUser(client, rows[0].userId));
       if (!user) await this.revoke(client, rows[0].userId);
@@ -275,12 +275,16 @@ export class PostgresWebAccess {
       const current = await this.getUser(client, row.id, true);
       const user = current?.password === row.password ? await this.identity(current) : null;
       if (!user) throw invalidCredentials();
+      const session = { user, capabilities: await this.capabilities(client, user) };
       const token = newToken();
       if (previousToken) await client.query('DELETE FROM tuvansa.web_sessions WHERE digest=$1', [tokenDigest(previousToken)]);
       await client.query('DELETE FROM tuvansa.web_sessions WHERE idle_until<=now()');
+      // Keep the existing idle deadline for older sessions. New sessions store one fixed deadline in both columns.
       await client.query(`INSERT INTO tuvansa.web_sessions(digest,user_id,idle_until,expires_at)
-        VALUES($1,$2,now()+interval '30 minutes',now()+interval '8 hours')`, [tokenDigest(token), user.id]);
-      return { token, session: { user, capabilities: await this.capabilities(client, user) } };
+        SELECT $1,$2,deadline,deadline
+        FROM (SELECT statement_timestamp() + $3::integer * interval '1 second' AS deadline) AS session_expiry`,
+      [tokenDigest(token), user.id, webSessionLifetimeSeconds]);
+      return { token, session };
     });
     return result;
   }

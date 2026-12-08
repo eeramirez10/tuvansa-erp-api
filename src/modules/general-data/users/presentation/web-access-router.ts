@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { webIdentificationPattern } from '../domain/user-directory.js';
+import { webSessionLifetimeSeconds } from '../domain/web-session.js';
 import { type PostgresWebAccess } from '../infrastructure/postgres-web-access.js';
 import { tokenPattern } from '../infrastructure/web-credentials.js';
 import { cookieName, noSessionCache, requireSessionOrigin, sessionCookie, sessionToken } from './web-session-http.js';
@@ -54,7 +55,7 @@ export function createWebSessionRouter(access: PostgresWebAccess): Router {
     requireSessionOrigin(req);
     const credentials = z.strictObject({ identification: webIdentification, password: z.string().min(1).max(128) }).parse(req.body);
     const { token, session } = await access.login(credentials.identification, credentials.password, req.ip ?? '', sessionToken(req));
-    res.cookie(cookieName, token, { ...sessionCookie, maxAge: 8 * 60 * 60 * 1000 });
+    res.cookie(cookieName, token, { ...sessionCookie, maxAge: webSessionLifetimeSeconds * 1000 });
     res.json({ data: session });
   });
   router.delete('/', async (req, res) => {

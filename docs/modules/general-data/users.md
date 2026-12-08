@@ -150,8 +150,10 @@ En la lista, `edge=first|last` carga el extremo inicial y `anchor` con
 La ficha acepta `position=true` con `search`, `group` y `state` para
 consultar su posición y habilitar sólo las direcciones disponibles.
 
-Las sesiones vencen a los 30 minutos de inactividad o a las 8 horas de
-iniciadas. La contraseña web debe tener entre 6 y 128 caracteres.
+La cookie y la sesión en PostgreSQL duran 8 horas desde el inicio de sesión.
+La actividad no extiende el plazo. Las sesiones emitidas antes del cambio
+conservan su vencimiento registrado hasta que el usuario vuelva a iniciar
+sesión. La contraseña web debe tener entre 6 y 128 caracteres.
 **Restablecer** invalida las sesiones y la contraseña anteriores
 al generar el enlace. La gestión de cuentas y permisos usa el actor de
 la sesión y conserva los cambios en `tuvansa.web_access_changes`.

@@ -163,7 +163,7 @@ Todas las rutas anteriores se montan bajo `/api/accounts-payable/suppliers`.
 | Vista y botón | Endpoint GET | Evidencia | Lectura adaptada |
 | --- | --- | --- | --- |
 | Catálogo de proveedores / Productos ordenados | `/:id/products/ordered` | `closure-supplier-consultations-ordered-back.png`, Chrome `ev_2f352e94acb0d401cd209b7de582f7bc8cfca881a4caa8bbe98d44db08f11ce5` | `FPLIN + FPRV + FINV + FPENC`, `PESPEDIDO <> 5` |
-| Catálogo de proveedores / Productos cotizados | `/:id/products/quoted` | Chrome `ev_336a03e0c9d56cc86a40418ee0ecd4268d33380dac0d25aceac461919b622cf2` | Mismas partidas, `PESPEDIDO = 5` |
+| Catálogo de proveedores / Productos cotizados | `/:id/products/quoted` | `closure-supplier-consultations-20261208-quoted-products.png`, Chrome `ev_336a03e0c9d56cc86a40418ee0ecd4268d33380dac0d25aceac461919b622cf2` | Mismas partidas, `PESPEDIDO = 5` |
 | Catálogo de proveedores / Fill · Rate | `/:id/fill-rate` | `closure-supplier-consultations-fill.png`, Chrome `ev_47575ff6e1516588ea57462c3bd290726c89c676963304e518c798f54fab1ceb` | `FPENC + FPRV`, en orden de `PESEQ` |
 
 Las tres rutas consultan la compañía 1 desde `ERP_HISTORY_SOURCE`. En
@@ -179,12 +179,15 @@ listas vacías para `30001`.
 
 Una consulta de sólo lectura en MySQL de German confirmó las 599 partidas,
 las 45 cabeceras del contrato web y ambas partidas de `OA03660`.
+La pantalla de German mostró los productos `01300187` y `01300236`
+con 192 unidades pedidas cada uno. German mostró primero `01300187`.
+La API conserva el orden por `PLSEQ` y la precisión original de los precios.
 
 ### Gastos comprados
 
 | Vista y botón | Endpoint GET | Evidencia | Lectura adaptada |
 | --- | --- | --- | --- |
-| Catálogo de proveedores / Gastos comprados | `/:id/expenses/purchased` | Chrome `ev_8aa2f0ecea401fdc9131d131e03c9eba01d12931d1f30eafb3e0d65c3f438b1b` | `FBANMOV + FPRV + FBENC`, `BAMES = 1`, `BCOD <> PRVCTA` |
+| Catálogo de proveedores / Gastos comprados | `/:id/expenses/purchased` | `closure-supplier-consultations-20261208-expenses-replay.png`, Chrome `ev_8aa2f0ecea401fdc9131d131e03c9eba01d12931d1f30eafb3e0d65c3f438b1b` | `FBANMOV + FPRV + FBENC`, `BAMES = 1`, `BCOD <> PRVCTA` |
 
 En PostgreSQL, `BAMES` se importa como texto. El filtro conserva el
 valor activo `1`. La ruta mantiene `BAIMPOR` y `BAIMPORNEG` con su
@@ -200,12 +203,23 @@ y el mismo importe positivo total. German contiene además los movimientos
 total de $74,550.17 en esa base. En Chrome se verificó el vacío para
 `30003` en `ev_4ca51933266e8c2d59a1171ec57898afc77d9519d51c5e0bf709ce80d21ed96e`.
 
+El 8 de diciembre, **Gastos comprados** abrió la ventana **Productos
+comprados** vacía con dos totales de 0.00 para `35341` en México y
+Monterrey. La póliza de `578141` pertenece a Monterrey. El control de
+México con `30014A` también mostró la tabla vacía. La consulta SQL de
+sólo lectura volvió a encontrar `578141` por $2,071.20 con los filtros
+del contrato web. La captura de tráfico limitada a la conexión nativa
+no registró paquetes útiles. Quedó pendiente identificar cómo ese
+botón selecciona las filas en la sesión nativa. Captura de Monterrey
+`closure-supplier-consultations-20261208-expenses-monterrey-final.png`
+y control `closure-supplier-consultations-20261208-expenses-reference-stable.png`.
+
 ### Compras anuales y Compras anuales resumen
 
 | Vista y botón | Endpoint GET | Evidencia en Chrome | Lectura adaptada |
 | --- | --- | --- | --- |
-| Catálogo de proveedores / Compras anuales | `/:id/purchases/annual` | `ev_a58f4836f149254a5194f13456f58ea3199fd8cc250e71a033d13fae11f74e00` | `FAXINV + FPRV + FDOC + FINV`, `AIMES = 1`, `DEST = 0`, cantidad `AICANTF` |
-| Catálogo de proveedores / Compras anuales resumen | `/:id/purchases/annual-summary` | `ev_b34bdd0fbd4b0a1badfb28a1c7bee09bf33512259f367fb2c8a0fb9ab81b30eb` | `FDOC + FPRV`, `DESFACT = 2`, `DEST = 0`, neto `DBRUTO - DDESC` |
+| Catálogo de proveedores / Compras anuales | `/:id/purchases/annual` | `closure-supplier-consultations-20261208-annual-product-range.png`, Chrome `ev_a58f4836f149254a5194f13456f58ea3199fd8cc250e71a033d13fae11f74e00` | `FAXINV + FPRV + FDOC + FINV`, `AIMES = 1`, `DEST = 0`, cantidad `AICANTF` |
+| Catálogo de proveedores / Compras anuales resumen | `/:id/purchases/annual-summary` | `closure-supplier-consultations-20261208-annual-summary-loading.png`, Chrome `ev_b34bdd0fbd4b0a1badfb28a1c7bee09bf33512259f367fb2c8a0fb9ab81b30eb` | `FDOC + FPRV`, `DESFACT = 2`, `DEST = 0`, neto `DBRUTO - DDESC` |
 
 Ambas rutas calculan mes y año a partir de `FDOC.DFECHA`. En PostgreSQL
 las bajas web aportan cero si coinciden compañía, `DSEQ` y folio. El
@@ -220,6 +234,14 @@ confirmó 42 unidades y $341,710.91 con la baja nativa. `30003` no tiene
 resultados en ambas rutas. Las pruebas automatizadas comprobaron las
 devoluciones, montos con descuento, cambios de mes y año, y coincidencias
 parciales de identidad que deben quedar fuera de la proyección.
+
+El detalle de German mostró 15 unidades en enero, 42 en febrero y 57
+en 2025 para `01629163`. Los totales de todas las partidas de `35341`
+coincidieron con la consulta de control. La ventana nativa de resumen
+**Ventas Anuales** mostró 341,712 para febrero de 2025. Una consulta
+de control en MySQL reprodujo los importes visibles de cada mes al
+sumar `ROUND(DBRUTO - DDESC, 0)` por documento. La API conserva el
+neto con centavos y devuelve $341,710.91 para ese mes.
 
 ### Validación de la migración
 
@@ -239,9 +261,16 @@ Productos ordenados y Fill · Rate. La evidencia previa conserva la fila
 agrupada de Historial de precios y los valores antes y después de la
 baja nativa de `RA09214`. La lectura de German confirmó los casos de
 Cotizados, Gastos y Compras anuales, con `general_log = OFF`.
-Quedaron por abrir en German los paneles de Productos cotizados,
-Gastos comprados, Compras anuales y Compras anuales resumen tras la
-desconexión de RDP.
+
+El 8 de diciembre se recorrieron los cuatro paneles pendientes en una
+sesión nueva de German pruebas. Se confirmaron las dos partidas de
+`OA03660`.
+**Compras anuales** abrió inicialmente con la fila de totales vacía.
+Tras interrumpir el procesamiento con Ctrl+Break, se mostraron los
+datos del detalle y se pudo abrir **Compras anuales resumen**. Los
+valores de ambos paneles quedaron cotejados con MySQL y PostgreSQL.
+La integración local quedó pendiente por la diferencia del panel
+nativo de **Gastos comprados**.
 
 El proceso principal de API en `3000` respondió a `/health` desde
 `tuvansa-erp-api`, con MySQL y el entorno privado de esa carpeta.

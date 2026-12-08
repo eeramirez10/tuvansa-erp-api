@@ -151,7 +151,7 @@ Evidencia `ev_2ec5e78cb47890169581647b9120242185ac3ffd32710869d82410d901074581`.
 | Productos comprados CT | `/:id/products/purchased` | `FAXINV + FINV + FDOC`, agrupado por producto |
 | Productos comprados desg. | `/:id/products/purchased-detail` | `FAXINV + FINV + FDOC` |
 | Historial de precios | `/:id/products/price-history`, `?view=grouped` para la ventana web | `FAXINV + FINV + FDOC`, cantidad facturada efectiva mayor que 1 |
-| Gastos comprados | `/:id/expenses/purchased` | `FBANMOV + FBENC` |
+| Gastos comprados | `/:id/expenses/purchased` | `FBANMOV + FPRV + FBENC + FDOC + FCIA` |
 | Compras anuales | `/:id/purchases/annual` | `FAXINV + FDOC + FINV`, agrupado por producto/año/mes |
 | Compras anuales resumen | `/:id/purchases/annual-summary` | `FDOC`, compras netas agrupadas por año/mes |
 | W.I.P. CT | `/:id/work-in-progress` | OMNIS abrió la tabla sin emitir SQL para el caso capturado; la API lo documenta y devuelve lista vacía |
@@ -187,21 +187,22 @@ La API conserva el orden por `PLSEQ` y la precisión original de los precios.
 
 | Vista y botón | Endpoint GET | Evidencia | Lectura web |
 | --- | --- | --- | --- |
-| Catálogo de proveedores / Gastos comprados | `/:id/expenses/purchased` | `closure-supplier-consultations-20261208-expenses-replay.png`, Chrome `ev_8aa2f0ecea401fdc9131d131e03c9eba01d12931d1f30eafb3e0d65c3f438b1b` | `FBANMOV + FPRV + FBENC`, `BAMES = 1`, `BCOD <> PRVCTA` |
+| Catálogo de proveedores / Gastos comprados | `/:id/expenses/purchased` | German pruebas, `EPRV#15/240` | `FBANMOV + FPRV + FBENC + FDOC + FCIA`, una fila por `BCOD` |
 
-En PostgreSQL, `BAMES` se importa como texto. El filtro conserva el
-valor activo `1`. La ruta mantiene `BAIMPOR` y `BAIMPORNEG` con su
-signo de origen y calcula los dos totales. En la copia aislada con MySQL
-deshabilitado se comprobaron 195 movimientos para `35341`, con
-$6,405,979.38 de importe y $73,537.44 de importe negativo. En Chrome,
-el movimiento `578141` mostró $2,071.20 en la cuenta `1115002`.
-`30003` devolvió una lista vacía y los dos totales en cero.
+La ruta aplica el filtro del procedimiento nativo al histórico de México.
+El documento se enlaza por `FBANMOV.DSEQ = FDOC.DSEQ` y debe cumplir
+`FDOC.DMULTICIA = FCIA.CIASEQ` y `FDOC.DEST = FCIA.CIAKYT` para
+`CIASEQ = 1`. Se usa el proveedor de `FBANMOV`, se excluye su cuenta
+contable y `BAMES` conserva el valor activo `1`. Cada fila acumula
+`BAIMPOR` y `BAIMPORNEG` por cuenta con los signos de origen. Las filas se
+ordenan por `BCOD` y el menor `BASEQ` del grupo sirve como identificador.
+El panel muestra ambos totales.
 
-Una consulta de sólo lectura en MySQL de German confirmó el mismo movimiento
-y el mismo importe positivo total. German contiene además los movimientos
-`1896532` y `1896533`, que suman $1,012.73 a `BAIMPORNEG` y explican el
-total de $74,550.17 en esa base. En Chrome se verificó el vacío para
-`30003` en `ev_4ca51933266e8c2d59a1171ec57898afc77d9519d51c5e0bf709ce80d21ed96e`.
+Cuando el histórico carece de `FBANMOV.DSEQ`, la respuesta trae una lista
+vacía, ambos totales en cero y el motivo. Un movimiento sin documento
+enlazado queda fuera aun cuando exista la columna. En MySQL de German,
+`BADNUM` estaba vacío en los 197 movimientos que cumplían el filtro
+anterior para `35341`.
 
 El 8 de diciembre, **Gastos comprados** abrió la ventana **Productos
 comprados** vacía con dos totales de 0.00 para `35341` en México y
@@ -234,22 +235,30 @@ movimiento `578141` pasa los filtros de la web con `BAMES = '1'`,
 `BCOD = 1115002` y `PRVCTA = 2001001`. El `POCIA = 2` de su póliza
 identifica Monterrey. El filtro de German usa la compañía del documento.
 
-La falta de `FBANMOV.DSEQ` es la explicación probable del vacío. La cuenta
-disponible carece de permisos para controlar `general_log`. MySQL reportó
-`OFF` antes y después del cotejo. Queda pendiente observar la sentencia
-literal del clic y su resultado con el operador autorizado. Adoptar el filtro
-nativo requiere un vínculo verificable al documento y cambiaría qué filas ve
-el usuario. Adoptar el agrupamiento por `BCOD` también cambiaría el desglose.
-Para `35341`, las 195 filas web abarcan ocho cuentas en PostgreSQL aislado.
+La falta de `FBANMOV.DSEQ` es la explicación probable del vacío. La
+implementación se reconstruyó desde el procedimiento observado, la revisión
+del esquema y las consultas diagnósticas. La sentencia literal del clic
+queda sin confirmar. MySQL reportó `general_log = OFF`.
 
-En Chrome con REA, el frontend en `5173` consultó la API de QA en `3018` con
-MySQL deshabilitado. Para `35341` se comprobaron la cuenta `1115002` y el
-importe de $2,071.20, con totales de $6,405,979.38 y $73,537.44. La lectura
-HTTP cotejó esa fila por el identificador `578141`. Para `30003` la ventana
-mostró el estado vacío y los dos totales en cero. Evidencia Chrome
-`ev_d2be8baae6f7f7fc730072d76c15a017012f7a5c9cef1c5479283a5f018553c5`
-y `ev_314beba07b47d1f035542fae1b397d08ec7042ee748b202d9926b1eaf79cd1d5`,
-en `captures/20261208-supplier-expenses-approved-plan-rea.json`.
+Antes del ajuste, Chrome sobre PostgreSQL aislado mostró el movimiento
+`578141` por $2,071.20 en `1115002` y totales de $6,405,979.38 y $73,537.44
+para `35341`. El filtro anterior devolvía 195 movimientos en ocho cuentas.
+German tenía dos movimientos adicionales que sumaban $1,012.73 a
+`BAIMPORNEG`. La evidencia web anterior quedó en
+`captures/20261208-supplier-expenses-approved-plan-rea.json`.
+
+La prueba HTTP aislada cubre los esquemas con y sin `DSEQ`, la agrupación
+por cuenta, ambos totales, la cuenta contable del proveedor, los filtros de
+compañía y estado, los movimientos inactivos y los vínculos faltantes.
+En Chrome con REA, el frontend en `5187` consultó la API en `3028`
+contra `tuvansa_erp_supplier_products_pg_qa`, con MySQL deshabilitado.
+`35341` y `30003` mostraron la lista vacía, ambos totales en 0.00 y el
+motivo. El importe de `578141` dejó de aparecer. Ambas peticiones
+respondieron HTTP 200. Evidencia
+`ev_830fc3895ceb506bc706ea2b693f701d70658f4da9df10d2e42d5729a8095add`
+y `ev_d5d28f7f8d9b4d93b680eb6aa75003332dd6bb0fb4276b5a61457587114108db`,
+en `captures/20261208-supplier-expenses-native-rule-rea.json`. El datasource
+MySQL devolvió los mismos estados mediante una lectura de German pruebas.
 
 ### Compras anuales y Compras anuales resumen
 
@@ -306,8 +315,8 @@ sesión nueva de German pruebas. Se confirmaron las dos partidas de
 Tras interrumpir el procesamiento con Ctrl+Break, se mostraron los
 datos del detalle y se pudo abrir **Compras anuales resumen**. Los
 valores de ambos paneles quedaron cotejados con MySQL y PostgreSQL.
-La integración local quedó pendiente por la diferencia del panel
-nativo de **Gastos comprados**.
+La diferencia del panel nativo de **Gastos comprados** motivó el ajuste
+descrito en su sección.
 
 El proceso principal de API en `3000` respondió a `/health` desde
 `tuvansa-erp-api`, con MySQL y el entorno privado de esa carpeta.

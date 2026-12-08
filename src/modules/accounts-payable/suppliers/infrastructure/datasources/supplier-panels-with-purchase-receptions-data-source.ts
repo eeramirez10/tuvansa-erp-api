@@ -138,6 +138,7 @@ export class SupplierPanelsWithPurchaseReceptionsDataSource extends LegacyMysqlS
       supplier: { id: record.id, code: record.code, name: record.name, currentBalance: base?.supplier.currentBalance ?? 0 },
       ...(key === 'discounts' ? { detail: { discount1: record.terms.discounts[0], discount2: record.terms.discounts[1] } } : {}),
       ...(key === 'block-status' && !local.legacy ? { detail: { isActive: record.isActive, deactivatedAt: record.deactivatedAt } } : {}),
+      ...(key === 'purchased-expenses' && !base ? { summary: { amount: 0, negativeAmount: 0 } } : {}),
     } : base;
     if (result && key === 'various') {
       const fields = local?.various ?? (local && !local.legacy ? blankSupplierVarious(local) : result.detail);

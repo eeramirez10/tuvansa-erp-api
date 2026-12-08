@@ -64,6 +64,23 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
       };
     }
 
+    if (key === 'purchased-expenses') {
+      const schema = usePostgresHistory() ? "'omnis_history'" : 'DATABASE()';
+      const [documentLink] = await readHistory(`
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = ${schema} AND LOWER(table_name) = 'fbanmov' AND LOWER(column_name) = 'dseq'
+        LIMIT 1
+      `);
+      if (!documentLink) {
+        return {
+          supplier,
+          items: [],
+          summary: { amount: 0, negativeAmount: 0 },
+          unavailableReason: 'El histórico no incluye el vínculo entre los movimientos y sus documentos de compra.',
+        };
+      }
+    }
+
     if (key === 'events' || key === 'contacts') {
       return { supplier, items: await readSupplierActivity(supplierId, supplier.code, key) };
     }
@@ -168,14 +185,18 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
 
   private async readPurchasedExpenses(supplierId: number) {
     const rows = await readHistory<Record<string, unknown>>(`
-      SELECT FBANMOV.BASEQ AS id, BCOD AS "expenseCode", BNOMBRE AS description,
-             BAIMPOR AS amount, BAIMPORNEG AS "negativeAmount"
-      FROM FBANMOV LEFT JOIN FPRV ON FBANMOV.PRVSEQ = FPRV.PRVSEQ
-      LEFT JOIN FBENC ON FBANMOV.BSEQ = FBENC.BSEQ
-      WHERE FPRV.PRVSEQ = ? AND BAMES = '1' AND BCOD <> PRVCTA
-      ORDER BY FPRV.PRVSEQ, FBANMOV.BASEQ
+      SELECT MIN(m.BASEQ) AS id, b.BCOD AS "expenseCode", MIN(b.BNOMBRE) AS description,
+             COALESCE(SUM(m.BAIMPOR), 0) AS amount, COALESCE(SUM(m.BAIMPORNEG), 0) AS "negativeAmount"
+      FROM FBANMOV m
+      JOIN FPRV p ON p.PRVSEQ = m.PRVSEQ
+      JOIN FBENC b ON b.BSEQ = m.BSEQ
+      JOIN FDOC d ON d.DSEQ = m.DSEQ
+      JOIN FCIA c ON c.CIASEQ = 1 AND d.DMULTICIA = c.CIASEQ AND d.DEST = c.CIAKYT
+      WHERE m.PRVSEQ = ? AND m.PRVSEQ <> 0 AND m.BAMES = '1' AND b.BCOD <> p.PRVCTA
+      GROUP BY b.BCOD
+      ORDER BY b.BCOD
     `, [supplierId]);
-    return rows.map(row => historyNumbers(row, ['id', 'amount', 'negativeAmount'], { preserveNull: true }));
+    return rows.map(row => historyNumbers(row, ['id', 'amount', 'negativeAmount']));
   }
 
   private buildSummary(key: SupplierPanelKey, items: Array<Record<string, unknown>>): Record<string, unknown> | undefined {
@@ -185,7 +206,9 @@ export class LegacyMysqlSupplierPanelsDataSource implements SupplierPanelsDataSo
     }, 0);
     if (key === 'balance') return { amount: numericSum('amount'), originalAmount: numericSum('originalAmount') };
     if (key === 'purchased-products') return { amount: numericSum('amount') };
-    if (key === 'purchased-expenses') return { amount: numericSum('amount'), negativeAmount: numericSum('negativeAmount') };
+    if (key === 'purchased-expenses') {
+      return { amount: Number(numericSum('amount').toFixed(2)), negativeAmount: Number(numericSum('negativeAmount').toFixed(2)) };
+    }
     return undefined;
   }
 
